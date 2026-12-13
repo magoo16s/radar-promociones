@@ -152,6 +152,8 @@ df_all = cargar_promociones()
 if st.session_state.pop("reset_pendiente", False):
     st.session_state.rubro_sel = "Todos"
     st.session_state.dia_sel = "Todos los días"
+    st.session_state.zona_sel = "Todo el país"
+    st.session_state.solo_acumulables = False
     st.session_state.solo_cuotas = False
     st.session_state.solo_jubilados_cud = False
     st.session_state.solo_modo = False
@@ -166,6 +168,11 @@ if "sidebar_abierta" not in st.session_state:
 
 if "tema_ui" not in st.session_state:
     st.session_state.tema_ui = "Claro"
+
+if "zona_sel" not in st.session_state:
+    st.session_state.zona_sel = "Todo el país"
+if "solo_acumulables" not in st.session_state:
+    st.session_state.solo_acumulables = False
 
 if "dia_sel" not in st.session_state:
     st.session_state.dia_sel = "Todos los días"
@@ -549,6 +556,47 @@ st.markdown(f"""
         line-height: 1.35;
     }}
 
+
+    .promo-acum-si {
+        display: inline-block;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #166534;
+        background-color: #DCFCE7;
+        border: 1px solid #BBF7D0;
+        padding: 2px 8px;
+        border-radius: 6px;
+        margin-top: 8px;
+    }
+    .promo-acum-no {
+        display: inline-block;
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #9A3412;
+        background-color: #FFEDD5;
+        border: 1px solid #FED7AA;
+        padding: 2px 8px;
+        border-radius: 6px;
+        margin-top: 8px;
+    }
+    .promo-acum-cond {
+        display: inline-block;
+        font-size: 0.74rem;
+        font-weight: 500;
+        color: {TEXT_SECONDARY};
+        background-color: {BG_APP};
+        border: 1px solid {BORDER_CARD};
+        padding: 2px 8px;
+        border-radius: 6px;
+        margin-top: 8px;
+    }
+    .promo-acum-nota {
+        font-size: 0.75rem;
+        color: {TEXT_SECONDARY};
+        margin-top: 4px;
+        line-height: 1.35;
+    }
+
     /* Widget flotante chat abajo a la derecha usando st.popover nativo */
     div[data-testid="stPopover"]:has(button p:contains("ayudo")),
     div.stPopover {{
@@ -667,6 +715,31 @@ else:
 if col_filtros is not None:
     with col_filtros:
         with st.container(border=True):
+            # PASO 0 APB: ¿DÓNDE COMPRÁS? (ZONA GEOGRÁFICA)
+            st.markdown('<div class="filter-section-label">Dónde comprás</div>', unsafe_allow_html=True)
+            zonas_opciones = [
+                "Todo el país",
+                "CABA y AMBA",
+                "PBA y Costa Atlántica",
+                "Centro (Cba / Sta Fe / ER)",
+                "Norte (NOA / NEA)",
+                "Cuyo y Patagonia"
+            ]
+            idx_zona = zonas_opciones.index(st.session_state.zona_sel) if st.session_state.zona_sel in zonas_opciones else 0
+            zona_elegida = st.selectbox(
+                "Zona geográfica",
+                zonas_opciones,
+                index=idx_zona,
+                label_visibility="collapsed",
+                key="sb_zona_geo",
+                help="Al elegir tu región ves las promos locales más las válidas en todo el país."
+            )
+            if zona_elegida != st.session_state.zona_sel:
+                st.session_state.zona_sel = zona_elegida
+                st.rerun()
+
+            st.divider()
+
             # PASO 1 APB: ¿CUÁNDO COMPRÁS?
             st.markdown('<div class="filter-section-label">Día de compra</div>', unsafe_allow_html=True)
             c_d1, c_d2 = st.columns([1, 1])
@@ -712,7 +785,8 @@ if col_filtros is not None:
             st.markdown('<div class="filter-section-label">Condiciones especiales</div>', unsafe_allow_html=True)
             st.session_state.solo_jubilados_cud = st.checkbox("👴 Jubilados, Pensionados y CUD", value=st.session_state.solo_jubilados_cud)
             st.session_state.solo_cuotas = st.checkbox("💳 Solo con cuotas sin interés", value=st.session_state.solo_cuotas)
-            st.session_state.solo_modo = st.checkbox("📲 Pagando con QR MODO", value=st.session_state.solo_modo)
+            st.session_state.solo_modo = st.checkbox("Pagando con QR MODO", value=st.session_state.solo_modo)
+            st.session_state.solo_acumulables = st.checkbox("Solo promos acumulables", value=st.session_state.solo_acumulables, help="Muestra beneficios que se suman con MODO, apps del comercio o descuentos en caja.")
 
             st.divider()
 
@@ -788,6 +862,12 @@ with col_main:
 
     df = df_all.copy()
 
+    if st.session_state.zona_sel != "Todo el país":
+        df = df[df["zona_geografica"].isin([st.session_state.zona_sel, "Todo el país"])]
+
+    if st.session_state.solo_acumulables:
+        df = df[df["estado_acumulable"].str.startswith("Acumulable", na=False)]
+
     if st.session_state.rubro_sel != "Todos":
         df = df[df["rubro"] == st.session_state.rubro_sel]
 
@@ -829,16 +909,21 @@ with col_main:
     else:
         df = df.sort_values(by=["entidad", "porcentaje"], ascending=[True, False])
 
+    ruta_zona = f" > {st.session_state.zona_sel}" if st.session_state.zona_sel != "Todo el país" else ""
     ruta_bancos = f" > {', '.join(entidades_seleccionadas)}" if entidades_seleccionadas else ""
 
     st.markdown(
         f'<div class="breadcrumb-bar">Inicio  ›  <b>{st.session_state.dia_sel}</b>  ›  '
-        f'<b>{st.session_state.rubro_sel}</b>{ruta_bancos}  —  '
+        f'<b>{st.session_state.rubro_sel}</b>{ruta_zona}{ruta_bancos}  —  '
         f'Mostrando <b>{len(df)}</b> beneficios vigentes</div>',
         unsafe_allow_html=True
     )
 
     chips = []
+    if st.session_state.zona_sel != "Todo el país":
+        chips.append(("zona", f"{st.session_state.zona_sel} ✕"))
+    if st.session_state.solo_acumulables:
+        chips.append(("acum", "Acumulables ✕"))
     if st.session_state.dia_sel != "Todos los días":
         chips.append(("dia", f"📅 {st.session_state.dia_sel} ✕"))
     if st.session_state.rubro_sel != "Todos":
@@ -856,7 +941,11 @@ with col_main:
         cols_chips = st.columns(min(len(chips), 6))
         for idx, (cid, clbl) in enumerate(chips[:6]):
             if cols_chips[idx].button(clbl, key=f"chip_rm_{cid}", use_container_width=True):
-                if cid == "dia":
+                if cid == "zona":
+                    st.session_state.zona_sel = "Todo el país"
+                elif cid == "acum":
+                    st.session_state.solo_acumulables = False
+                elif cid == "dia":
                     st.session_state.dia_sel = "Todos los días"
                 elif cid == "rubro":
                     st.session_state.rubro_sel = "Todos"
@@ -900,6 +989,14 @@ with col_main:
                         tope_txt = "Sin tope informado"
                         optima_html = ""
 
+                    est_ac = row["estado_acumulable"]
+                    if est_ac.startswith("Acumulable"):
+                        acum_badge_html = f'<span class="promo-acum-si">{est_ac}</span>'
+                    elif est_ac.startswith("No acumulable"):
+                        acum_badge_html = f'<span class="promo-acum-no">{est_ac}</span>'
+                    else:
+                        acum_badge_html = f'<span class="promo-acum-cond">{est_ac}</span>'
+
                     html_tarjeta = (
                         f'<div class="promo-card">'
                         f'<div>'
@@ -914,8 +1011,10 @@ with col_main:
                         f'{optima_html}'
                         f'</div>'
                         f'<div>'
+                        f'{acum_badge_html}'
+                        f'<div class="promo-acum-nota">{row["detalle_acumulable"]}</div>'
                         f'<div class="promo-pago-line">Pagando con <b>{row["medio_pago"]}</b></div>'
-                        f'<div class="promo-footer-tag">{row["vigencia_detalle"]}</div>'
+                        f'<div class="promo-footer-tag">Alcance: <b>{row["zona_geografica"]}</b> · {row["vigencia_detalle"]}</div>'
                         f'</div>'
                         f'</div>'
                     )
