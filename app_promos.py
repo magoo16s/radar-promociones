@@ -557,7 +557,7 @@ st.markdown(f"""
     }}
 
 
-    .promo-acum-si {
+    .promo-acum-si {{
         display: inline-block;
         font-size: 0.74rem;
         font-weight: 600;
@@ -567,8 +567,8 @@ st.markdown(f"""
         padding: 2px 8px;
         border-radius: 6px;
         margin-top: 8px;
-    }
-    .promo-acum-no {
+    }}
+    .promo-acum-no {{
         display: inline-block;
         font-size: 0.74rem;
         font-weight: 600;
@@ -578,8 +578,8 @@ st.markdown(f"""
         padding: 2px 8px;
         border-radius: 6px;
         margin-top: 8px;
-    }
-    .promo-acum-cond {
+    }}
+    .promo-acum-cond {{
         display: inline-block;
         font-size: 0.74rem;
         font-weight: 500;
@@ -589,13 +589,13 @@ st.markdown(f"""
         padding: 2px 8px;
         border-radius: 6px;
         margin-top: 8px;
-    }
-    .promo-acum-nota {
+    }}
+    .promo-acum-nota {{
         font-size: 0.75rem;
         color: {TEXT_SECONDARY};
         margin-top: 4px;
         line-height: 1.35;
-    }
+    }}
 
     /* Widget flotante chat abajo a la derecha usando st.popover nativo */
     div[data-testid="stPopover"]:has(button p:contains("ayudo")),
