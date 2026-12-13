@@ -380,6 +380,13 @@ st.markdown(f"""
     }}
     div[data-testid="stNumberInput"] {{
         margin-bottom: 0px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+    }}
+    div[data-testid="stNumberInput"] > div {{
+        width: 100% !important;
+        max-width: 100% !important;
     }}
     div[data-testid="stNumberInput"] label {{
         margin-bottom: 3px !important;
@@ -555,39 +562,43 @@ st.markdown(f"""
         color: {TEXT_SECONDARY};
     }}
 
-    /* Widget flotante chat abajo a la derecha */
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) {{
+    /* Widget flotante chat abajo a la derecha (visible y opaco) */
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) {{
         position: fixed !important;
-        bottom: 20px !important;
-        right: 20px !important;
+        bottom: 18px !important;
+        right: 18px !important;
         z-index: 999999 !important;
-        width: 380px !important;
-        max-width: 92vw !important;
+        width: 370px !important;
+        max-width: calc(100vw - 36px) !important;
         background: transparent !important;
         pointer-events: none !important;
     }}
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div {{
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) > div {{
         pointer-events: auto !important;
     }}
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) div[data-testid="stVerticalBlockBorderWrapper"] {{
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) div[data-testid="stVerticalBlockBorderWrapper"] {{
         background-color: {CHAT_BG} !important;
         border: 1.5px solid {ACCENT_MAIN} !important;
         border-radius: 12px !important;
         padding: 12px !important;
-        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28) !important;
-        margin-bottom: 10px !important;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.30) !important;
+        margin-bottom: 8px !important;
     }}
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) div[data-testid="stChatMessage"] {{
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) div[data-testid="stChatMessage"] {{
         background-color: {CHAT_MSG_BG} !important;
         border: 1px solid {BORDER_CARD} !important;
         border-radius: 8px !important;
         padding: 8px 10px !important;
     }}
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child {{
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) div.stButton {{
         display: flex !important;
         justify-content: flex-end !important;
     }}
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child div.stButton > button {{
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) div[data-testid="stVerticalBlockBorderWrapper"] div.stButton {{
+        display: block !important;
+        justify-content: stretch !important;
+    }}
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) > div:last-child button {{
         background-color: {ACCENT_MAIN} !important;
         color: #FFFFFF !important;
         border: 1px solid rgba(255, 255, 255, 0.25) !important;
@@ -596,7 +607,7 @@ st.markdown(f"""
         font-weight: 600 !important;
         box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25) !important;
     }}
-    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child div.stButton > button p {{
+    div[data-testid="stVerticalBlock"]:has(div#anchor-chat-fab) > div:last-child button p {{
         color: #FFFFFF !important;
     }}
 </style>
