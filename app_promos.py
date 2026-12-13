@@ -597,48 +597,52 @@ st.markdown(f"""
         line-height: 1.35;
     }}
 
-    /* Widget flotante chat abajo a la derecha (data-testid oficial de Streamlit) */
-    div[data-testid="stPopover"] {{
+    /* Widget flotante chat abajo a la derecha (celeste garantizado) */
+    div[data-testid="stPopover"],
+    div:has(> button[data-testid="stPopoverButton"]) {{
         position: fixed !important;
         bottom: 62px !important;
         right: 22px !important;
         z-index: 999999 !important;
         width: auto !important;
     }}
-    .stApp div[data-testid="stPopover"] > button,
-    .stApp div[data-testid="stPopover"] > button[kind="secondary"],
-    .stApp div[data-testid="stPopover"] button[data-testid="baseButton-secondary"] {{
+    .stApp div[data-testid="stPopover"] button,
+    .stApp button[data-testid="stPopoverButton"],
+    .stApp button[data-testid="stPopoverButton"][kind="secondary"],
+    .stApp div[data-testid="stPopover"] [role="button"] {{
+        background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%) !important;
         background-color: #0284C7 !important;
-        background-image: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%) !important;
         color: #FFFFFF !important;
         border: 1.5px solid #BAE6FD !important;
         border-radius: 999px !important;
         padding: 10px 22px !important;
         font-weight: 700 !important;
         font-size: 0.93rem !important;
-        box-shadow: 0 8px 24px rgba(2, 132, 199, 0.40) !important;
+        box-shadow: 0 8px 24px rgba(2, 132, 199, 0.42) !important;
         transition: transform 0.16s ease, box-shadow 0.16s ease !important;
     }}
-    .stApp div[data-testid="stPopover"] > button:hover,
-    .stApp div[data-testid="stPopover"] > button[kind="secondary"]:hover {{
+    .stApp div[data-testid="stPopover"] button:hover,
+    .stApp button[data-testid="stPopoverButton"]:hover {{
+        background: linear-gradient(135deg, #0369A1 0%, #0284C7 100%) !important;
         background-color: #0369A1 !important;
-        background-image: linear-gradient(135deg, #0369A1 0%, #0284C7 100%) !important;
         transform: translateY(-2px) !important;
-        box-shadow: 0 12px 28px rgba(2, 132, 199, 0.50) !important;
+        box-shadow: 0 12px 28px rgba(2, 132, 199, 0.52) !important;
     }}
-    .stApp div[data-testid="stPopover"] > button * {{
-        color: #FFFFFF !important;
-        fill: #FFFFFF !important;
-    }}
-    div[data-testid="stPopover"] > button p,
-    div[data-testid="stPopover"] > button span,
-    div[data-testid="stPopover"] > button svg {{
+    .stApp div[data-testid="stPopover"] button p,
+    .stApp div[data-testid="stPopover"] button span,
+    .stApp div[data-testid="stPopover"] button div,
+    .stApp button[data-testid="stPopoverButton"] p,
+    .stApp button[data-testid="stPopoverButton"] span,
+    .stApp button[data-testid="stPopoverButton"] div,
+    .stApp button[data-testid="stPopoverButton"] svg {{
+        background: transparent !important;
+        background-color: transparent !important;
         color: #FFFFFF !important;
         fill: #FFFFFF !important;
     }}
     div[data-testid="stPopoverBody"] {{
         background-color: {CHAT_BG} !important;
-        border: 1.5px solid {ACCENT_MAIN} !important;
+        border: 1.5px solid #0284C7 !important;
         border-radius: 14px !important;
         width: 380px !important;
         max-width: calc(100vw - 36px) !important;
