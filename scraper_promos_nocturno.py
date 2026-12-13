@@ -69,45 +69,51 @@ def _extraer_promos_desde_objeto(obj, acum=None):
                 _extraer_promos_desde_objeto(v, acum)
     return acum
 
+def _extraer_chunks_next_flight(html: str):
+    """Decodifica los bloques self.__next_f.push([1, "..."]) de Next.js App Router."""
+    objetos = []
+    chunks = re.findall(r'self\.__next_f\.push\(\[\s*1\s*,\s*("(?:\.|[^"\])*")\s*\]\)', html, flags=re.S)
+    for raw_str in chunks:
+        try:
+            decoded = json.loads(raw_str)
+        except Exception:
+            continue
+        # Buscar fragmentos JSON embebidos dentro del stream Flight (ej: "1a:{...}" o "[{...}]")
+        for m in re.finditer(r'(?:\{[^{}]*"(?:percentage|discount|cashback|cap|maxAmount|merchant|merchants)"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\[[^\[\]]*\{[^{}]*"(?:percentage|discount|cashback|cap)"[^{}]*\}[^\[\]]*\])', decoded, flags=re.I):
+            try:
+                parsed = json.loads(m.group(0))
+                _extraer_promos_desde_objeto(parsed, objetos)
+            except Exception:
+                pass
+    return objetos
+
 def obtener_promos_reales_modo():
-    """Intenta leer el JSON público de MODO o el payload embebido de modo.com.ar/promos."""
+    """Extrae promociones reales desde el stream Next.js Flight de promoshub.modo.com.ar/promos."""
     raw_items = []
     fuente_usada = ""
 
-    # 1. Intentar endpoints JSON directos
-    for url in MODO_ENDPOINTS:
+    urls_modo = [
+        "https://promoshub.modo.com.ar/promos",
+        "https://www.modo.com.ar/promos",
+    ]
+
+    for url in urls_modo:
         try:
             req = urllib.request.Request(url, headers=HEADERS_HTTP)
-            with urllib.request.urlopen(req, timeout=12) as resp:
+            with urllib.request.urlopen(req, timeout=14) as resp:
                 if resp.getcode() == 200:
-                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                    raw_items = _extraer_promos_desde_objeto(data)
+                    html = resp.read().decode("utf-8", errors="ignore")
+                    raw_items = _extraer_chunks_next_flight(html)
                     if raw_items:
                         fuente_usada = url
                         break
         except Exception:
             continue
 
-    # 2. Fallback: extraer JSON estructurado __NEXT_DATA__ de la página oficial de MODO
-    if not raw_items:
-        try:
-            req = urllib.request.Request("https://www.modo.com.ar/promos", headers=HEADERS_HTTP)
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
-                m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, flags=re.S)
-                if m:
-                    next_json = json.loads(m.group(1))
-                    raw_items = _extraer_promos_desde_objeto(next_json)
-                    if raw_items:
-                        fuente_usada = "https://www.modo.com.ar/promos (__NEXT_DATA__)"
-        except Exception:
-            pass
-
     normalizadas = []
+    vistas = set()
     for it in raw_items:
-        txt_completo = json.dumps(it, ensure_ascii=False)
-        # Porcentaje real
-        pct_val = it.get("percentage") or it.get("porcentaje") or it.get("discount") or 0
+        pct_val = it.get("percentage") or it.get("porcentaje") or it.get("discount") or it.get("cashback") or 0
         if isinstance(pct_val, str):
             m_pct = re.search(r"(\d{1,2})\s*%", pct_val)
             pct_val = float(m_pct.group(1)) if m_pct else 0.0
@@ -115,14 +121,12 @@ def obtener_promos_reales_modo():
         if pct_val <= 0 or pct_val > 80:
             continue
 
-        # Tope real en pesos
-        tope_val = it.get("cap") or it.get("maxAmount") or it.get("tope") or it.get("tope_reintegro") or 0
+        tope_val = it.get("cap") or it.get("maxAmount") or it.get("tope") or it.get("tope_reintegro") or it.get("limit") or 0
         if isinstance(tope_val, str):
             digits = re.sub(r"[^\d]", "", tope_val)
             tope_val = float(digits) if digits else 0.0
         tope_val = float(tope_val or 0)
 
-        # Comercio
         com = it.get("merchantName") or it.get("comercio") or it.get("title") or it.get("name") or ""
         if isinstance(com, dict):
             com = com.get("name", "")
@@ -130,13 +134,16 @@ def obtener_promos_reales_modo():
         if not com or len(com) > 80:
             continue
 
-        # Entidad bancaria emisora o MODO
         banco = it.get("bankName") or it.get("entidad") or "MODO"
         if isinstance(banco, dict):
             banco = banco.get("name", "MODO")
         banco = str(banco).strip() or "MODO"
 
-        # Fecha fin ISO (YYYY-MM-DD)
+        clave = (banco.lower(), com.lower(), pct_val, tope_val)
+        if clave in vistas:
+            continue
+        vistas.add(clave)
+
         raw_end = str(it.get("endDate") or it.get("validTo") or it.get("fecha_fin") or "")
         m_iso = re.search(r"(\d{4}-\d{2}-\d{2})", raw_end)
         fecha_fin = m_iso.group(1) if m_iso else "2026-12-31"
