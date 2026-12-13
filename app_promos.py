@@ -186,27 +186,11 @@ if es_claro:
     BORDER_CARD = "#E2E8F0"
     TEXT_PRIMARY = "#0F172A"
     TEXT_SECONDARY = "#475569"
-    ACCENT_MAIN = "#0033A0"      # Azul institucional Macro
-    ACCENT_LIGHT = "#E0ECFF"
+    ACCENT_MAIN = "#0033A0"
     BADGE_OFF_BG = "#0033A0"
     BADGE_OFF_TXT = "#FFFFFF"
     CHAT_BG = "#FFFFFF"
     CHAT_MSG_BG = "#F1F5F9"
-else:
-    BG_APP = "#070D19"
-    BG_SIDEBAR = "#0B1324"
-    BG_CARD = "#0F1A30"
-    BORDER_CARD = "#1E293B"
-    TEXT_PRIMARY = "#F8FAFC"
-    TEXT_SECONDARY = "#94A3B8"
-    ACCENT_MAIN = "#38BDF8"
-    ACCENT_LIGHT = "#0C2340"
-    BADGE_OFF_BG = "#10B981"
-    BADGE_OFF_TXT = "#042F2E"
-    CHAT_BG = "#0B1324"
-    CHAT_MSG_BG = "#13203B"
-
-if es_claro:
     BTN_SEC_BG = "#FFFFFF"
     BTN_SEC_TXT = "#0F172A"
     BTN_SEC_BORDER = "#CBD5E1"
@@ -218,6 +202,17 @@ if es_claro:
     INPUT_TXT = "#0F172A"
     INPUT_BORDER = "#CBD5E1"
 else:
+    BG_APP = "#070D19"
+    BG_SIDEBAR = "#0B1324"
+    BG_CARD = "#0F1A30"
+    BORDER_CARD = "#1E293B"
+    TEXT_PRIMARY = "#F8FAFC"
+    TEXT_SECONDARY = "#94A3B8"
+    ACCENT_MAIN = "#38BDF8"
+    BADGE_OFF_BG = "#10B981"
+    BADGE_OFF_TXT = "#042F2E"
+    CHAT_BG = "#0B1324"
+    CHAT_MSG_BG = "#13203B"
     BTN_SEC_BG = "#13203B"
     BTN_SEC_TXT = "#F8FAFC"
     BTN_SEC_BORDER = "#2A3F66"
@@ -231,13 +226,17 @@ else:
 
 st.markdown(f"""
 <style>
+    /* Ocultar barra superior fantasma (Share / Deploy) */
+    header[data-testid="stHeader"],
+    div[data-testid="stToolbar"],
+    div[data-testid="stDecoration"] {{
+        display: none !important;
+    }}
+
     /* Fondo general */
     .stApp {{
         background-color: {BG_APP} !important;
         color: {TEXT_PRIMARY} !important;
-    }}
-    header[data-testid="stHeader"] {{
-        background-color: transparent !important;
     }}
 
     /* Sidebar estilo columna izquierda Tienda Macro */
@@ -254,7 +253,7 @@ st.markdown(f"""
         color: {TEXT_PRIMARY} !important;
     }}
 
-    /* Botones secundarios (no seleccionados) acordes al tema Claro / Oscuro */
+    /* Botones secundarios acordes al tema Claro / Oscuro */
     .stApp button[kind="secondary"],
     section[data-testid="stSidebar"] button[kind="secondary"] {{
         background-color: {BTN_SEC_BG} !important;
@@ -262,7 +261,6 @@ st.markdown(f"""
         border: 1px solid {BTN_SEC_BORDER} !important;
         border-radius: 8px !important;
         font-weight: 600 !important;
-        transition: all 0.15s ease !important;
     }}
     .stApp button[kind="secondary"] p,
     section[data-testid="stSidebar"] button[kind="secondary"] p {{
@@ -272,10 +270,9 @@ st.markdown(f"""
     section[data-testid="stSidebar"] button[kind="secondary"]:hover {{
         background-color: {BTN_SEC_HOVER_BG} !important;
         border-color: {BTN_SEC_HOVER_BORDER} !important;
-        color: {BTN_SEC_TXT} !important;
     }}
 
-    /* Botones primarios (rubro/filtro activo) en azul institucional en lugar de rojo */
+    /* Botones primarios (filtro activo) */
     .stApp button[kind="primary"],
     section[data-testid="stSidebar"] button[kind="primary"] {{
         background-color: {BTN_PRI_BG} !important;
@@ -289,14 +286,16 @@ st.markdown(f"""
         color: {BTN_PRI_TXT} !important;
     }}
 
-    /* Inputs de texto y Selectboxes acordes al tema Claro / Oscuro */
-    .stApp div[data-baseweb="input"] > div,
+    /* Inputs y Selectboxes acordes al tema Claro / Oscuro */
+    .stApp div[data-baseweb="base-input"],
+    .stApp div[data-baseweb="input"],
     .stApp div[data-baseweb="select"] > div,
-    section[data-testid="stSidebar"] div[data-baseweb="input"] > div,
+    section[data-testid="stSidebar"] div[data-baseweb="base-input"],
+    section[data-testid="stSidebar"] div[data-baseweb="input"],
     section[data-testid="stSidebar"] div[data-baseweb="select"] > div {{
         background-color: {INPUT_BG} !important;
         color: {INPUT_TXT} !important;
-        border-color: {INPUT_BORDER} !important;
+        border: 1px solid {INPUT_BORDER} !important;
         border-radius: 8px !important;
     }}
     .stApp input,
@@ -304,7 +303,7 @@ st.markdown(f"""
         color: {INPUT_TXT} !important;
     }}
 
-    /* Expanders (Mega-menú superior y acordeones laterales) */
+    /* Acordeones (Bancos y Billeteras, Segmento, Medio de Pago y Mega-menu) */
     .stApp details,
     section[data-testid="stSidebar"] details {{
         background-color: {BG_CARD} !important;
@@ -312,9 +311,31 @@ st.markdown(f"""
         border-radius: 10px !important;
     }}
     .stApp details summary,
-    section[data-testid="stSidebar"] details summary {{
+    section[data-testid="stSidebar"] details summary,
+    section[data-testid="stSidebar"] details summary:hover,
+    section[data-testid="stSidebar"] details[open] > summary {{
+        background-color: {INPUT_BG} !important;
         color: {TEXT_PRIMARY} !important;
+        border-radius: 8px !important;
         font-weight: 700 !important;
+    }}
+    section[data-testid="stSidebar"] details summary svg {{
+        fill: {TEXT_PRIMARY} !important;
+        color: {TEXT_PRIMARY} !important;
+    }}
+
+    /* Checkboxes limpios en Modo Claro y Oscuro */
+    div[data-testid="stCheckbox"] label span:first-child {{
+        background-color: {INPUT_BG} !important;
+        border: 1.5px solid {INPUT_BORDER} !important;
+        border-radius: 4px !important;
+    }}
+    div[data-testid="stCheckbox"] label:has(input:checked) span:first-child {{
+        background-color: {ACCENT_MAIN} !important;
+        border-color: {ACCENT_MAIN} !important;
+    }}
+    div[data-testid="stCheckbox"] input {{
+        accent-color: {ACCENT_MAIN} !important;
     }}
 
     /* Top Navbar Azul Macro */
@@ -342,7 +363,7 @@ st.markdown(f"""
         margin: 0;
     }}
 
-    /* Breadcrumb estilo Tienda > Rubro > Dia */
+    /* Breadcrumb */
     .breadcrumb-bar {{
         font-size: 0.84rem;
         color: {TEXT_SECONDARY};
@@ -356,7 +377,7 @@ st.markdown(f"""
         color: {ACCENT_MAIN};
     }}
 
-    /* Tarjetas de promoción estilo producto Tienda Macro */
+    /* Tarjetas de promoción */
     .promo-card {{
         background-color: {BG_CARD};
         border: 1px solid {BORDER_CARD};
@@ -464,63 +485,6 @@ st.markdown(f"""
     div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child div.stButton > button p {{
         color: #FFFFFF !important;
     }}
-
-    /* Ocultar barra superior fantasma (Share / Deploy) para que no pise los botones */
-    header[data-testid="stHeader"],
-    div[data-testid="stToolbar"],
-    div[data-testid="stDecoration"] {
-        display: none !important;
-    }
-
-    /* Cabecera de expanders (Bancos y Billeteras, Segmento, Medio de Pago) acorde al tema */
-    .stApp details,
-    section[data-testid="stSidebar"] details {
-        background-color: {BG_CARD} !important;
-        border: 1px solid {BORDER_CARD} !important;
-        border-radius: 10px !important;
-    }
-    .stApp details summary,
-    section[data-testid="stSidebar"] details summary,
-    section[data-testid="stSidebar"] details summary:hover,
-    section[data-testid="stSidebar"] details[open] > summary {
-        background-color: {INPUT_BG} !important;
-        color: {TEXT_PRIMARY} !important;
-        border-radius: 8px !important;
-    }
-    section[data-testid="stSidebar"] details summary svg {
-        fill: {TEXT_PRIMARY} !important;
-        color: {TEXT_PRIMARY} !important;
-    }
-
-    /* Caja de búsqueda interna ("Buscar entidades...") y todos los inputs en Modo Claro/Oscuro */
-    .stApp div[data-baseweb="base-input"],
-    .stApp div[data-baseweb="input"],
-    section[data-testid="stSidebar"] div[data-baseweb="base-input"],
-    section[data-testid="stSidebar"] div[data-baseweb="input"] {
-        background-color: {INPUT_BG} !important;
-        border: 1px solid {INPUT_BORDER} !important;
-        border-radius: 8px !important;
-    }
-    section[data-testid="stSidebar"] input::placeholder,
-    .stApp input::placeholder {
-        color: {TEXT_SECONDARY} !important;
-        opacity: 0.85 !important;
-    }
-
-    /* Checkboxes: cuadradito blanco con borde gris en Modo Claro y tilde azul Macro */
-    div[data-testid="stCheckbox"] label span:first-child {
-        background-color: {INPUT_BG} !important;
-        border: 1.5px solid {INPUT_BORDER} !important;
-        border-radius: 4px !important;
-    }
-    div[data-testid="stCheckbox"] input:checked + div,
-    div[data-testid="stCheckbox"] label:has(input:checked) span:first-child {
-        background-color: {ACCENT_MAIN} !important;
-        border-color: {ACCENT_MAIN} !important;
-    }
-    div[data-testid="stCheckbox"] input {
-        accent-color: {ACCENT_MAIN} !important;
-    }
 </style>
 """, unsafe_allow_html=True)
 
