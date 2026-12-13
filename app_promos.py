@@ -700,7 +700,7 @@ with top_c4:
         st.rerun()
 
 # ==============================================================================
-# 2. BARRA LATERAL REORDENADA CON LÓGICA MENTAL APB
+# 2. COLUMNA IZQUIERDA DE FILTROS (DESPLEGABLE CON BOTÓN ☰ FILTROS)
 # ==============================================================================
 iconos_rubro = {
     "Todos": "🌐",
@@ -717,6 +717,8 @@ iconos_rubro = {
     "Otros": "✨"
 }
 rubros_disponibles = ["Todos"] + sorted(df_all["rubro"].unique().tolist())
+entidades_todas = sorted(df_all["entidad"].unique().tolist())
+segmentos_todos = sorted(df_all["segmento"].unique().tolist())
 
 if st.session_state.sidebar_abierta:
     col_filtros, col_main = st.columns([1.15, 3.85], gap="large")
@@ -727,118 +729,114 @@ else:
 if col_filtros is not None:
     with col_filtros:
         with st.container(border=True):
-        # PASO 1 APB: ¿CUÁNDO COMPRÁS?
-        st.markdown("### 1️⃣ ¿Cuándo comprás?")
-        c_d1, c_d2 = st.columns([1, 1])
-        if c_d1.button(f"⚡ Hoy ({dia_hoy_nombre[:3]})", use_container_width=True, type="primary" if st.session_state.dia_sel == dia_hoy_nombre else "secondary"):
-            st.session_state.dia_sel = dia_hoy_nombre
-            st.rerun()
-        if c_d2.button("🗓️ Toda la semana", use_container_width=True, type="primary" if st.session_state.dia_sel == "Todos los días" else "secondary"):
-            st.session_state.dia_sel = "Todos los días"
-            st.rerun()
-
-        opciones_dias = ["Todos los días"] + DIAS_SEMANA
-        idx_dia = opciones_dias.index(st.session_state.dia_sel) if st.session_state.dia_sel in opciones_dias else 0
-        dia_elegido = st.selectbox(
-            "Elegir otro día",
-            opciones_dias,
-            index=idx_dia,
-            label_visibility="collapsed",
-            format_func=lambda d: f"📅 {d} (Hoy)" if d == dia_hoy_nombre else f"📅 {d}"
-        )
-        if dia_elegido != st.session_state.dia_sel:
-            st.session_state.dia_sel = dia_elegido
-            st.rerun()
-
-        st.divider()
-
-        # PASO 2 APB: ¿QUÉ BANCOS O BILLETERAS TENÉS? + GUARDAR EN URL
-        st.markdown("### 2️⃣ Tus Bancos y Billeteras")
-        with st.expander("🏦 Elegir mis entidades", expanded=True):
-            filtro_txt_ent = st.text_input("Buscar banco...", placeholder="Filtrar banco o billetera...", label_visibility="collapsed", key="search_ent_side")
-            entidades_todas = sorted(df_all["entidad"].unique().tolist())
-            entidades_filtradas_lista = [e for e in entidades_todas if filtro_txt_ent.lower() in e.lower()]
-            entidades_seleccionadas = []
-            for ent in entidades_filtradas_lista:
-                if st.checkbox(ent, key=f"chk_ent_{ent}"):
-                    entidades_seleccionadas.append(ent)
-
-            # Recoger también las tildadas que no estén visibles por filtro de búsqueda
-            entidades_seleccionadas = [e for e in entidades_todas if st.session_state.get(f"chk_ent_{e}", False)]
-
-            if entidades_seleccionadas:
-                if st.button("📌 Fijar mis bancos en el link", use_container_width=True, help="Guarda tus bancos en la dirección web para agregarla a favoritos y no volver a tildarlos"):
-                    st.query_params["bancos"] = ",".join(entidades_seleccionadas)
-                    st.success("¡Listo! Guardá esta página en tus Favoritos.")
-
-        st.divider()
-
-        # PASO 3 APB: ATAJOS DE 1 CLIC
-        st.markdown("### 3️⃣ Atajos rápidos")
-        st.session_state.solo_jubilados_cud = st.checkbox("👴 Jubilados, Pensionados y CUD", value=st.session_state.solo_jubilados_cud)
-        st.session_state.solo_cuotas = st.checkbox("💳 Solo con cuotas sin interés", value=st.session_state.solo_cuotas)
-        st.session_state.solo_modo = st.checkbox("📲 Pagando con QR MODO", value=st.session_state.solo_modo)
-
-        st.divider()
-
-        # PASO 4 APB: RUBROS / CATEGORÍAS (CONTADORES SINCRONIZADOS)
-        st.markdown("### 4️⃣ ¿Qué vas a comprar?")
-        df_side_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
-        if entidades_seleccionadas:
-            df_side_dia = df_side_dia[df_side_dia["entidad"].isin(entidades_seleccionadas)]
-
-        if st.button(f"🌐 Todos los rubros ({len(df_side_dia)})", use_container_width=True, type="primary" if st.session_state.rubro_sel == "Todos" else "secondary"):
-            st.session_state.rubro_sel = "Todos"
-            st.rerun()
-
-        for rub in [r for r in rubros_disponibles if r != "Todos"]:
-            cant_r = len(df_side_dia[df_side_dia["rubro"] == rub])
-            activo_r = (st.session_state.rubro_sel == rub)
-            if st.button(f"{iconos_rubro.get(rub, '•')} {rub} ({cant_r})", key=f"side_rub_{rub}", use_container_width=True, type="primary" if activo_r else "secondary"):
-                st.session_state.rubro_sel = rub
-                if cant_r == 0 and st.session_state.dia_sel != "Todos los días":
-                    st.session_state.dia_sel = "Todos los días"
+            # PASO 1 APB: ¿CUÁNDO COMPRÁS?
+            st.markdown("### 1️⃣ ¿Cuándo comprás?")
+            c_d1, c_d2 = st.columns([1, 1])
+            if c_d1.button(f"⚡ Hoy ({dia_hoy_nombre[:3]})", use_container_width=True, type="primary" if st.session_state.dia_sel == dia_hoy_nombre else "secondary"):
+                st.session_state.dia_sel = dia_hoy_nombre
+                st.rerun()
+            if c_d2.button("🗓️ Semana", use_container_width=True, type="primary" if st.session_state.dia_sel == "Todos los días" else "secondary"):
+                st.session_state.dia_sel = "Todos los días"
                 st.rerun()
 
-        st.divider()
+            opciones_dias = ["Todos los días"] + DIAS_SEMANA
+            idx_dia = opciones_dias.index(st.session_state.dia_sel) if st.session_state.dia_sel in opciones_dias else 0
+            dia_elegido = st.selectbox(
+                "Elegir otro día",
+                opciones_dias,
+                index=idx_dia,
+                label_visibility="collapsed",
+                format_func=lambda d: f"📅 {d} (Hoy)" if d == dia_hoy_nombre else f"📅 {d}"
+            )
+            if dia_elegido != st.session_state.dia_sel:
+                st.session_state.dia_sel = dia_elegido
+                st.rerun()
 
-        # PASO 5: SEGMENTO Y ORDENAMIENTO
-        with st.expander("💎 Segmento / Paquete", expanded=False):
-            segmentos_todos = sorted(df_all["segmento"].unique().tolist())
-            segmentos_seleccionados = []
-            for seg in segmentos_todos:
-                if st.checkbox(seg, key=f"chk_seg_{seg}"):
-                    segmentos_seleccionados.append(seg)
+            st.divider()
 
-        st.session_state.orden_sel = st.selectbox(
-            "Ordenar resultados por",
-            [
-                "Mayor % de descuento",
-                "Mayor tope de reintegro",
-                "Más cuotas sin interés",
-                "Entidad (A - Z)"
-            ]
-        )
+            # PASO 2 APB: TUS BANCOS Y BILLETERAS + GUARDAR EN URL
+            st.markdown("### 2️⃣ Tus Bancos y Billeteras")
+            with st.expander("🏦 Elegir mis entidades", expanded=True):
+                filtro_txt_ent = st.text_input("Buscar banco...", placeholder="Filtrar banco o billetera...", label_visibility="collapsed", key="search_ent_side")
+                entidades_filtradas_lista = [e for e in entidades_todas if filtro_txt_ent.lower() in e.lower()]
+                for ent in entidades_filtradas_lista:
+                    st.checkbox(ent, key=f"chk_ent_{ent}")
 
-        if st.button("🔄 Limpiar todos los filtros", use_container_width=True):
-            st.session_state.rubro_sel = "Todos"
-            st.session_state.dia_sel = "Todos los días"
-            st.session_state.solo_cuotas = False
-            st.session_state.solo_jubilados_cud = False
-            st.session_state.solo_modo = False
-            st.session_state.monto_gasto = 0
-            for k in list(st.session_state.keys()):
-                if k.startswith(("chk_ent_", "chk_seg_")):
-                    st.session_state[k] = False
-            if "bancos" in st.query_params:
-                del st.query_params["bancos"]
-            st.rerun()
+                entidades_activas_tmp = [e for e in entidades_todas if st.session_state.get(f"chk_ent_{e}", False)]
+                if entidades_activas_tmp:
+                    if st.button("📌 Fijar mis bancos en el link", use_container_width=True, help="Guarda tus bancos en la dirección web para agregarla a favoritos"):
+                        st.query_params["bancos"] = ",".join(entidades_activas_tmp)
+                        st.success("¡Listo! Guardá esta página en tus Favoritos.")
 
+            st.divider()
 
+            # PASO 3 APB: ATAJOS RÁPIDOS
+            st.markdown("### 3️⃣ Atajos rápidos")
+            st.session_state.solo_jubilados_cud = st.checkbox("👴 Jubilados, Pensionados y CUD", value=st.session_state.solo_jubilados_cud)
+            st.session_state.solo_cuotas = st.checkbox("💳 Solo con cuotas sin interés", value=st.session_state.solo_cuotas)
+            st.session_state.solo_modo = st.checkbox("📲 Pagando con QR MODO", value=st.session_state.solo_modo)
+
+            st.divider()
+
+            # PASO 4 APB: RUBROS / CATEGORÍAS
+            st.markdown("### 4️⃣ ¿Qué vas a comprar?")
+            entidades_sel_cnt = [e for e in entidades_todas if st.session_state.get(f"chk_ent_{e}", False)]
+            df_side_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
+            if entidades_sel_cnt:
+                df_side_dia = df_side_dia[df_side_dia["entidad"].isin(entidades_sel_cnt)]
+
+            if st.button(f"🌐 Todos los rubros ({len(df_side_dia)})", use_container_width=True, type="primary" if st.session_state.rubro_sel == "Todos" else "secondary"):
+                st.session_state.rubro_sel = "Todos"
+                st.rerun()
+
+            for rub in [r for r in rubros_disponibles if r != "Todos"]:
+                cant_r = len(df_side_dia[df_side_dia["rubro"] == rub])
+                activo_r = (st.session_state.rubro_sel == rub)
+                if st.button(f"{iconos_rubro.get(rub, '•')} {rub} ({cant_r})", key=f"side_rub_{rub}", use_container_width=True, type="primary" if activo_r else "secondary"):
+                    st.session_state.rubro_sel = rub
+                    if cant_r == 0 and st.session_state.dia_sel != "Todos los días":
+                        st.session_state.dia_sel = "Todos los días"
+                    st.rerun()
+
+            st.divider()
+
+            # PASO 5: SEGMENTO Y ORDENAMIENTO
+            with st.expander("💎 Segmento / Paquete", expanded=False):
+                for seg in segmentos_todos:
+                    st.checkbox(seg, key=f"chk_seg_{seg}")
+
+            st.session_state.orden_sel = st.selectbox(
+                "Ordenar resultados por",
+                [
+                    "Mayor % de descuento",
+                    "Mayor tope de reintegro",
+                    "Más cuotas sin interés",
+                    "Entidad (A - Z)"
+                ]
+            )
+
+            if st.button("🔄 Limpiar todos los filtros", use_container_width=True):
+                st.session_state.rubro_sel = "Todos"
+                st.session_state.dia_sel = "Todos los días"
+                st.session_state.solo_cuotas = False
+                st.session_state.solo_jubilados_cud = False
+                st.session_state.solo_modo = False
+                st.session_state.monto_gasto = 0
+                for k in list(st.session_state.keys()):
+                    if k.startswith(("chk_ent_", "chk_seg_")):
+                        st.session_state[k] = False
+                if "bancos" in st.query_params:
+                    del st.query_params["bancos"]
+                st.rerun()
+
+# Leer selecciones activas (funciona tanto con columna abierta como cerrada)
+entidades_seleccionadas = [e for e in entidades_todas if st.session_state.get(f"chk_ent_{e}", False)]
+segmentos_seleccionados = [s for s in segmentos_todos if st.session_state.get(f"chk_seg_{s}", False)]
+
+# ==============================================================================
+# 3. CONTENIDO PRINCIPAL: PÍLDORAS RÁPIDAS + CHIPS + GRILLA DE TARJETAS
+# ==============================================================================
 with col_main:
-    # ==============================================================================
-    # 3. FILA DE ACCESOS RÁPIDOS DE RUBROS (PÍLDORAS APB SIN ACORDEÓN REDUNDANTE)
-    # ==============================================================================
     rubros_destacados = [
         ("Todos", "🌐 Todos"),
         ("Supermercados", "🛒 Súper"),
@@ -860,9 +858,6 @@ with col_main:
                     st.session_state.dia_sel = "Todos los días"
             st.rerun()
 
-    # ==============================================================================
-    # 4. APLICAR FILTROS + CÁLCULO DE AHORRO EN PESOS SI INGRESÓ MONTO
-    # ==============================================================================
     df = df_all.copy()
 
     if st.session_state.rubro_sel != "Todos":
@@ -897,7 +892,6 @@ with col_main:
             df["vigencia_detalle"].str.lower().str.contains(q)
         ]
 
-    # Cálculo dinámico de ahorro en pesos si el usuario ingresó un gasto estimado
     gasto_est = st.session_state.monto_gasto
     if gasto_est > 0 and not df.empty:
         def _calc_ahorro(row):
@@ -918,9 +912,6 @@ with col_main:
         else:
             df = df.sort_values(by=["entidad", "porcentaje"], ascending=[True, False])
 
-    # ==============================================================================
-    # 5. BREADCRUMB + CHIPS DE FILTROS ACTIVOS CON BOTÓN ✕ + GRILLA DE TARJETAS
-    # ==============================================================================
     ruta_bancos = f" > {', '.join(entidades_seleccionadas)}" if entidades_seleccionadas else ""
     extra_calc = f" • Ordenado por <b>mayor ahorro para una compra de ${gasto_est:,}</b>".replace(",", ".") if gasto_est > 0 else ""
 
@@ -931,7 +922,6 @@ with col_main:
         unsafe_allow_html=True
     )
 
-    # Chips removibles si hay filtros activos
     chips = []
     if st.session_state.dia_sel != "Todos los días":
         chips.append(("dia", f"📅 {st.session_state.dia_sel} ✕"))
@@ -977,9 +967,10 @@ with col_main:
                     st.session_state[k] = False
             st.rerun()
     else:
-        filas = [df.iloc[i:i+3] for i in range(0, len(df), 3)]
+        num_cols = 3 if st.session_state.sidebar_abierta else 4
+        filas = [df.iloc[i:i+num_cols] for i in range(0, len(df), num_cols)]
         for bloque in filas:
-            cols = st.columns(3)
+            cols = st.columns(num_cols)
             for idx, (_, row) in enumerate(bloque.iterrows()):
                 with cols[idx]:
                     logo_html = obtener_logo_html(row["entidad"], size=28)
@@ -1026,8 +1017,6 @@ with col_main:
                         f'</div>'
                     )
                     st.markdown(html_tarjeta, unsafe_allow_html=True)
-
-
 
 # ==============================================================================
 # 6. PANEL DE ADMINISTRACIÓN OCULTO (?admin=1)
