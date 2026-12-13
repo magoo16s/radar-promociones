@@ -7,7 +7,7 @@ import streamlit as st
 from logos_entidades import obtener_logo_html
 
 st.set_page_config(
-    page_title="Radar Central de Beneficios & Descuentos",
+    page_title="Paseo de Beneficios · Para vos y tu bolsillo",
     page_icon="💳",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -111,7 +111,7 @@ def responder_consulta_promos(pregunta: str, df_all, dia_hoy: str) -> str:
     contexto_bd = "\n".join(registros)
 
     prompt_sistema = (
-        f"Sos un asistente amable y claro del 'Radar Central de Beneficios y Descuentos' de Argentina. Hoy es {dia_hoy}. "
+        f"Sos un asistente amable y claro de 'Paseo de Beneficios' de Argentina. Hoy es {dia_hoy}. "
         f"Ayudá al usuario a elegir qué descuento o cuotas le conviene usar basándote EXCLUSIVAMENTE en los datos provistos. "
         f"Usá viñetas cortas y resaltá en **negrita** Banco/Billetera, % o cuotas, comercios y medio de pago."
     )
@@ -611,8 +611,8 @@ with top_c1:
     st.markdown(f"""
     <div class="macro-topbar" style="height: 62px; padding: 10px 16px;">
         <div>
-            <div class="macro-topbar-title">Radar Central de Beneficios</div>
-            <div class="macro-topbar-sub">Buen {dia_hoy_nombre.lower()} · Elegí dónde te conviene pagar hoy</div>
+            <div class="macro-topbar-title">Paseo de Beneficios</div>
+            <div class="macro-topbar-sub">Para vos y tu bolsillo · Buen {dia_hoy_nombre.lower()}, elegí dónde ahorrar hoy</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -926,7 +926,7 @@ with col_main:
 # ==============================================================================
 if st.query_params.get("admin") == "1":
     st.divider()
-    st.subheader("🔐 Administración del Radar")
+    st.subheader("Administración · Paseo de Beneficios")
     admin_pass_real = st.secrets.get("ADMIN_PASSWORD", os.environ.get("ADMIN_PASSWORD", "macro2026"))
     pwd = st.text_input("Contraseña de administrador:", type="password")
     if pwd == admin_pass_real:
