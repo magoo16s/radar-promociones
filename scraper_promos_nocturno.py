@@ -70,7 +70,7 @@ def _extraer_promos_desde_objeto(obj, acum=None):
     return acum
 
 def obtener_promos_reales_modo():
-    """Extrae promociones desde los chunks Next.js Flight de promoshub.modo.com.ar/promos."""
+    """Extrae promociones limpias desde los chunks Next.js Flight de promoshub.modo.com.ar/promos."""
     urls_modo = [
         "https://promoshub.modo.com.ar/promos",
         "https://www.modo.com.ar/promos",
@@ -101,17 +101,40 @@ def obtener_promos_reales_modo():
             textos_decodificados.append(rc)
 
     payload_unido = "\n".join(textos_decodificados)
+
+    comercios_validos = [
+        "Coto", "Carrefour", "Jumbo", "Disco", "Vea", "Changomas", "ChangoMás",
+        "La Anónima", "Día", "YPF", "Axion", "Shell", "Puma", "Farmacity",
+        "Simplicity", "Freddo", "McDonald's", "McDonald", "Mostaza", "Burger King",
+        "Havanna", "Grido", "Café Martínez", "Starbucks", "Open 25",
+        "Mercado Libre", "PedidosYa", "Rappi"
+    ]
+    bancos_validos = [
+        "Banco Macro", "Banco Galicia", "BBVA", "Banco Santander", "Santander",
+        "Banco Nación", "Banco Ciudad", "ICBC", "Banco Supervielle", "Supervielle",
+        "Banco Patagonia", "Patagonia", "Banco Hipotecario", "Hipotecario",
+        "Banco Credicoop", "Credicoop", "Banco Comafi", "Comafi", "MODO"
+    ]
+    tokens_ruido = (
+        "{", "}", "[", "]", "http", "children", "classname", "style", "href",
+        "tope", "reintegro", "descuento", "cuotas", "vigencia", "legales",
+        "bases", "undefined", "null", "schema.org", "breadcrumb"
+    )
+
     normalizadas = []
     vistas = set()
 
-    # Buscar segmentos con porcentaje y/o tope en pesos dentro del stream Flight
-    for m in re.finditer(r'(.{0,180}?(?:\d{1,2}\s*%\s*(?:OFF|de reintegro|de descuento|cashback)?|tope\s*(?:de\s*)?\$?\s*[\d.]+).{0,180}?)', payload_unido, flags=re.I | re.S):
+    for m in re.finditer(r'(.{0,160}?\b\d{1,2}\s*%.{0,160}?)', payload_unido, flags=re.I | re.S):
         frag = re.sub(r'[\x00-\x1f]+', ' ', m.group(1))
+        frag_l = frag.lower()
+        if any(tok in frag_l for tok in tokens_ruido):
+            continue
+
         m_pct = re.search(r'\b(\d{1,2})\s*%', frag)
         if not m_pct:
             continue
         pct_val = float(m_pct.group(1))
-        if pct_val <= 0 or pct_val > 80:
+        if pct_val <= 0 or pct_val > 75:
             continue
 
         m_tope = re.search(r'(?:tope|m[aá]ximo|hasta)\s*(?:de\s*)?\$?\s*([\d.]{3,9})', frag, flags=re.I)
@@ -121,26 +144,21 @@ def obtener_promos_reales_modo():
             if digits:
                 tope_val = float(digits)
 
-        # Intentar detectar comercio o banco cercano en el fragmento
         comercio = ""
-        for c_cand in ["Coto", "Carrefour", "Jumbo", "Disco", "Vea", "Changomas", "YPF", "Axion", "Shell", "Farmacity", "Freddo", "McDonald", "Mostaza", "Día", "La Anónima"]:
+        for c_cand in comercios_validos:
             if re.search(rf'\b{re.escape(c_cand)}\b', frag, flags=re.I):
                 comercio = c_cand
                 break
 
         entidad = "MODO"
-        for b_cand in ["Banco Macro", "Banco Galicia", "BBVA", "Santander", "Banco Nación", "Banco Ciudad", "ICBC", "Supervielle", "Patagonia", "Hipotecario", "Credicoop", "Comafi"]:
+        for b_cand in bancos_validos:
             if re.search(rf'\b{re.escape(b_cand)}\b', frag, flags=re.I):
-                entidad = b_cand.replace("Santander", "Banco Santander")
+                entidad = "Banco Santander" if b_cand.lower() == "santander" else b_cand
                 break
 
+        # Exigir al menos un comercio conocido limpio para evitar guardar texto basura
         if not comercio:
-            # Tomar una etiqueta corta limpia si no matcheó comercio conocido
-            limpio = re.sub(r'[^A-Za-zÁÉÍÓÚáéíóúñÑ0-9 %$/.-]+', ' ', frag)
-            limpio = re.sub(r'\s+', ' ', limpio).strip()
-            if len(limpio) < 8:
-                continue
-            comercio = limpio[:45]
+            continue
 
         clave = (entidad.lower(), comercio.lower(), pct_val, tope_val)
         if clave in vistas:
