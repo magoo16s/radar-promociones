@@ -1,18 +1,31 @@
 import os
+import re
 import sqlite3
 from datetime import datetime
 import pandas as pd
 import streamlit as st
 from logos_entidades import obtener_logo_html
-import re
 
+st.set_page_config(
+    page_title="Radar Central de Beneficios & Descuentos",
+    page_icon="💳",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+DB_PATH = "promos_bancarias.db"
+DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+dia_hoy_nombre = DIAS_SEMANA[datetime.now().weekday()]
+
+# ==============================================================================
+# MOTOR DEL ASISTENTE CONVERSACIONAL EMBEBIDO (SIN DEPENDENCIAS EXTERNAS)
+# ==============================================================================
 def _seleccionar_contexto_relevante(pregunta: str, df_all, dia_hoy: str):
     q = pregunta.lower()
     df = df_all.copy()
-    dias_es = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 
     dia_objetivo = None
-    for d in dias_es:
+    for d in DIAS_SEMANA:
         d_sin_tilde = d.lower().replace("é", "e").replace("á", "a")
         if d.lower() in q or d_sin_tilde in q:
             dia_objetivo = d
@@ -51,6 +64,7 @@ def _seleccionar_contexto_relevante(pregunta: str, df_all, dia_hoy: str):
     df = df.sort_values(by=["porcentaje", "cuotas_sin_interes", "tope_reintegro"], ascending=[False, False, False]).head(35)
     return df, dia_objetivo
 
+
 def _respuesta_local_fallback(df_sub, dia_objetivo: str) -> str:
     if df_sub.empty:
         return (
@@ -71,6 +85,7 @@ def _respuesta_local_fallback(df_sub, dia_objetivo: str) -> str:
             f"({r['rubro']}) — Días: *{r['dias_semana']}* — Medio: {r['medio_pago']} ({tope_txt})."
         )
     return encabezado + "\n".join(lineas)
+
 
 def responder_consulta_promos(pregunta: str, df_all, dia_hoy: str) -> str:
     df_sub, dia_objetivo = _seleccionar_contexto_relevante(pregunta, df_all, dia_hoy)
@@ -115,19 +130,24 @@ def responder_consulta_promos(pregunta: str, df_all, dia_hoy: str) -> str:
         return _respuesta_local_fallback(df_sub, dia_objetivo)
 
 
-st.set_page_config(
-    page_title="Radar Central de Beneficios & Descuentos",
-    page_icon="💳",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+# ==============================================================================
+# CARGA DE DATOS DESDE SQLITE
+# ==============================================================================
+@st.cache_data(ttl=60)
+def cargar_promociones():
+    conn = sqlite3.connect(DB_PATH)
+    df = pd.read_sql_query("SELECT * FROM promociones WHERE activa = 1", conn)
+    conn.close()
+    for col in ["porcentaje", "tope_reintegro", "cuotas_sin_interes"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
+    for col in ["entidad", "tipo_entidad", "segmento", "rubro", "comercio", "dias_semana", "frecuencia_tope", "medio_pago", "vigencia_detalle", "programa_loyalty"]:
+        df[col] = df[col].fillna("").astype(str)
+    return df
 
-DB_PATH = "promos_bancarias.db"
-DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-dia_hoy_nombre = DIAS_SEMANA[datetime.now().weekday()]
+df_all = cargar_promociones()
 
 # ==============================================================================
-# ESTADO DE TEMA (CLARO / OSCURO) Y FILTROS
+# INICIALIZACIÓN DE ESTADO + RECUPERACIÓN DE "MIS BANCOS" DESDE URL (?bancos=...)
 # ==============================================================================
 if "tema_ui" not in st.session_state:
     st.session_state.tema_ui = "Claro"
@@ -147,6 +167,20 @@ if "solo_cuotas" not in st.session_state:
 if "solo_jubilados_cud" not in st.session_state:
     st.session_state.solo_jubilados_cud = False
 
+if "solo_modo" not in st.session_state:
+    st.session_state.solo_modo = False
+
+if "monto_gasto" not in st.session_state:
+    st.session_state.monto_gasto = 0
+
+if "bancos_url_cargados" not in st.session_state:
+    bancos_param = st.query_params.get("bancos", "")
+    if bancos_param:
+        lista_url = [b.strip() for b in bancos_param.split(",") if b.strip()]
+        for b in lista_url:
+            st.session_state[f"chk_ent_{b}"] = True
+    st.session_state.bancos_url_cargados = True
+
 if "chat_abierto" not in st.session_state:
     st.session_state.chat_abierto = False
 
@@ -159,23 +193,7 @@ if "chat_historial" not in st.session_state:
     ]
 
 # ==============================================================================
-# CARGA DE DATOS DESDE SQLITE
-# ==============================================================================
-@st.cache_data(ttl=60)
-def cargar_promociones():
-    conn = sqlite3.connect(DB_PATH)
-    df = pd.read_sql_query("SELECT * FROM promociones WHERE activa = 1", conn)
-    conn.close()
-    for col in ["porcentaje", "tope_reintegro", "cuotas_sin_interes"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
-    for col in ["entidad", "tipo_entidad", "segmento", "rubro", "comercio", "dias_semana", "medio_pago", "vigencia_detalle", "programa_loyalty"]:
-        df[col] = df[col].fillna("").astype(str)
-    return df
-
-df_all = cargar_promociones()
-
-# ==============================================================================
-# PALETA DINÁMICA MODO CLARO (ESTILO TIENDA MACRO) vs MODO OSCURO
+# PALETA DINÁMICA MODO CLARO vs MODO OSCURO (INDEPENDIENTE DEL SO)
 # ==============================================================================
 es_claro = (st.session_state.tema_ui == "Claro")
 
@@ -226,6 +244,19 @@ else:
 
 st.markdown(f"""
 <style>
+    /* Forzar esquema de color nativo del navegador segun tema elegido */
+    html, body, .stApp {{
+        color-scheme: {"light" if es_claro else "dark"} !important;
+        background-color: {BG_APP} !important;
+        color: {TEXT_PRIMARY} !important;
+    }}
+    :root {{
+        --primary-color: {ACCENT_MAIN} !important;
+        --background-color: {BG_APP} !important;
+        --secondary-background-color: {BG_SIDEBAR} !important;
+        --text-color: {TEXT_PRIMARY} !important;
+    }}
+
     /* Ocultar barra superior fantasma (Share / Deploy) */
     header[data-testid="stHeader"],
     div[data-testid="stToolbar"],
@@ -233,13 +264,7 @@ st.markdown(f"""
         display: none !important;
     }}
 
-    /* Fondo general */
-    .stApp {{
-        background-color: {BG_APP} !important;
-        color: {TEXT_PRIMARY} !important;
-    }}
-
-    /* Sidebar estilo columna izquierda Tienda Macro */
+    /* Sidebar estilo columna izquierda limpia */
     section[data-testid="stSidebar"] {{
         background-color: {BG_SIDEBAR} !important;
         border-right: 1px solid {BORDER_CARD} !important;
@@ -253,7 +278,7 @@ st.markdown(f"""
         color: {TEXT_PRIMARY} !important;
     }}
 
-    /* Botones secundarios acordes al tema Claro / Oscuro */
+    /* Botones secundarios y primarios acordes al tema */
     .stApp button[kind="secondary"],
     section[data-testid="stSidebar"] button[kind="secondary"] {{
         background-color: {BTN_SEC_BG} !important;
@@ -272,7 +297,6 @@ st.markdown(f"""
         border-color: {BTN_SEC_HOVER_BORDER} !important;
     }}
 
-    /* Botones primarios (filtro activo) */
     .stApp button[kind="primary"],
     section[data-testid="stSidebar"] button[kind="primary"] {{
         background-color: {BTN_PRI_BG} !important;
@@ -286,24 +310,42 @@ st.markdown(f"""
         color: {BTN_PRI_TXT} !important;
     }}
 
-    /* Inputs y Selectboxes acordes al tema Claro / Oscuro */
-    .stApp div[data-baseweb="base-input"],
-    .stApp div[data-baseweb="input"],
-    .stApp div[data-baseweb="select"] > div,
-    section[data-testid="stSidebar"] div[data-baseweb="base-input"],
-    section[data-testid="stSidebar"] div[data-baseweb="input"],
-    section[data-testid="stSidebar"] div[data-baseweb="select"] > div {{
+    /* Inputs de texto, números y Selectboxes */
+    div[data-testid="stTextInput"] div[data-baseweb="input"],
+    div[data-testid="stTextInput"] div[data-baseweb="base-input"],
+    div[data-testid="stTextInput"] input,
+    div[data-testid="stNumberInput"] div[data-baseweb="input"],
+    div[data-testid="stNumberInput"] div[data-baseweb="base-input"],
+    div[data-testid="stNumberInput"] input,
+    div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+    div[data-testid="stSelectbox"] div[data-baseweb="select"] > div > div {{
         background-color: {INPUT_BG} !important;
         color: {INPUT_TXT} !important;
-        border: 1px solid {INPUT_BORDER} !important;
+        -webkit-text-fill-color: {INPUT_TXT} !important;
+        border-color: {INPUT_BORDER} !important;
         border-radius: 8px !important;
     }}
-    .stApp input,
-    section[data-testid="stSidebar"] input {{
+    div[data-testid="stNumberInput"] button {{
+        background-color: {INPUT_BG} !important;
+        color: {INPUT_TXT} !important;
+        border-color: {INPUT_BORDER} !important;
+    }}
+    div[data-testid="stSelectbox"] svg {{
+        fill: {INPUT_TXT} !important;
         color: {INPUT_TXT} !important;
     }}
+    div[data-baseweb="popover"],
+    div[data-baseweb="popover"] > div,
+    ul[role="listbox"],
+    ul[role="listbox"] li {{
+        background-color: {INPUT_BG} !important;
+        color: {INPUT_TXT} !important;
+    }}
+    ul[role="listbox"] li:hover {{
+        background-color: {BTN_SEC_HOVER_BG} !important;
+    }}
 
-    /* Acordeones (Bancos y Billeteras, Segmento, Medio de Pago y Mega-menu) */
+    /* Acordeones */
     .stApp details,
     section[data-testid="stSidebar"] details {{
         background-color: {BG_CARD} !important;
@@ -324,18 +366,23 @@ st.markdown(f"""
         color: {TEXT_PRIMARY} !important;
     }}
 
-    /* Checkboxes limpios en Modo Claro y Oscuro */
-    div[data-testid="stCheckbox"] label span:first-child {{
+    /* Checkboxes y Radio buttons */
+    div[data-testid="stCheckbox"] [data-baseweb="checkbox"] > div:first-child {{
         background-color: {INPUT_BG} !important;
         border: 1.5px solid {INPUT_BORDER} !important;
         border-radius: 4px !important;
     }}
-    div[data-testid="stCheckbox"] label:has(input:checked) span:first-child {{
+    div[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > div:first-child {{
         background-color: {ACCENT_MAIN} !important;
         border-color: {ACCENT_MAIN} !important;
     }}
-    div[data-testid="stCheckbox"] input {{
-        accent-color: {ACCENT_MAIN} !important;
+    div[data-testid="stRadio"] [role="radiogroup"] label > div:first-child {{
+        background-color: {INPUT_BG} !important;
+        border-color: {ACCENT_MAIN} !important;
+    }}
+    div[data-testid="stRadio"] label,
+    div[data-testid="stRadio"] label p {{
+        color: {TEXT_PRIMARY} !important;
     }}
 
     /* Top Navbar Azul Macro */
@@ -347,7 +394,7 @@ st.markdown(f"""
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
         box-shadow: 0 4px 14px rgba(0, 51, 160, 0.18);
     }}
     .macro-topbar-title {{
@@ -358,16 +405,16 @@ st.markdown(f"""
         margin: 0;
     }}
     .macro-topbar-sub {{
-        font-size: 0.82rem;
+        font-size: 0.84rem;
         color: #DBEAFE !important;
         margin: 0;
     }}
 
-    /* Breadcrumb */
+    /* Breadcrumb + Filter Chips */
     .breadcrumb-bar {{
-        font-size: 0.84rem;
+        font-size: 0.86rem;
         color: {TEXT_SECONDARY};
-        margin: 6px 0 14px 0;
+        margin: 6px 0 12px 0;
         padding: 8px 14px;
         background: {BG_CARD};
         border: 1px solid {BORDER_CARD};
@@ -377,7 +424,7 @@ st.markdown(f"""
         color: {ACCENT_MAIN};
     }}
 
-    /* Tarjetas de promoción */
+    /* Tarjetas de promoción APB */
     .promo-card {{
         background-color: {BG_CARD};
         border: 1px solid {BORDER_CARD};
@@ -401,8 +448,7 @@ st.markdown(f"""
         color: {BADGE_OFF_TXT};
         font-weight: 800;
         font-size: 1.05rem;
-        padding: 6px 12px;
-        letter-spacing: 0.2px;
+        padding: 5px 12px;
         border-radius: 6px;
         display: inline-block;
     }}
@@ -410,36 +456,92 @@ st.markdown(f"""
         background-color: #E0F2FE;
         color: #0369A1;
         font-weight: 700;
-        font-size: 0.78rem;
-        padding: 4px 8px;
+        font-size: 0.82rem;
+        padding: 5px 9px;
         border-radius: 6px;
         display: inline-block;
         margin-left: 6px;
     }}
     .promo-comercio {{
-        font-size: 1.12rem;
+        font-size: 1.10rem;
         font-weight: 800;
         color: {TEXT_PRIMARY};
-        margin: 10px 0 4px 0;
+        margin: 10px 0 6px 0;
         line-height: 1.25;
     }}
     .promo-meta {{
-        font-size: 0.90rem;
+        font-size: 0.88rem;
         color: {TEXT_SECONDARY};
-        margin-bottom: 6px;
+        margin-bottom: 5px;
     }}
     .promo-tope {{
-        font-size: 1.02rem;
+        font-size: 1.00rem;
         font-weight: 800;
         color: {ACCENT_MAIN};
         margin-top: 6px;
+    }}
+    .promo-ahorro-calc {{
+        background-color: #DCFCE7;
+        color: #166534;
+        border: 1px solid #86EFAC;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-top: 8px;
+        font-size: 0.90rem;
+        font-weight: 700;
+    }}
+    .promo-optima {{
+        font-size: 0.82rem;
+        color: {TEXT_SECONDARY};
+        margin-top: 3px;
+    }}
+    .promo-condicion-box {{
+        background-color: {BG_APP};
+        border-left: 3px solid {ACCENT_MAIN};
+        padding: 7px 10px;
+        border-radius: 6px;
+        margin-top: 8px;
+        font-size: 0.85rem;
+        color: {TEXT_PRIMARY};
     }}
     .promo-footer-tag {{
         margin-top: 10px;
         padding-top: 8px;
         border-top: 1px solid {BORDER_CARD};
-        font-size: 0.76rem;
+        font-size: 0.78rem;
         color: {TEXT_SECONDARY};
+    }}
+
+    /* Semáforo de frecuencia de tope */
+    .freq-compra {{
+        background-color: #DCFCE7;
+        color: #166534;
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 5px;
+        display: inline-block;
+        margin-left: 4px;
+    }}
+    .freq-semana {{
+        background-color: #DBEAFE;
+        color: #1E40AF;
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 5px;
+        display: inline-block;
+        margin-left: 4px;
+    }}
+    .freq-mes {{
+        background-color: #FEF3C7;
+        color: #92400E;
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 5px;
+        display: inline-block;
+        margin-left: 4px;
     }}
 
     /* Widget flotante chat abajo a la derecha (100% opaco) */
@@ -486,141 +588,43 @@ st.markdown(f"""
     div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child div.stButton > button p {{
         color: #FFFFFF !important;
     }}
-
-    /* Sobrescribir variables nativas de Streamlit según Claro / Oscuro */
-    :root {{
-        --primary-color: {ACCENT_MAIN} !important;
-        --background-color: {BG_APP} !important;
-        --secondary-background-color: {BG_SIDEBAR} !important;
-        --text-color: {TEXT_PRIMARY} !important;
-    }}
-
-    /* Cajas de texto (buscador superior y buscador de entidades) */
-    [data-baseweb="input"],
-    [data-baseweb="input"] > div,
-    [data-baseweb="base-input"],
-    [data-baseweb="base-input"] > input {{
-        background-color: {INPUT_BG} !important;
-        color: {INPUT_TXT} !important;
-        -webkit-text-fill-color: {INPUT_TXT} !important;
-        border-color: {INPUT_BORDER} !important;
-    }}
-
-    /* Radio buttons (selector Claro / Oscuro arriba a la derecha) */
-    div[data-testid="stRadio"] label,
-    div[data-testid="stRadio"] label p,
-    div[data-testid="stRadio"] div[role="radiogroup"] label {{
-        color: {TEXT_PRIMARY} !important;
-    }}
-    div[data-testid="stRadio"] div[role="radiogroup"] > label > div:first-child {{
-        background-color: {INPUT_BG} !important;
-        border-color: {ACCENT_MAIN} !important;
-    }}
-
-    /* Checkboxes (cuadraditos blancos en Modo Claro, azul Macro al marcar) */
-    [data-baseweb="checkbox"] > div:first-child {{
-        background-color: {INPUT_BG} !important;
-        border: 1.5px solid {INPUT_BORDER} !important;
-    }}
-    [data-baseweb="checkbox"]:has(input:checked) > div:first-child {{
-        background-color: {ACCENT_MAIN} !important;
-        border-color: {ACCENT_MAIN} !important;
-    }}
-
-    /* Listas desplegables emergentes (Selectbox popover) acordes al tema */
-    div[data-baseweb="popover"],
-    div[data-baseweb="popover"] > div,
-    ul[role="listbox"],
-    ul[role="listbox"] li {{
-        background-color: {INPUT_BG} !important;
-        color: {INPUT_TXT} !important;
-    }}
-    ul[role="listbox"] li:hover {{
-        background-color: {BTN_SEC_HOVER_BG} !important;
-    }}
-
-    /* Bloque destacado de condición de pago y compra óptima en tarjeta */
-    .promo-condicion-box {{
-        background-color: {BG_APP};
-        border-left: 3px solid {ACCENT_MAIN};
-        padding: 7px 10px;
-        border-radius: 6px;
-        margin-top: 8px;
-        font-size: 0.84rem;
-        color: {TEXT_PRIMARY};
-    }}
-    .promo-optima {{
-        font-size: 0.80rem;
-        color: {TEXT_SECONDARY};
-        margin-top: 3px;
-    }}
-
-    /* Forzar esquema de color nativo del navegador segun tema elegido (gana a Zorin OS dark mode) */
-    html, body, .stApp {{
-        color-scheme: {"light" if es_claro else "dark"} !important;
-    }}
-
-    /* Inputs de texto (buscador superior y buscador de entidades) */
-    div[data-testid="stTextInput"] div[data-baseweb="input"],
-    div[data-testid="stTextInput"] div[data-baseweb="base-input"],
-    div[data-testid="stTextInput"] input {{
-        background-color: {INPUT_BG} !important;
-        color: {INPUT_TXT} !important;
-        -webkit-text-fill-color: {INPUT_TXT} !important;
-        border-color: {INPUT_BORDER} !important;
-    }}
-
-    /* Selectboxes ("Todos los dias", "Ordenar por") */
-    div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
-    div[data-testid="stSelectbox"] div[data-baseweb="select"] > div > div {{
-        background-color: {INPUT_BG} !important;
-        color: {INPUT_TXT} !important;
-        border-color: {INPUT_BORDER} !important;
-    }}
-    div[data-testid="stSelectbox"] svg {{
-        fill: {INPUT_TXT} !important;
-        color: {INPUT_TXT} !important;
-    }}
-
-    /* Checkboxes y Radio buttons */
-    div[data-testid="stCheckbox"] [data-baseweb="checkbox"] > div:first-child {{
-        background-color: {INPUT_BG} !important;
-        border: 1.5px solid {INPUT_BORDER} !important;
-    }}
-    div[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > div:first-child {{
-        background-color: {ACCENT_MAIN} !important;
-        border-color: {ACCENT_MAIN} !important;
-    }}
-    div[data-testid="stRadio"] [role="radiogroup"] label > div:first-child {{
-        background-color: {INPUT_BG} !important;
-        border-color: {ACCENT_MAIN} !important;
-    }}
 </style>
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# BARRA SUPERIOR INSTITUCIONAL + SELECTOR MODO CLARO / OSCURO + BUSCADOR
+# 1. BARRA SUPERIOR + BUSCADOR + CALCULADORA DE COMPRA + SELECTOR CLARO/OSCURO
 # ==============================================================================
-top_c1, top_c2, top_c3 = st.columns([5.2, 3.3, 1.5])
+top_c1, top_c2, top_c3, top_c4 = st.columns([4.2, 2.6, 1.9, 1.3])
 
 with top_c1:
     st.markdown(f"""
     <div class="macro-topbar">
         <div>
             <div class="macro-topbar-title">💳 Radar Central de Beneficios</div>
-            <div class="macro-topbar-sub">Comparador inteligente por banco, rubro, día y cuotas sin interés • Hoy es <b>{dia_hoy_nombre}</b></div>
+            <div class="macro-topbar-sub">Elegí qué tarjeta te conviene usar hoy • Hoy es <b>{dia_hoy_nombre}</b></div>
         </div>
     </div>
     """, unsafe_allow_html=True)
 
 with top_c2:
     busqueda_libre = st.text_input(
-        "Buscar",
-        placeholder="🔍 Buscar comercio, banco, tarjeta o producto (ej: Frávega, YPF, MODO)...",
+        "Buscar comercio o banco",
+        placeholder="🔍 Buscar comercio, banco o tarjeta...",
         label_visibility="collapsed"
     )
 
 with top_c3:
+    monto_input = st.number_input(
+        "💰 ¿Cuánto vas a gastar? ($)",
+        min_value=0,
+        max_value=10000000,
+        step=5000,
+        value=st.session_state.monto_gasto,
+        help="Opcional: ingresá el monto de tu compra (ej. 50000) para calcular cuánto te devuelven en pesos en cada tarjeta."
+    )
+    st.session_state.monto_gasto = monto_input
+
+with top_c4:
     nuevo_tema = st.radio(
         "Apariencia",
         ["Claro", "Oscuro"],
@@ -634,7 +638,7 @@ with top_c3:
         st.rerun()
 
 # ==============================================================================
-# MEGA-MENÚ DESPLEGABLE SUPERIOR (ESTILO "PRODUCTOS ▾" DE TIENDA MACRO)
+# 2. BARRA LATERAL REORDENADA CON LÓGICA MENTAL APB
 # ==============================================================================
 iconos_rubro = {
     "Todos": "🌐",
@@ -650,46 +654,11 @@ iconos_rubro = {
     "Comercios de Barrio": "🏪",
     "Otros": "✨"
 }
-
 rubros_disponibles = ["Todos"] + sorted(df_all["rubro"].unique().tolist())
 
-with st.expander(f"☰  CATEGORÍAS Y RUBROS:  {iconos_rubro.get(st.session_state.rubro_sel, '🏷️')} {st.session_state.rubro_sel.upper()}   ▾   (Clic acá para desplegar todos los rubros)", expanded=False):
-    cols_mega = st.columns(4)
-    df_base_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
-    for idx, rub in enumerate(rubros_disponibles):
-        col_actual = cols_mega[idx % 4]
-        cant = len(df_base_dia) if rub == "Todos" else len(df_base_dia[df_base_dia["rubro"] == rub])
-        etiqueta = f"{iconos_rubro.get(rub, '🏷️')} {rub} ({cant})"
-        tipo_btn = "primary" if st.session_state.rubro_sel == rub else "secondary"
-        if col_actual.button(etiqueta, key=f"mega_rub_{rub}", use_container_width=True, type=tipo_btn):
-            st.session_state.rubro_sel = rub
-            if st.session_state.dia_sel != "Todos los días" and len(df_all[(df_all["rubro"] == rub) & (df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False))]) == 0:
-                st.session_state.dia_sel = "Todos los días"
-            st.rerun()
-
-# ==============================================================================
-# COLUMNA IZQUIERDA DE FILTROS FACETADOS (IDÉNTICA A LA IZQUIERDA DEL VIDEO)
-# ==============================================================================
 with st.sidebar:
-    st.markdown("### Categorías")
-    if st.button("📋 Ver todos los rubros", use_container_width=True, type="primary" if st.session_state.rubro_sel == "Todos" else "secondary"):
-        st.session_state.rubro_sel = "Todos"
-        st.rerun()
-
-    df_side_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
-    for rub in [r for r in rubros_disponibles if r != "Todos"]:
-        cant_r = len(df_side_dia[df_side_dia["rubro"] == rub])
-        activo_r = (st.session_state.rubro_sel == rub)
-        if st.button(f"{iconos_rubro.get(rub, '•')} {rub} ({cant_r})", key=f"side_rub_{rub}", use_container_width=True, type="primary" if activo_r else "secondary"):
-            st.session_state.rubro_sel = rub
-            if st.session_state.dia_sel != "Todos los días" and len(df_all[(df_all["rubro"] == rub) & (df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False))]) == 0:
-                st.session_state.dia_sel = "Todos los días"
-            st.rerun()
-
-    st.divider()
-    st.markdown("### Día de la semana")
-    opciones_dias = ["Todos los días"] + DIAS_SEMANA
-    idx_dia = opciones_dias.index(st.session_state.dia_sel) if st.session_state.dia_sel in opciones_dias else 0
+    # PASO 1 APB: ¿CUÁNDO COMPRÁS?
+    st.markdown("### 1️⃣ ¿Cuándo comprás?")
     c_d1, c_d2 = st.columns([1, 1])
     if c_d1.button(f"⚡ Hoy ({dia_hoy_nombre[:3]})", use_container_width=True, type="primary" if st.session_state.dia_sel == dia_hoy_nombre else "secondary"):
         st.session_state.dia_sel = dia_hoy_nombre
@@ -698,8 +667,10 @@ with st.sidebar:
         st.session_state.dia_sel = "Todos los días"
         st.rerun()
 
+    opciones_dias = ["Todos los días"] + DIAS_SEMANA
+    idx_dia = opciones_dias.index(st.session_state.dia_sel) if st.session_state.dia_sel in opciones_dias else 0
     dia_elegido = st.selectbox(
-        "Día",
+        "Elegir otro día",
         opciones_dias,
         index=idx_dia,
         label_visibility="collapsed",
@@ -710,63 +681,115 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.markdown("### Ordenar por")
+
+    # PASO 2 APB: ¿QUÉ BANCOS O BILLETERAS TENÉS? + GUARDAR EN URL
+    st.markdown("### 2️⃣ Tus Bancos y Billeteras")
+    with st.expander("🏦 Elegir mis entidades", expanded=True):
+        filtro_txt_ent = st.text_input("Buscar banco...", placeholder="Filtrar banco o billetera...", label_visibility="collapsed", key="search_ent_side")
+        entidades_todas = sorted(df_all["entidad"].unique().tolist())
+        entidades_filtradas_lista = [e for e in entidades_todas if filtro_txt_ent.lower() in e.lower()]
+        entidades_seleccionadas = []
+        for ent in entidades_filtradas_lista:
+            if st.checkbox(ent, key=f"chk_ent_{ent}"):
+                entidades_seleccionadas.append(ent)
+
+        # Recoger también las tildadas que no estén visibles por filtro de búsqueda
+        entidades_seleccionadas = [e for e in entidades_todas if st.session_state.get(f"chk_ent_{e}", False)]
+
+        if entidades_seleccionadas:
+            if st.button("📌 Fijar mis bancos en el link", use_container_width=True, help="Guarda tus bancos en la dirección web para agregarla a favoritos y no volver a tildarlos"):
+                st.query_params["bancos"] = ",".join(entidades_seleccionadas)
+                st.success("¡Listo! Guardá esta página en tus Favoritos.")
+
+    st.divider()
+
+    # PASO 3 APB: ATAJOS DE 1 CLIC
+    st.markdown("### 3️⃣ Atajos rápidos")
+    st.session_state.solo_jubilados_cud = st.checkbox("👴 Jubilados, Pensionados y CUD", value=st.session_state.solo_jubilados_cud)
+    st.session_state.solo_cuotas = st.checkbox("💳 Solo con cuotas sin interés", value=st.session_state.solo_cuotas)
+    st.session_state.solo_modo = st.checkbox("📲 Pagando con QR MODO", value=st.session_state.solo_modo)
+
+    st.divider()
+
+    # PASO 4 APB: RUBROS / CATEGORÍAS (CONTADORES SINCRONIZADOS)
+    st.markdown("### 4️⃣ ¿Qué vas a comprar?")
+    df_side_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
+    if entidades_seleccionadas:
+        df_side_dia = df_side_dia[df_side_dia["entidad"].isin(entidades_seleccionadas)]
+
+    if st.button(f"🌐 Todos los rubros ({len(df_side_dia)})", use_container_width=True, type="primary" if st.session_state.rubro_sel == "Todos" else "secondary"):
+        st.session_state.rubro_sel = "Todos"
+        st.rerun()
+
+    for rub in [r for r in rubros_disponibles if r != "Todos"]:
+        cant_r = len(df_side_dia[df_side_dia["rubro"] == rub])
+        activo_r = (st.session_state.rubro_sel == rub)
+        if st.button(f"{iconos_rubro.get(rub, '•')} {rub} ({cant_r})", key=f"side_rub_{rub}", use_container_width=True, type="primary" if activo_r else "secondary"):
+            st.session_state.rubro_sel = rub
+            if cant_r == 0 and st.session_state.dia_sel != "Todos los días":
+                st.session_state.dia_sel = "Todos los días"
+            st.rerun()
+
+    st.divider()
+
+    # PASO 5: SEGMENTO Y ORDENAMIENTO
+    with st.expander("💎 Segmento / Paquete", expanded=False):
+        segmentos_todos = sorted(df_all["segmento"].unique().tolist())
+        segmentos_seleccionados = []
+        for seg in segmentos_todos:
+            if st.checkbox(seg, key=f"chk_seg_{seg}"):
+                segmentos_seleccionados.append(seg)
+
     st.session_state.orden_sel = st.selectbox(
-        "Ordenar resultados",
+        "Ordenar resultados por",
         [
             "Mayor % de descuento",
             "Mayor tope de reintegro",
             "Más cuotas sin interés",
             "Entidad (A - Z)"
-        ],
-        label_visibility="collapsed"
+        ]
     )
-
-    st.divider()
-    st.markdown("### Filtrar por")
-
-    # Faceta 1: Accesos rápidos
-    st.session_state.solo_cuotas = st.checkbox("💳 Solo con cuotas sin interés", value=st.session_state.solo_cuotas)
-    st.session_state.solo_jubilados_cud = st.checkbox("♿👴 Jubilados, Pensionados y CUD", value=st.session_state.solo_jubilados_cud)
-
-    # Faceta 2: Entidades / Bancos (con buscador interno como "Marcas" en el video)
-    with st.expander("🏦 Bancos y Billeteras", expanded=True):
-        filtro_txt_ent = st.text_input("Buscar banco...", placeholder="Buscar entidades...", label_visibility="collapsed", key="search_ent_side")
-        entidades_todas = sorted(df_all["entidad"].unique().tolist())
-        entidades_filtradas_lista = [e for e in entidades_todas if filtro_txt_ent.lower() in e.lower()]
-        entidades_seleccionadas = []
-        for ent in entidades_filtradas_lista:
-            if st.checkbox(ent, value=False, key=f"chk_ent_{ent}"):
-                entidades_seleccionadas.append(ent)
-
-    # Faceta 3: Segmentos / Paquetes
-    with st.expander("💎 Segmento / Paquete", expanded=False):
-        segmentos_todos = sorted(df_all["segmento"].unique().tolist())
-        segmentos_seleccionados = []
-        for seg in segmentos_todos:
-            if st.checkbox(seg, value=False, key=f"chk_seg_{seg}"):
-                segmentos_seleccionados.append(seg)
-
-    # Faceta 4: Medio de Pago
-    with st.expander("📲 Medio de Pago", expanded=False):
-        medios_comunes = ["MODO", "Mercado Pago", "Crédito", "Débito", "QR", "Cuenta DNI"]
-        medios_seleccionados = []
-        for med in medios_comunes:
-            if st.checkbox(med, value=False, key=f"chk_med_{med}"):
-                medios_seleccionados.append(med)
 
     if st.button("🔄 Limpiar todos los filtros", use_container_width=True):
         st.session_state.rubro_sel = "Todos"
         st.session_state.dia_sel = "Todos los días"
         st.session_state.solo_cuotas = False
         st.session_state.solo_jubilados_cud = False
+        st.session_state.solo_modo = False
+        st.session_state.monto_gasto = 0
         for k in list(st.session_state.keys()):
-            if k.startswith(("chk_ent_", "chk_seg_", "chk_med_")):
+            if k.startswith(("chk_ent_", "chk_seg_")):
                 st.session_state[k] = False
+        if "bancos" in st.query_params:
+            del st.query_params["bancos"]
         st.rerun()
 
 # ==============================================================================
-# APLICAR FILTROS SOBRE EL DATAFRAME
+# 3. FILA DE ACCESOS RÁPIDOS DE RUBROS (PÍLDORAS APB SIN ACORDEÓN REDUNDANTE)
+# ==============================================================================
+rubros_destacados = [
+    ("Todos", "🌐 Todos"),
+    ("Supermercados", "🛒 Súper"),
+    ("Combustibles", "⛽ Nafta"),
+    ("Farmacias y Perfumerías", "💊 Farmacia"),
+    ("Electro y Tecnología", "📺 Electro"),
+    ("Deportes y Calzado", "👟 Deportes"),
+    ("Indumentaria y Shoppings", "👗 Ropa"),
+    ("Gastronomía", "🍽️ Comida"),
+]
+cols_pills = st.columns(len(rubros_destacados))
+for idx, (rub_val, rub_lbl) in enumerate(rubros_destacados):
+    es_act = (st.session_state.rubro_sel == rub_val)
+    if cols_pills[idx].button(rub_lbl, key=f"pill_top_{rub_val}", use_container_width=True, type="primary" if es_act else "secondary"):
+        st.session_state.rubro_sel = rub_val
+        if rub_val != "Todos" and st.session_state.dia_sel != "Todos los días":
+            cnt_check = len(df_all[(df_all["rubro"] == rub_val) & (df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False))])
+            if cnt_check == 0:
+                st.session_state.dia_sel = "Todos los días"
+        st.rerun()
+
+# ==============================================================================
+# 4. APLICAR FILTROS + CÁLCULO DE AHORRO EN PESOS SI INGRESÓ MONTO
 # ==============================================================================
 df = df_all.copy()
 
@@ -782,15 +805,14 @@ if st.session_state.solo_cuotas:
 if st.session_state.solo_jubilados_cud:
     df = df[df["segmento"].str.contains("Jubilad|Pensionad|CUD|Discapacidad|ANSES", case=False, na=False)]
 
+if st.session_state.solo_modo:
+    df = df[df["medio_pago"].str.contains("MODO", case=False, na=False)]
+
 if entidades_seleccionadas:
     df = df[df["entidad"].isin(entidades_seleccionadas)]
 
 if segmentos_seleccionados:
     df = df[df["segmento"].isin(segmentos_seleccionados)]
-
-if medios_seleccionados:
-    patron_med = "|".join(medios_seleccionados)
-    df = df[df["medio_pago"].str.contains(patron_med, case=False, na=False)]
 
 if busqueda_libre.strip():
     q = busqueda_libre.strip().lower()
@@ -803,26 +825,72 @@ if busqueda_libre.strip():
         df["vigencia_detalle"].str.lower().str.contains(q)
     ]
 
-# Ordenamiento
-if st.session_state.orden_sel == "Mayor % de descuento":
-    df = df.sort_values(by=["porcentaje", "tope_reintegro"], ascending=[False, False])
-elif st.session_state.orden_sel == "Mayor tope de reintegro":
-    df = df.sort_values(by=["tope_reintegro", "porcentaje"], ascending=[False, False])
-elif st.session_state.orden_sel == "Más cuotas sin interés":
-    df = df.sort_values(by=["cuotas_sin_interes", "porcentaje"], ascending=[False, False])
+# Cálculo dinámico de ahorro en pesos si el usuario ingresó un gasto estimado
+gasto_est = st.session_state.monto_gasto
+if gasto_est > 0 and not df.empty:
+    def _calc_ahorro(row):
+        desc_bruto = (gasto_est * row["porcentaje"]) / 100.0
+        if row["tope_reintegro"] > 0:
+            return min(desc_bruto, row["tope_reintegro"])
+        return desc_bruto
+    df["ahorro_estimado"] = df.apply(_calc_ahorro, axis=1)
+    df = df.sort_values(by=["ahorro_estimado", "cuotas_sin_interes", "porcentaje"], ascending=[False, False, False])
 else:
-    df = df.sort_values(by=["entidad", "porcentaje"], ascending=[True, False])
+    df["ahorro_estimado"] = 0.0
+    if st.session_state.orden_sel == "Mayor % de descuento":
+        df = df.sort_values(by=["porcentaje", "tope_reintegro"], ascending=[False, False])
+    elif st.session_state.orden_sel == "Mayor tope de reintegro":
+        df = df.sort_values(by=["tope_reintegro", "porcentaje"], ascending=[False, False])
+    elif st.session_state.orden_sel == "Más cuotas sin interés":
+        df = df.sort_values(by=["cuotas_sin_interes", "porcentaje"], ascending=[False, False])
+    else:
+        df = df.sort_values(by=["entidad", "porcentaje"], ascending=[True, False])
 
 # ==============================================================================
-# BREADCRUMB DINÁMICO + MÉTRICAS RESUMEN + GRILLA DE TARJETAS
+# 5. BREADCRUMB + CHIPS DE FILTROS ACTIVOS CON BOTÓN ✕ + GRILLA DE TARJETAS
 # ==============================================================================
 ruta_bancos = f" > {', '.join(entidades_seleccionadas)}" if entidades_seleccionadas else ""
+extra_calc = f" • Ordenado por <b>mayor ahorro para una compra de ${gasto_est:,}</b>".replace(",", ".") if gasto_est > 0 else ""
+
 st.markdown(
     f'<div class="breadcrumb-bar">Inicio  ›  <b>{st.session_state.dia_sel}</b>  ›  '
     f'<b>{st.session_state.rubro_sel}</b>{ruta_bancos}  —  '
-    f'Mostrando <b>{len(df)}</b> beneficios vigentes</div>',
+    f'Mostrando <b>{len(df)}</b> beneficios vigentes{extra_calc}</div>',
     unsafe_allow_html=True
 )
+
+# Chips removibles si hay filtros activos
+chips = []
+if st.session_state.dia_sel != "Todos los días":
+    chips.append(("dia", f"📅 {st.session_state.dia_sel} ✕"))
+if st.session_state.rubro_sel != "Todos":
+    chips.append(("rubro", f"🏷️ {st.session_state.rubro_sel} ✕"))
+for b in entidades_seleccionadas:
+    chips.append((f"ent_{b}", f"🏦 {b} ✕"))
+if st.session_state.solo_jubilados_cud:
+    chips.append(("jub", "👴 Jubilados/CUD ✕"))
+if st.session_state.solo_cuotas:
+    chips.append(("cuotas", "💳 Cuotas s/int ✕"))
+if st.session_state.solo_modo:
+    chips.append(("modo", "📲 MODO ✕"))
+
+if chips:
+    cols_chips = st.columns(min(len(chips), 6))
+    for idx, (cid, clbl) in enumerate(chips[:6]):
+        if cols_chips[idx].button(clbl, key=f"chip_rm_{cid}", use_container_width=True):
+            if cid == "dia":
+                st.session_state.dia_sel = "Todos los días"
+            elif cid == "rubro":
+                st.session_state.rubro_sel = "Todos"
+            elif cid.startswith("ent_"):
+                st.session_state[f"chk_ent_{cid[4:]}"] = False
+            elif cid == "jub":
+                st.session_state.solo_jubilados_cud = False
+            elif cid == "cuotas":
+                st.session_state.solo_cuotas = False
+            elif cid == "modo":
+                st.session_state.solo_modo = False
+            st.rerun()
 
 if df.empty:
     st.warning("No encontramos promociones con esa combinación exacta de filtros.")
@@ -831,41 +899,63 @@ if df.empty:
         st.session_state.dia_sel = "Todos los días"
         st.session_state.solo_cuotas = False
         st.session_state.solo_jubilados_cud = False
+        st.session_state.solo_modo = False
         for k in list(st.session_state.keys()):
-            if k.startswith(("chk_ent_", "chk_seg_", "chk_med_")):
+            if k.startswith(("chk_ent_", "chk_seg_")):
                 st.session_state[k] = False
         st.rerun()
 else:
-    # Grilla de 3 tarjetas por fila estilo catálogo Tienda Macro
     filas = [df.iloc[i:i+3] for i in range(0, len(df), 3)]
     for bloque in filas:
         cols = st.columns(3)
         for idx, (_, row) in enumerate(bloque.iterrows()):
             with cols[idx]:
-                logo_html = obtener_logo_html(row["entidad"], size=26)
+                logo_html = obtener_logo_html(row["entidad"], size=28)
                 pct_txt = f"{int(row['porcentaje'])}% OFF" if row["porcentaje"] > 0 else "Beneficio"
                 cuotas_html = f'<span class="promo-badge-cuotas">Hasta {int(row["cuotas_sin_interes"])} cuotas s/int</span>' if row["cuotas_sin_interes"] > 0 else ""
+
+                # Semáforo de frecuencia de tope
+                freq_raw = row["frecuencia_tope"].strip()
+                freq_low = freq_raw.lower()
+                if "compra" in freq_low or "transacc" in freq_low:
+                    freq_badge = f'<span class="freq-compra">🔁 {freq_raw}</span>'
+                elif "semana" in freq_low:
+                    freq_badge = f'<span class="freq-semana">📅 {freq_raw}</span>'
+                elif freq_raw:
+                    freq_badge = f'<span class="freq-mes">🗓️ {freq_raw}</span>'
+                else:
+                    freq_badge = ""
+
                 if row["tope_reintegro"] > 0:
                     tope_fmt = f"${int(row['tope_reintegro']):,}".replace(",", ".")
-                    tope_txt = f"Tope reintegro: {tope_fmt} ({row['frecuencia_tope']})"
+                    tope_txt = f"Tope reintegro: {tope_fmt} {freq_badge}"
                     if row["porcentaje"] > 0:
                         compra_max = int((row["tope_reintegro"] * 100) / row["porcentaje"])
                         compra_fmt = f"${compra_max:,}".replace(",", ".")
-                        optima_html = f'<div class="promo-optima">💡 Aprovechás el tope máximo comprando hasta <b>{compra_fmt}</b></div>'
+                        optima_html = f'<div class="promo-optima">💡 Aprovechás el tope máximo gastando hasta <b>{compra_fmt}</b></div>'
                     else:
                         optima_html = ""
                 else:
                     tope_txt = "Sin tope de reintegro informado"
                     optima_html = ""
 
+                # Bloque de ahorro calculado en pesos si ingresó monto arriba
+                if gasto_est > 0 and row["ahorro_estimado"] > 0:
+                    ah_fmt = f"${int(row['ahorro_estimado']):,}".replace(",", ".")
+                    fin_fmt = f"${int(gasto_est - row['ahorro_estimado']):,}".replace(",", ".")
+                    calc_html = f'<div class="promo-ahorro-calc">💰 Te devuelven {ah_fmt} → Pagás final {fin_fmt}</div>'
+                else:
+                    calc_html = ""
+
                 html_tarjeta = (
                     f'<div class="promo-card">'
                     f'<div>'
                     f'<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">'
-                    f'<div style="display:flex; align-items:center; gap:8px;">{logo_html}<span style="font-weight:800; font-size:0.95rem;">{row["entidad"]}</span></div>'
+                    f'<div style="display:flex; align-items:center; gap:8px;">{logo_html}<span style="font-weight:800; font-size:0.96rem;">{row["entidad"]}</span></div>'
                     f'<span style="font-size:0.76rem; color:{TEXT_SECONDARY}; font-weight:600;">{row["rubro"]}</span>'
                     f'</div>'
                     f'<div><span class="promo-badge-off">{pct_txt}</span>{cuotas_html}</div>'
+                    f'{calc_html}'
                     f'<div class="promo-comercio">{row["comercio"]}</div>'
                     f'<div class="promo-meta">👤 <b>{row["segmento"]}</b></div>'
                     f'<div class="promo-meta">📅 <b>{row["dias_semana"]}</b></div>'
@@ -879,7 +969,7 @@ else:
                 st.markdown(html_tarjeta, unsafe_allow_html=True)
 
 # ==============================================================================
-# PANEL DE ADMINISTRACIÓN OCULTO (?admin=1)
+# 6. PANEL DE ADMINISTRACIÓN OCULTO (?admin=1)
 # ==============================================================================
 if st.query_params.get("admin") == "1":
     st.divider()
@@ -895,7 +985,7 @@ if st.query_params.get("admin") == "1":
             st.rerun()
 
 # ==============================================================================
-# WIDGET FLOTANTE ABAJO A LA DERECHA (GLOBO DE CÓMIC)
+# 7. WIDGET FLOTANTE ABAJO A LA DERECHA (GLOBO DE CÓMIC)
 # ==============================================================================
 svg_comic_bubble = """
 <svg width="28" height="28" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
