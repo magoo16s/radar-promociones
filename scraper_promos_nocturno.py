@@ -117,14 +117,13 @@ def obtener_promos_reales_modo():
     ]
     tokens_ruido = (
         "{", "}", "[", "]", "http", "children", "classname", "style", "href",
-        "tope", "reintegro", "descuento", "cuotas", "vigencia", "legales",
-        "bases", "undefined", "null", "schema.org", "breadcrumb"
+        "undefined", "null", "schema.org", "breadcrumb", "dangerouslysetinnerhtml"
     )
 
     normalizadas = []
     vistas = set()
 
-    for m in re.finditer(r'(.{0,160}?\b\d{1,2}\s*%.{0,160}?)', payload_unido, flags=re.I | re.S):
+    for m in re.finditer(r'(.{0,350}?\b\d{1,2}\s*%.{0,350}?)', payload_unido, flags=re.I | re.S):
         frag = re.sub(r'[\x00-\x1f]+', ' ', m.group(1))
         frag_l = frag.lower()
         if any(tok in frag_l for tok in tokens_ruido):
