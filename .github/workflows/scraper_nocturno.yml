@@ -1,0 +1,38 @@
+name: Scraper Nocturno de Promociones
+
+on:
+  schedule:
+    # 06:00 UTC = 03:00 AM Argentina (UTC-3)
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  actualizar-promos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ejecutar scraper nocturno y auditar base
+        run: |
+          python scraper_promos_nocturno.py
+
+      - name: Guardar cambios en promos_bancarias.db si hubo novedades
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add promos_bancarias.db
+          if git diff --staged --quiet; then
+            echo "Sin cambios en promos_bancarias.db"
+          else
+            git commit -m "chore: actualiza promos_bancarias.db desde scraper nocturno [skip ci]"
+            git push
+          fi
