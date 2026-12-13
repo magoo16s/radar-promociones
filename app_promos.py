@@ -400,8 +400,9 @@ st.markdown(f"""
         background-color: {BADGE_OFF_BG};
         color: {BADGE_OFF_TXT};
         font-weight: 800;
-        font-size: 0.85rem;
-        padding: 4px 10px;
+        font-size: 1.05rem;
+        padding: 6px 12px;
+        letter-spacing: 0.2px;
         border-radius: 6px;
         display: inline-block;
     }}
@@ -416,20 +417,20 @@ st.markdown(f"""
         margin-left: 6px;
     }}
     .promo-comercio {{
-        font-size: 1.02rem;
+        font-size: 1.12rem;
         font-weight: 800;
         color: {TEXT_PRIMARY};
         margin: 10px 0 4px 0;
         line-height: 1.25;
     }}
     .promo-meta {{
-        font-size: 0.82rem;
+        font-size: 0.90rem;
         color: {TEXT_SECONDARY};
         margin-bottom: 6px;
     }}
     .promo-tope {{
-        font-size: 0.92rem;
-        font-weight: 700;
+        font-size: 1.02rem;
+        font-weight: 800;
         color: {ACCENT_MAIN};
         margin-top: 6px;
     }}
