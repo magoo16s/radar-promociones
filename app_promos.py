@@ -1400,7 +1400,7 @@ with col_main:
 
         combos_hoy = detectar_combos_del_dia(df, dia_hoy_nombre)
         if combos_hoy:
-            with st.expander(f"Ver {len(combos_hoy)} combinaciones y rulos de doble descuento para hoy ({dia_hoy_nombre})", expanded=False):
+            with st.expander(f"Ver {len(combos_hoy)} beneficios combinables para hoy ({dia_hoy_nombre})", expanded=False):
                 c_cmb1, c_cmb2 = st.columns(2)
                 for i_c, cmb in enumerate(combos_hoy):
                     target_col = c_cmb1 if i_c % 2 == 0 else c_cmb2
@@ -1569,7 +1569,7 @@ with st.popover("💬 ¿Te ayudo?", use_container_width=False):
         pregunta_rapida = f"¿Qué descuentos en supermercados hay hoy {dia_hoy_nombre}?"
 
     r2c1, r2c2 = st.columns(2)
-    if r2c1.button("Acumulables (rulo)", use_container_width=True, key="fab_acum"):
+    if r2c1.button("Beneficios combinables", use_container_width=True, key="fab_acum"):
         pregunta_rapida = "¿Qué promociones son acumulables con MODO o apps del comercio?"
     if r2c2.button("Combustibles", use_container_width=True, key="fab_naf"):
         pregunta_rapida = "¿Qué descuentos hay en combustibles YPF, Shell o Axion?"
