@@ -597,27 +597,27 @@ st.markdown(f"""
         line-height: 1.35;
     }}
 
-    /* Widget flotante chat abajo a la derecha usando st.popover nativo */
-    div[data-testid="stPopover"]:has(button p:contains("ayudo")),
-    div.stPopover {{
+    /* Widget flotante chat abajo a la derecha (data-testid oficial de Streamlit) */
+    div[data-testid="stPopover"] {{
         position: fixed !important;
-        bottom: 58px !important;
+        bottom: 62px !important;
         right: 22px !important;
         z-index: 999999 !important;
         width: auto !important;
     }}
-    div.stPopover > button {{
+    div[data-testid="stPopover"] > button {{
         background-color: {ACCENT_MAIN} !important;
         color: #FFFFFF !important;
-        border: 1px solid rgba(255, 255, 255, 0.25) !important;
+        border: 1.5px solid rgba(255, 255, 255, 0.30) !important;
         border-radius: 999px !important;
         padding: 10px 20px !important;
-        font-weight: 600 !important;
+        font-weight: 700 !important;
         font-size: 0.92rem !important;
-        box-shadow: 0 8px 24px rgba(15, 44, 89, 0.32) !important;
+        box-shadow: 0 8px 24px rgba(15, 44, 89, 0.35) !important;
     }}
-    div.stPopover > button p,
-    div.stPopover > button svg {{
+    div[data-testid="stPopover"] > button p,
+    div[data-testid="stPopover"] > button span,
+    div[data-testid="stPopover"] > button svg {{
         color: #FFFFFF !important;
         fill: #FFFFFF !important;
     }}
@@ -625,9 +625,9 @@ st.markdown(f"""
         background-color: {CHAT_BG} !important;
         border: 1.5px solid {ACCENT_MAIN} !important;
         border-radius: 14px !important;
-        width: 370px !important;
+        width: 380px !important;
         max-width: calc(100vw - 36px) !important;
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28) !important;
+        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.30) !important;
     }}
     div[data-testid="stPopoverBody"] div[data-testid="stChatMessage"] {{
         background-color: {CHAT_MSG_BG} !important;
@@ -1037,8 +1037,16 @@ if st.query_params.get("admin") == "1":
             st.rerun()
 
 # ==============================================================================
-# 7. WIDGET FLOTANTE ABAJO A LA DERECHA (POPOVER NATIVO SIEMPRE VISIBLE)
+# 7. ASISTENTE INTERACTIVO EN LENGUAJE NATURAL (FLOTANTE SIEMPRE VISIBLE)
 # ==============================================================================
+if "chat_historial" not in st.session_state:
+    st.session_state.chat_historial = [
+        {
+            "role": "assistant",
+            "content": "¡Hola! Soy tu asistente de **Paseo de Beneficios**. Preguntame en lenguaje natural, por ejemplo: *'¿Qué conviene hoy en súper con Macro?'*, *'¿Qué promos son acumulables con MODO?'* o *'Descuentos en CABA'*."
+        }
+    ]
+
 svg_comic_bubble = """
 <svg width="26" height="26" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
   <path d="M32 6C16.536 6 4 16.297 4 29C4 35.612 7.392 41.57 12.838 45.774L8.5 57.5L21.65 51.026C24.918 51.662 28.4 52 32 52C47.464 52 60 41.703 60 29C60 16.297 47.464 6 32 6Z"
@@ -1054,8 +1062,8 @@ with st.popover("💬 ¿Te ayudo?", use_container_width=False):
     <div style="display:flex; align-items:center; gap:10px; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid {BORDER_CARD};">
         {svg_comic_bubble}
         <div>
-            <div style="font-weight:700; font-size:0.95rem; color:{TEXT_PRIMARY};">Asistente de Promociones</div>
-            <div style="font-size:0.74rem; color:{TEXT_SECONDARY};">Preguntame en palabras simples</div>
+            <div style="font-weight:700; font-size:0.95rem; color:{TEXT_PRIMARY};">Asistente · Paseo de Beneficios</div>
+            <div style="font-size:0.74rem; color:{TEXT_SECONDARY};">Consultá en palabras simples</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -1068,12 +1076,12 @@ with st.popover("💬 ¿Te ayudo?", use_container_width=False):
         pregunta_rapida = f"¿Qué descuentos en supermercados hay hoy {dia_hoy_nombre}?"
 
     r2c1, r2c2 = st.columns(2)
-    if r2c1.button("Combustibles", use_container_width=True, key="fab_naf"):
+    if r2c1.button("Acumulables (rulo)", use_container_width=True, key="fab_acum"):
+        pregunta_rapida = "¿Qué promociones son acumulables con MODO o apps del comercio?"
+    if r2c2.button("Combustibles", use_container_width=True, key="fab_naf"):
         pregunta_rapida = "¿Qué descuentos hay en combustibles YPF, Shell o Axion?"
-    if r2c2.button("Electro cuotas", use_container_width=True, key="fab_ele"):
-        pregunta_rapida = "¿Qué bancos dan cuotas sin interés en Frávega, Cetrogar o electro?"
 
-    mensajes_box = st.container(height=210)
+    mensajes_box = st.container(height=215)
     with mensajes_box:
         for msg in st.session_state.chat_historial:
             with st.chat_message(msg["role"], avatar="💬" if msg["role"] == "assistant" else "🧑"):
