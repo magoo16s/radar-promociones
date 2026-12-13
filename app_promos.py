@@ -17,14 +17,8 @@ def obtener_ultima_actualizacion():
 
 def formatear_comercio_bicolor(texto_comercio, color_primario, color_secundario):
     partes = [p.strip() for p in str(texto_comercio).split("/") if p.strip()]
-    if len(partes) <= 2:
-        return f'<span style="color:{color_primario}; font-weight:700;">{texto_comercio}</span>'
-    principales = " / ".join(partes[:2])
-    secundarios = " / ".join(partes[2:])
-    return (
-        f'<span style="color:{color_primario}; font-weight:700;">{principales}</span>'
-        f'<span style="color:{color_secundario}; font-weight:500; font-size:0.95rem;"> / {secundarios}</span>'
-    )
+    texto_limpio = " / ".join(partes) if partes else str(texto_comercio)
+    return f'<span style="color:{color_primario}; font-weight:700;">{texto_limpio}</span>'
 
 def obtener_badges_urgencia(row, dia_hoy_nombre):
     badges = []
