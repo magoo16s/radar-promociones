@@ -70,7 +70,7 @@ def _extraer_promos_desde_objeto(obj, acum=None):
     return acum
 
 def obtener_promos_reales_modo():
-    """Extrae promociones limpias desde los chunks Next.js Flight de promoshub.modo.com.ar/promos."""
+    """Extrae promociones limpias desde el patrón real del stream Next.js Flight de MODO."""
     urls_modo = [
         "https://promoshub.modo.com.ar/promos",
         "https://www.modo.com.ar/promos",
@@ -100,81 +100,70 @@ def obtener_promos_reales_modo():
         except Exception:
             textos_decodificados.append(rc)
 
-    payload_unido = "\n".join(textos_decodificados)
-
-    comercios_validos = [
-        "Coto", "Carrefour", "Jumbo", "Disco", "Vea", "Changomas", "ChangoMás",
-        "La Anónima", "Día", "YPF", "Axion", "Shell", "Puma", "Farmacity",
-        "Simplicity", "Freddo", "McDonald's", "McDonald", "Mostaza", "Burger King",
-        "Havanna", "Grido", "Café Martínez", "Starbucks", "Open 25",
-        "Mercado Libre", "PedidosYa", "Rappi"
-    ]
-    bancos_validos = [
-        "Banco Macro", "Banco Galicia", "BBVA", "Banco Santander", "Santander",
-        "Banco Nación", "Banco Ciudad", "ICBC", "Banco Supervielle", "Supervielle",
-        "Banco Patagonia", "Patagonia", "Banco Hipotecario", "Hipotecario",
-        "Banco Credicoop", "Credicoop", "Banco Comafi", "Comafi", "MODO"
-    ]
-    tokens_ruido = (
-        "{", "}", "[", "]", "http", "children", "classname", "style", "href",
-        "undefined", "null", "schema.org", "breadcrumb", "dangerouslysetinnerhtml"
-    )
-
+    texto = "\n".join(textos_decodificados)
     normalizadas = []
     vistas = set()
 
-    for m in re.finditer(r'(.{0,350}?\b\d{1,2}\s*%.{0,350}?)', payload_unido, flags=re.I | re.S):
-        frag = re.sub(r'[\x00-\x1f]+', ' ', m.group(1))
-        frag_l = frag.lower()
-        if any(tok in frag_l for tok in tokens_ruido):
-            continue
+    # Patrón 1: "25% de reintegro · COTO · vigente hasta 2027-01-31" o "20% en DIA"
+    patrones = [
+        r'(\d{1,2})\s*%\s*(?:de\s+reintegro|de\s+descuento|off)?\s*[·\-–|]?\s*([A-Za-zÁÉÍÓÚáéíóúñÑ0-9 .&/+-]{2,45}?)(?:\s*[·|]\s*vigente\s+hasta\s+(\d{4}-\d{2}-\d{2})|["\]}])',
+        r'(\d{1,2})\s*%\s+en\s+([A-Za-zÁÉÍÓÚáéíóúñÑ0-9 .&/+-]{2,40}?)(?:["\]},]|$)',
+    ]
 
-        m_pct = re.search(r'\b(\d{1,2})\s*%', frag)
-        if not m_pct:
-            continue
-        pct_val = float(m_pct.group(1))
-        if pct_val <= 0 or pct_val > 75:
-            continue
+    for pat in patrones:
+        for m in re.finditer(pat, texto, flags=re.I):
+            pct_val = float(m.group(1))
+            if pct_val <= 0 or pct_val > 80:
+                continue
 
-        m_tope = re.search(r'(?:tope|m[aá]ximo|hasta)\s*(?:de\s*)?\$?\s*([\d.]{3,9})', frag, flags=re.I)
-        tope_val = 0.0
-        if m_tope:
-            digits = re.sub(r'[^\d]', '', m_tope.group(1))
-            if digits:
-                tope_val = float(digits)
+            comercio = re.sub(r'^(?:de\s+reintegro|de\s+descuento|en)\s+', '', m.group(2).strip(), flags=re.I)
+            comercio = re.sub(r'\s+', ' ', comercio).strip(" .·-|\"'}")
+            if not comercio or len(comercio) < 2 or len(comercio) > 45:
+                continue
+            if any(bad in comercio.lower() for bad in ("http", "children", "href", "class", "script", "schema.org")):
+                continue
 
-        comercio = ""
-        for c_cand in comercios_validos:
-            if re.search(rf'\b{re.escape(c_cand)}\b', frag, flags=re.I):
-                comercio = c_cand
-                break
+            fecha_fin = m.group(3) if (m.lastindex and m.lastindex >= 3 and m.group(3)) else "2027-01-31"
 
-        entidad = "MODO"
-        for b_cand in bancos_validos:
-            if re.search(rf'\b{re.escape(b_cand)}\b', frag, flags=re.I):
-                entidad = "Banco Santander" if b_cand.lower() == "santander" else b_cand
-                break
+            # Buscar banco cercano en los 120 chars previos al match
+            inicio_ctx = max(0, m.start() - 120)
+            ctx = texto[inicio_ctx:m.end() + 80]
+            entidad = "MODO"
+            mapa_bancos = [
+                ("macro", "Banco Macro"),
+                ("galicia", "Banco Galicia"),
+                ("bbva", "BBVA"),
+                ("santander", "Banco Santander"),
+                ("bna", "Banco Nación"),
+                ("nacion", "Banco Nación"),
+                ("nación", "Banco Nación"),
+                ("ciudad", "Banco Ciudad"),
+                ("icbc", "ICBC"),
+                ("provincia", "Banco Provincia"),
+                ("supervielle", "Banco Supervielle"),
+                ("patagonia", "Banco Patagonia"),
+            ]
+            for kw, nom_banco in mapa_bancos:
+                if re.search(rf'\b{re.escape(kw)}\b', ctx, flags=re.I):
+                    entidad = nom_banco
+                    break
 
-        # Exigir al menos un comercio conocido limpio para evitar guardar texto basura
-        if not comercio:
-            continue
+            clave = (entidad.lower(), comercio.lower(), pct_val, fecha_fin)
+            if clave in vistas:
+                continue
+            vistas.add(clave)
 
-        clave = (entidad.lower(), comercio.lower(), pct_val, tope_val)
-        if clave in vistas:
-            continue
-        vistas.add(clave)
-
-        dias = _normalizar_dias(frag)
-        normalizadas.append({
-            "entidad": entidad,
-            "comercio": comercio,
-            "porcentaje": pct_val,
-            "tope_reintegro": tope_val,
-            "dias_semana": dias,
-            "fecha_fin": "2026-12-31",
-            "url_fuente": "https://www.modo.com.ar/promos",
-            "exclusiones": "Verificar comercios adheridos y tope por banco en app MODO",
-        })
+            dias = _normalizar_dias(ctx)
+            normalizadas.append({
+                "entidad": entidad,
+                "comercio": comercio.title() if comercio.islower() or comercio.isupper() else comercio,
+                "porcentaje": pct_val,
+                "tope_reintegro": 0.0,
+                "dias_semana": dias,
+                "fecha_fin": fecha_fin,
+                "url_fuente": "https://www.modo.com.ar/promos",
+                "exclusiones": "Verificar comercios adheridos, topes y vigencias en app MODO",
+            })
 
     return normalizadas, fuente_usada
 
