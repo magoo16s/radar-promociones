@@ -133,7 +133,7 @@ if "tema_ui" not in st.session_state:
     st.session_state.tema_ui = "Claro"
 
 if "dia_sel" not in st.session_state:
-    st.session_state.dia_sel = dia_hoy_nombre
+    st.session_state.dia_sel = "Todos los días"
 
 if "rubro_sel" not in st.session_state:
     st.session_state.rubro_sel = "Todos"
@@ -485,6 +485,46 @@ st.markdown(f"""
     div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child div.stButton > button p {{
         color: #FFFFFF !important;
     }}
+
+    /* Sobrescribir variables nativas de Streamlit según Claro / Oscuro */
+    :root {{
+        --primary-color: {ACCENT_MAIN} !important;
+        --background-color: {BG_APP} !important;
+        --secondary-background-color: {BG_SIDEBAR} !important;
+        --text-color: {TEXT_PRIMARY} !important;
+    }}
+
+    /* Cajas de texto (buscador superior y buscador de entidades) */
+    [data-baseweb="input"],
+    [data-baseweb="input"] > div,
+    [data-baseweb="base-input"],
+    [data-baseweb="base-input"] > input {{
+        background-color: {INPUT_BG} !important;
+        color: {INPUT_TXT} !important;
+        -webkit-text-fill-color: {INPUT_TXT} !important;
+        border-color: {INPUT_BORDER} !important;
+    }}
+
+    /* Radio buttons (selector Claro / Oscuro arriba a la derecha) */
+    div[data-testid="stRadio"] label,
+    div[data-testid="stRadio"] label p,
+    div[data-testid="stRadio"] div[role="radiogroup"] label {{
+        color: {TEXT_PRIMARY} !important;
+    }}
+    div[data-testid="stRadio"] div[role="radiogroup"] > label > div:first-child {{
+        background-color: {INPUT_BG} !important;
+        border-color: {ACCENT_MAIN} !important;
+    }}
+
+    /* Checkboxes (cuadraditos blancos en Modo Claro, azul Macro al marcar) */
+    [data-baseweb="checkbox"] > div:first-child {{
+        background-color: {INPUT_BG} !important;
+        border: 1.5px solid {INPUT_BORDER} !important;
+    }}
+    [data-baseweb="checkbox"]:has(input:checked) > div:first-child {{
+        background-color: {ACCENT_MAIN} !important;
+        border-color: {ACCENT_MAIN} !important;
+    }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -545,13 +585,16 @@ rubros_disponibles = ["Todos"] + sorted(df_all["rubro"].unique().tolist())
 
 with st.expander(f"☰  CATEGORÍAS Y RUBROS:  {iconos_rubro.get(st.session_state.rubro_sel, '🏷️')} {st.session_state.rubro_sel.upper()}   ▾   (Clic acá para desplegar todos los rubros)", expanded=False):
     cols_mega = st.columns(4)
+    df_base_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
     for idx, rub in enumerate(rubros_disponibles):
         col_actual = cols_mega[idx % 4]
-        cant = len(df_all) if rub == "Todos" else len(df_all[df_all["rubro"] == rub])
+        cant = len(df_base_dia) if rub == "Todos" else len(df_base_dia[df_base_dia["rubro"] == rub])
         etiqueta = f"{iconos_rubro.get(rub, '🏷️')} {rub} ({cant})"
         tipo_btn = "primary" if st.session_state.rubro_sel == rub else "secondary"
         if col_actual.button(etiqueta, key=f"mega_rub_{rub}", use_container_width=True, type=tipo_btn):
             st.session_state.rubro_sel = rub
+            if st.session_state.dia_sel != "Todos los días" and len(df_all[(df_all["rubro"] == rub) & (df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False))]) == 0:
+                st.session_state.dia_sel = "Todos los días"
             st.rerun()
 
 # ==============================================================================
@@ -563,11 +606,14 @@ with st.sidebar:
         st.session_state.rubro_sel = "Todos"
         st.rerun()
 
+    df_side_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
     for rub in [r for r in rubros_disponibles if r != "Todos"]:
-        cant_r = len(df_all[df_all["rubro"] == rub])
+        cant_r = len(df_side_dia[df_side_dia["rubro"] == rub])
         activo_r = (st.session_state.rubro_sel == rub)
         if st.button(f"{iconos_rubro.get(rub, '•')} {rub} ({cant_r})", key=f"side_rub_{rub}", use_container_width=True, type="primary" if activo_r else "secondary"):
             st.session_state.rubro_sel = rub
+            if st.session_state.dia_sel != "Todos los días" and len(df_all[(df_all["rubro"] == rub) & (df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False))]) == 0:
+                st.session_state.dia_sel = "Todos los días"
             st.rerun()
 
     st.divider()
@@ -631,7 +677,7 @@ with st.sidebar:
 
     if st.button("🔄 Limpiar todos los filtros", use_container_width=True):
         st.session_state.rubro_sel = "Todos"
-        st.session_state.dia_sel = dia_hoy_nombre
+        st.session_state.dia_sel = "Todos los días"
         st.session_state.solo_cuotas = False
         st.session_state.solo_jubilados_cud = False
         for k in list(st.session_state.keys()):
