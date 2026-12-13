@@ -342,9 +342,7 @@ def responder_consulta_promos(pregunta, df_base, dia_hoy_nombre):
             filtros_txt.append(f"los días {dia_buscado}")
         desc = " + ".join(filtros_txt) if filtros_txt else "esa búsqueda"
         return (
-            f"No encontré promociones activas que combinen exactamente **{desc}** en la base actual.
-
-"
+            f"No encontré promociones activas que combinen exactamente **{desc}** en la base actual.\n\n"
             f"💡 *Tip:* Probá consultar sin especificar el comercio (ej. *'¿Qué tengo con Banco Macro en súper?'*) o revisá **Cuenta DNI** los sábados para carnicerías."
         )
 
@@ -359,30 +357,23 @@ def responder_consulta_promos(pregunta, df_base, dia_hoy_nombre):
             if p_clean and p_clean not in dias_unicos:
                 dias_unicos.append(p_clean)
 
-    encabezado_dias = f"📅 **Días disponibles:** {', '.join(dias_unicos)}
+    encabezado_dias = f"📅 **Días disponibles:** {', '.join(dias_unicos)}\n\n" if ("cuando" in q or "cuándo" in q or "qué día" in q or "que dia" in q) else ""
 
-" if ("cuando" in q or "cuándo" in q or "qué día" in q or "que dia" in q) else ""
-
-    lineas = [f"Encontré **{total}** {'opción vigente' if total == 1 else 'opciones vigentes'}:
-", encabezado_dias]
+    lineas = [f"Encontré **{total}** {'opción vigente' if total == 1 else 'opciones vigentes'}:\n", encabezado_dias]
     for _, r in df_res.head(5).iterrows():
         pct = f"{int(r['porcentaje'])}% OFF" if r["porcentaje"] > 0 else "Beneficio"
         cuotas = f" + {int(r['cuotas_sin_interes'])} cuotas s/int" if r.get("cuotas_sin_interes", 0) > 0 else ""
         tope = f"Tope ${int(r['tope_reintegro']):,}".replace(",", ".") if r["tope_reintegro"] > 0 else "Sin tope"
         lineas.append(
-            f"- **{r['entidad']}** ({r['segmento']}): **{pct}{cuotas}** en *{r['comercio']}*
-"
-            f"  - **Cuándo:** {r['dias_semana']} · **{tope}** ({r['frecuencia_tope']})
-"
+            f"- **{r['entidad']}** ({r['segmento']}): **{pct}{cuotas}** en *{r['comercio']}*\n"
+            f"  - **Cuándo:** {r['dias_semana']} · **{tope}** ({r['frecuencia_tope']})\n"
             f"  - **Cómo pagar:** {r['medio_pago']} ({r['estado_acumulable']})"
         )
 
     if total > 5:
-        lineas.append(f"
-*Mostrando las 5 mejores de {total} coincidencias.*")
+        lineas.append(f"\n*Mostrando las 5 mejores de {total} coincidencias.*")
 
-    return "
-".join(lineas)
+    return "\n".join(lineas)
 
 
 # ==============================================================================
