@@ -1133,8 +1133,10 @@ st.markdown(f"""
             padding: 8px 16px !important;
             font-size: 0.86rem !important;
         }}
-        div[data-testid="InputInstructions"] {{
+        [data-testid="InputInstructions"], .stApp [data-testid="InputInstructions"] {{
         display: none !important;
+        visibility: hidden !important;
+        height: 0 !important;
     }}
     div[data-testid="stPopoverBody"] {{
             width: calc(100vw - 24px) !important;
@@ -1884,14 +1886,33 @@ with st.popover("💬 ¿Te ayudo?", use_container_width=False):
             with st.chat_message(msg["role"], avatar="💬" if msg["role"] == "assistant" else "🧑"):
                 st.markdown(msg["content"])
 
-    with st.form("form_chat_flotante", clear_on_submit=True):
-        c_inp, c_send = st.columns([4, 1.4])
-        txt_user = c_inp.text_input("Consulta", placeholder="Ej: Tengo Macro, ¿dónde cargo nafta?", label_visibility="collapsed")
-        enviado = c_send.form_submit_button("Enviar", use_container_width=True)
+    def _enviar_desde_enter():
+        val = st.session_state.get("input_chat_libre", "").strip()
+        if val:
+            st.session_state.pendiente_chat = val
+            st.session_state.input_chat_libre = ""
 
-    consulta_final = pregunta_rapida or (txt_user.strip() if enviado and txt_user.strip() else None)
+    c_inp, c_send = st.columns([4, 1.4])
+    txt_user = c_inp.text_input(
+        "Consulta",
+        placeholder="Ej: Tengo Macro, ¿dónde cargo nafta?",
+        label_visibility="collapsed",
+        key="input_chat_libre",
+        on_change=_enviar_desde_enter
+    )
+    enviado = c_send.button("Enviar", use_container_width=True, key="btn_enviar_chat")
+
+    consulta_final = (
+        pregunta_rapida
+        or st.session_state.pop("pendiente_chat", None)
+        or (txt_user.strip() if enviado and txt_user.strip() else None)
+    )
     if consulta_final:
+        if "input_chat_libre" in st.session_state and not enviado:
+            pass
         st.session_state.chat_historial.append({"role": "user", "content": consulta_final})
         rta = responder_consulta_promos(consulta_final, df_all, dia_hoy_nombre)
         st.session_state.chat_historial.append({"role": "assistant", "content": rta})
+        if enviado:
+            st.session_state.pop("input_chat_libre", None)
         st.rerun()
