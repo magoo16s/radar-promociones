@@ -1651,15 +1651,13 @@ with col_main:
                     tag_hoy = '<span class="urgencia-hoy">Hoy</span>' if es_hoy_p else ""
                     items_html = "".join([f'<div class="planner-item">• {linea}</div>' for linea in item_p["resumen"]])
                     with cols_p[idx_p % 2]:
-                        st.markdown(f"""
-                        <div class="planner-day-card">
-                            <div class="planner-day-title">
-                                <span>{item_p['dia']}</span>
-                                {tag_hoy}
-                            </div>
-                            {items_html}
-                        </div>
-                        """, unsafe_allow_html=True)
+                        st.markdown(
+                            f'<div class="planner-day-card">'
+                            f'<div class="planner-day-title"><span>{item_p["dia"]}</span>{tag_hoy}</div>'
+                            f'{items_html}'
+                            f'</div>',
+                            unsafe_allow_html=True
+                        )
 
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
@@ -1696,17 +1694,18 @@ with col_main:
                 sim_c_html = f'<div class="simulador-ahorro-pill">En tu compra de ${st.session_state.monto_simulador:,} te vuelven {ah_f} <span class="simulador-neto-sub">Pagás neto: {nt_f}</span></div>'.replace(",", ".")
 
             app_instruccion = "Abrí la app MODO o la app de tu banco y escaneá con QR MODO." if "modo" in str(r_c["medio_pago"]).lower() else f"Pagá directo con {r_c['medio_pago']} (evitá billeteras de terceros)."
-            st.markdown(f"""
-            <div class="caja-card">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-                    <span style="font-size:1.12rem; font-weight:800; color:{TEXT_PRIMARY};">{r_c['entidad']} · {r_c['comercio']}</span>
-                    <span class="promo-badge-off" style="font-size:1.08rem;">{pct_c} · {tope_c}</span>
-                </div>
-                {sim_c_html}
-                <div class="caja-step"><b>1. Cómo pagar:</b> {app_instruccion}</div>
-                <div class="caja-step"><b>2. Acumulabilidad:</b> {r_c['estado_acumulable']} — {r_c['detalle_acumulable']}</div>
-            </div>
-            """, unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="caja-card">'
+                f'<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">'
+                f'<span style="font-size:1.12rem; font-weight:800; color:{TEXT_PRIMARY};">{r_c["entidad"]} · {r_c["comercio"]}</span>'
+                f'<span class="promo-badge-off" style="font-size:1.08rem;">{pct_c} · {tope_c}</span>'
+                f'</div>'
+                f'{sim_c_html}'
+                f'<div class="caja-step"><b>1. Cómo pagar:</b> {app_instruccion}</div>'
+                f'<div class="caja-step"><b>2. Acumulabilidad:</b> {r_c["estado_acumulable"]} — {r_c["detalle_acumulable"]}</div>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
     elif df.empty:
         st.warning("No encontramos promociones con esa combinación exacta de filtros.")
         if st.button("🔄 Ver todas las promociones disponibles sin restricciones", type="primary"):
