@@ -319,9 +319,17 @@ with fc3:
             st.rerun()
         st.markdown("---")
         iconos_rubro = {
-            "Supermercados": "🛒", "Combustibles": "⛽", "Gastronomía": "🍽️",
-            "Farmacias y Perfumerías": "💊", "Indumentaria y Shoppings": "👕",
-            "Comercios de Barrio": "🏪", "Otros": "✨"
+            "Supermercados": "🛒",
+            "Combustibles": "⛽",
+            "Gastronomía": "🍽️",
+            "Farmacias y Perfumerías": "💊",
+            "Electro y Tecnología": "📺",
+            "Hogar y Construcción": "🏠",
+            "Deportes y Calzado": "👟",
+            "Indumentaria y Shoppings": "👗",
+            "Cines, Librerías y Ocio": "🎬",
+            "Comercios de Barrio": "🏪",
+            "Otros": "✨"
         }
         rub_seleccionados = []
         for rub in todos_rubros:

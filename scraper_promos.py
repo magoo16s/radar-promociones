@@ -65,7 +65,7 @@ Campos exactos:
 - "entidad": "{entidad}"
 - "tipo_entidad": "{tipo_entidad}"
 - "segmento": string ("Cartera General", "Selecta", "Selecta Black", "Éminent", "Jubilados y Pensionados", "Discapacidad / CUD", "Billetera Virtual", etc.)
-- "rubro": string ("Supermercados", "Combustibles", "Gastronomía", "Farmacias y Perfumerías", "Indumentaria y Shoppings", "Comercios de Barrio", "Otros")
+- "rubro": string ("Supermercados", "Combustibles", "Gastronomía", "Farmacias y Perfumerías", "Electro y Tecnología", "Hogar y Construcción", "Deportes y Calzado", "Indumentaria y Shoppings", "Cines, Librerías y Ocio", "Comercios de Barrio", "Otros")
 - "comercio": string
 - "dias_semana": string (Lunes, Martes, Miércoles, Jueves, Viernes, Sábado, Domingo separados por coma)
 - "porcentaje": int
