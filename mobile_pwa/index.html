@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0F2C59" />
+  <link rel="manifest" href="/pwa/manifest.json" />
+  <title>Paseo de Beneficios · Móvil</title>
+  <style>
+    :root { --bg:#F1F5F9; --card:#FFFFFF; --primary:#0284C7; --dark:#0F2C59; --text:#0F172A; --muted:#475569; --green:#059669; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 32px; }
+    header { background: linear-gradient(135deg, var(--dark), var(--primary)); color: #fff; padding: 16px; position: sticky; top: 0; z-index: 20; box-shadow: 0 4px 14px rgba(15,44,89,0.2); }
+    header h1 { margin: 0; font-size: 1.15rem; }
+    header p { margin: 4px 0 0; font-size: 0.78rem; opacity: 0.9; }
+    .controls { padding: 12px; display: grid; gap: 8px; background: #fff; border-bottom: 1px solid #E2E8F0; }
+    .row { display: flex; gap: 8px; }
+    input, select, button { padding: 10px 12px; border-radius: 10px; border: 1px solid #CBD5E1; font-size: 0.92rem; }
+    input, select { flex: 1; background: #F8FAFC; }
+    button.primary { background: var(--primary); color: #fff; border: none; font-weight: 700; cursor: pointer; }
+    .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; }
+    .chip { white-space: nowrap; padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid #CBD5E1; font-size: 0.8rem; cursor: pointer; }
+    .chip.active { background: var(--dark); color: #fff; border-color: var(--dark); font-weight: 600; }
+    .list { padding: 8px 12px; display: grid; gap: 10px; }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; box-shadow: 0 2px 8px rgba(15,23,42,0.06); border: 1px solid #E2E8F0; }
+    .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .badge { background: #E0F2FE; color: #0369A1; font-weight: 800; padding: 4px 10px; border-radius: 8px; font-size: 0.92rem; }
+    .ahorro { background: #ECFDF5; color: var(--green); font-weight: 700; padding: 6px 10px; border-radius: 8px; margin-top: 8px; font-size: 0.85rem; }
+    .meta { font-size: 0.78rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+    .excl { font-size: 0.75rem; color: #B45309; margin-top: 4px; }
+    .actions { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #E2E8F0; font-size: 0.78rem; }
+    .actions a, .actions button { background: none; border: none; color: var(--primary); font-weight: 600; padding: 0; cursor: pointer; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚡ Paseo de Beneficios · Modo Caja</h1>
+    <p id="subtitulo">Cargando beneficios vigentes...</p>
+  </header>
+
+  <div class="controls">
+    <div class="row">
+      <input id="busqueda" type="text" placeholder="Comercio (ej. Coto, YPF)..." oninput="renderizar()" />
+      <input id="monto" type="number" placeholder="$ Compra" onchange="cargarPromos()" />
+    </div>
+    <div class="row">
+      <select id="dia" onchange="cargarPromos()">
+        <option value="">Todos los días</option>
+        <option value="Lunes">Lunes</option>
+        <option value="Martes">Martes</option>
+        <option value="Miércoles">Miércoles</option>
+        <option value="Jueves">Jueves</option>
+        <option value="Viernes">Viernes</option>
+        <option value="Sábado">Sábado</option>
+        <option value="Domingo">Domingo</option>
+      </select>
+      <button class="primary" onclick="cargarPromos()">Actualizar</button>
+    </div>
+  </div>
+
+  <div class="chips" id="chipsBancos"></div>
+  <div class="list" id="listaPromos"></div>
+
+  <script>
+    const BANCOS = ["Banco Macro", "Banco Galicia", "BBVA", "Banco Santander", "Cuenta DNI", "Banco Provincia", "Banco Nación", "Banco Ciudad", "ICBC", "MODO", "Mercado Pago"];
+    let misBancos = JSON.parse(localStorage.getItem("misBancos") || "[]");
+    let promosCache = [];
+
+    const diasSemana = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+    document.getElementById("dia").value = diasSemana[new Date().getDay()];
+
+    function renderChips() {
+      const cont = document.getElementById("chipsBancos");
+      cont.innerHTML = BANCOS.map(b => {
+        const act = misBancos.includes(b) ? "active" : "";
+        return `<div class="chip ${act}" onclick="toggleBanco('${b}')">${b}</div>`;
+      }).join("");
+    }
+
+    function toggleBanco(b) {
+      if (misBancos.includes(b)) misBancos = misBancos.filter(x => x !== b);
+      else misBancos.push(b);
+      localStorage.setItem("misBancos", JSON.stringify(misBancos));
+      renderChips();
+      cargarPromos();
+    }
+
+    async function cargarPromos() {
+      const dia = document.getElementById("dia").value;
+      const monto = document.getElementById("monto").value || 0;
+      const params = new URLSearchParams();
+      if (misBancos.length) params.set("entidades", misBancos.join(","));
+      if (dia) params.set("dia", dia);
+      if (monto > 0) params.set("monto_simulador", monto);
+
+      const res = await fetch(`/promos?${params.toString()}`);
+      const data = await res.json();
+      promosCache = data.items || [];
+      document.getElementById("subtitulo").textContent = `${data.total} beneficios disponibles · Billetera guardada en este teléfono`;
+      renderizar();
+    }
+
+    function renderizar() {
+      const q = document.getElementById("busqueda").value.toLowerCase().trim();
+      const filtradas = promosCache.filter(p =>
+        !q || p.comercio.toLowerCase().includes(q) || p.rubro.toLowerCase().includes(q) || p.entidad.toLowerCase().includes(q)
+      );
+      const cont = document.getElementById("listaPromos");
+      if (!filtradas.length) {
+        cont.innerHTML = `<div class="card">No hay beneficios para este filtro. Probá cambiar el día o tus bancos arriba.</div>`;
+        return;
+      }
+      cont.innerHTML = filtradas.slice(0, 25).map(p => {
+        const tope = p.tope_reintegro > 0 ? `Tope $${Number(p.tope_reintegro).toLocaleString("es-AR")}` : "Sin tope";
+        const ahorroHtml = p.ahorro_simulado > 0
+          ? `<div class="ahorro">Te vuelven $${Number(p.ahorro_simulado).toLocaleString("es-AR")} · Pagás neto $${Number(p.neto_simulado).toLocaleString("es-AR")}</div>`
+          : "";
+        return `
+          <div class="card">
+            <div class="card-top">
+              <strong>${p.entidad} · ${p.comercio}</strong>
+              <span class="badge">${p.porcentaje}% OFF</span>
+            </div>
+            <div class="meta"><b>${tope}</b> (${p.frecuencia_tope}) · ${p.dias_semana}</div>
+            <div class="meta"><b>Cómo pagar:</b> ${p.rail_pago || p.medio_pago}</div>
+            <div class="excl">⚠️ ${p.exclusiones_criticas || ""}</div>
+            ${ahorroHtml}
+            <div class="actions">
+              <a href="${p.url_fuente || 'https://www.modo.com.ar/promos'}" target="_blank">🔗 Legales oficiales</a>
+              <button onclick="reportar(${p.id})">⚠️ Reportar error</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function reportar(id) {
+      await fetch(`/promos/${id}/reportar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ motivo: "No aplicó en el local" })
+      });
+      alert("Reporte registrado. ¡Gracias por avisar!");
+    }
+
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/pwa/sw.js");
+    renderChips();
+    cargarPromos();
+  </script>
+</body>
+</html>
