@@ -1,9 +1,12 @@
-import streamlit as st
-import sqlite3
-import re
-from datetime import datetime
 import os
+import re
+import sqlite3
 import urllib.parse
+from datetime import datetime
+import pandas as pd
+import streamlit as st
+from logos_entidades import obtener_logo_html
+
 
 
 def sincronizar_url_billetera(zona_actual, bancos_lista, usados_set):
@@ -392,8 +395,6 @@ def responder_consulta_promos(pregunta, df_base, dia_hoy_nombre):
 # CARGA DE DATOS DESDE SQLITE
 # ==============================================================================
 
-import streamlit as st
-from logos_entidades import obtener_logo_html
 
 st.set_page_config(
     page_title="Paseo de Beneficios · Para vos y tu bolsillo",
