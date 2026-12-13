@@ -110,7 +110,7 @@ def construir_planificador_semanal(df_filtrado):
 
 def detectar_combos_del_dia(df_base, dia_hoy_nombre):
     combos = []
-    df_hoy = df_base[df_base["dias_semana"].str.contains(f"{dia_hoy_nombre}|Todos los días", case=False, na=False)]
+    df_hoy = df_base[df_base["dias_semana"].str.contains(rf"\b{re.escape(dia_hoy_nombre)}\b", case=False, na=False)]
 
     # 1. Combos Banco + MODO en Súper o Combustibles
     bancos_modo = df_hoy[
@@ -1523,7 +1523,7 @@ with col_main:
 
     # Si está activo Modo Caja, forzar vista ultra-enfocada en HOY
     if st.session_state.modo_caja:
-        df = df[df["dias_semana"].str.contains(f"{dia_hoy_nombre}|Todos los días", case=False, na=False)]
+        df = df[df["dias_semana"].str.contains(rf"\b{re.escape(dia_hoy_nombre)}\b", case=False, na=False)]
 
     # Calcular ahorro real si el usuario ingresó un monto en el simulador, y mandar al final los topes ya usados
     df = df.copy()
@@ -1591,7 +1591,7 @@ with col_main:
 
     # CINTA EDITORIAL: 3 OPORTUNIDADES DESTACADAS DE HOY (cuando no hay filtros restrictivos)
     if not st.session_state.modo_caja and st.session_state.rubro_sel == "Todos" and not busqueda_libre.strip() and not df.empty:
-        df_dest = df[df["dias_semana"].str.contains(f"{dia_hoy_nombre}|Todos los días", case=False, na=False)].copy()
+        df_dest = df[df["dias_semana"].str.contains(rf"\b{re.escape(dia_hoy_nombre)}\b", case=False, na=False)].copy()
         if df_dest.empty:
             df_dest = df.copy()
         top3 = df_dest.sort_values(by=["porcentaje", "tope_reintegro"], ascending=[False, False]).head(3)
