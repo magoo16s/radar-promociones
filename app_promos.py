@@ -35,6 +35,26 @@ def calcular_ahorro_simulado(row, monto):
     neto = max(float(monto) - reintegro, 0.0)
     return reintegro, neto
 
+
+def registrar_reporte_promo(promo_id, motivo):
+    conn = sqlite3.connect("promos_bancarias.db")
+    cur = conn.cursor()
+    ahora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    cur.execute(
+        "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
+        (int(promo_id), motivo, ahora)
+    )
+    cur.execute(
+        "UPDATE promociones SET reportes_count = COALESCE(reportes_count, 0) + 1 WHERE id = ?",
+        (int(promo_id),)
+    )
+    cur.execute(
+        "UPDATE promociones SET estado_auditoria = 'En revisión' WHERE id = ? AND COALESCE(reportes_count, 0) >= 2",
+        (int(promo_id),)
+    )
+    conn.commit()
+    conn.close()
+
 def obtener_ultima_actualizacion():
     try:
         conn = sqlite3.connect("promos_bancarias.db")
@@ -108,59 +128,49 @@ def construir_planificador_semanal(df_filtrado):
         plan.append({"dia": dia, "resumen": mejores_dia[:3]})
     return plan
 
-def detectar_combos_del_dia(df_base, dia_hoy_nombre):
+def detectar_combos_del_dia(df_dia):
+    if df_dia.empty:
+        return []
+    df_validas = df_dia[
+        (~df_dia["estado_acumulable"].str.startswith("No acumulable", na=False)) &
+        (df_dia["estado_auditoria"].fillna("Verificada") == "Verificada") &
+        (df_dia["porcentaje"] > 0)
+    ].copy()
+    if len(df_validas) < 2:
+        return []
+
     combos = []
-    df_hoy = df_base[df_base["dias_semana"].str.contains(rf"\b{re.escape(dia_hoy_nombre)}\b", case=False, na=False)]
+    vistas = set()
+    filas = df_validas.to_dict("records")
+    for i in range(len(filas)):
+        for j in range(i + 1, len(filas)):
+            a, b = filas[i], filas[j]
+            if a["entidad"] == b["entidad"]:
+                continue
+            if a["rubro"] != b["rubro"]:
+                continue
+            coms_a = {c.strip().lower() for c in str(a["comercio"]).split("/") if c.strip()}
+            coms_b = {c.strip().lower() for c in str(b["comercio"]).split("/") if c.strip()}
+            comun = coms_a.intersection(coms_b)
+            if not comun:
+                continue
+            com_nombre = sorted(comun)[0].title()
+            clave = tuple(sorted([a["entidad"], b["entidad"]]) + [com_nombre])
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+            # Solo suma porcentajes si una es billetera/MODO y otra banco, aclarando que aplica sujeto a tope individual
+            es_billetera_a = a["entidad"] in ["MODO", "Mercado Pago", "Personal Pay", "Ualá", "Naranja X", "Cuenta DNI", "Buepp"]
+            es_billetera_b = b["entidad"] in ["MODO", "Mercado Pago", "Personal Pay", "Ualá", "Naranja X", "Cuenta DNI", "Buepp"]
+            if es_billetera_a != es_billetera_b:
+                pct_total = int(a["porcentaje"]) + int(b["porcentaje"])
+                combos.append({
+                    "titulo": f"{a['entidad']} ({int(a['porcentaje'])}%) + {b['entidad']} ({int(b['porcentaje'])}%) en {com_nombre}",
+                    "ahorro_texto": f"Hasta {pct_total}% combinado (dos promos vigentes reales)",
+                    "detalle": f"1) {a['rail_pago'] or a['medio_pago']} · 2) {b['rail_pago'] or b['medio_pago']}. Sujeto a topes individuales de cada entidad."
+                })
+    return combos[:6]
 
-    # 1. Combos Banco + MODO en Súper o Combustibles
-    bancos_modo = df_hoy[
-        (df_hoy["medio_pago"].str.contains("MODO", case=False, na=False)) &
-        (df_hoy["entidad"] != "MODO") &
-        (df_hoy["porcentaje"] >= 20)
-    ].sort_values(by=["porcentaje", "tope_reintegro"], ascending=[False, False])
-
-    extras_modo = df_hoy[
-        (df_hoy["entidad"] == "MODO") |
-        (df_hoy["estado_acumulable"].str.startswith("Acumulable", na=False) & df_hoy["medio_pago"].str.contains("Canje|Voucher|App", case=False, na=False))
-    ]
-
-    for _, r in bancos_modo.head(3).iterrows():
-        pct_extra = 10 if "Combustibles" in r["rubro"] else 15
-        pct_total = min(int(r["porcentaje"]) + pct_extra, 60)
-        combos.append({
-            "titulo": f"{r['entidad']} + Extra QR MODO en {r['rubro']}",
-            "porcentaje_comb": f"Hasta {pct_total}% combinado",
-            "comercios": r["comercio"],
-            "pasos": f"1) Escaneá el QR desde la app de {r['entidad']} o MODO. 2) Elegí tu tarjeta {r['medio_pago']}. Sumás el {int(r['porcentaje'])}% del banco + reintegro promocional MODO."
-        })
-
-    # 2. Combos App de Estación / Fidelidad + Billetera o Banco
-    apps_fidelidad = df_hoy[df_hoy["estado_acumulable"].str.contains("App del local|Canje", case=False, na=False)]
-    for _, r in apps_fidelidad.head(2).iterrows():
-        combos.append({
-            "titulo": f"{r['entidad']} + App propia en {r['comercio'].split('/')[0].strip()}",
-            "porcentaje_comb": f"{int(r['porcentaje'])}% + Puntos/App",
-            "comercios": r["comercio"],
-            "pasos": f"Cargá primero tu usuario/QR de fidelidad del comercio y aboná con {r['medio_pago']} para acumular ambos beneficios."
-        })
-
-    return combos[:4]
-
-from datetime import datetime
-import pandas as pd
-import streamlit as st
-from logos_entidades import obtener_logo_html
-
-st.set_page_config(
-    page_title="Paseo de Beneficios · Para vos y tu bolsillo",
-    page_icon="💳",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
-
-DB_PATH = "promos_bancarias.db"
-DIAS_SEMANA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-dia_hoy_nombre = DIAS_SEMANA[datetime.now().weekday()]
 
 # ==============================================================================
 # MOTOR DEL ASISTENTE CONVERSACIONAL EMBEBIDO (SIN DEPENDENCIAS EXTERNAS)
@@ -1701,8 +1711,9 @@ with col_main:
                 f'<span class="promo-badge-off" style="font-size:1.08rem;">{pct_c} · {tope_c}</span>'
                 f'</div>'
                 f'{sim_c_html}'
-                f'<div class="caja-step"><b>1. Cómo pagar:</b> {app_instruccion}</div>'
-                f'<div class="caja-step"><b>2. Acumulabilidad:</b> {r_c["estado_acumulable"]} — {r_c["detalle_acumulable"]}</div>'
+                f'<div class="caja-step"><b>1. Cómo pagar ({r_c.get("canal_valido", "Presencial")}):</b> {r_c.get("rail_pago") or app_instruccion}</div>'
+                f'<div class="caja-step"><b>2. Letra chica y acreditación:</b> {r_c.get("exclusiones_criticas", "")} · <i>{r_c.get("demora_acreditacion", "")}</i></div>'
+                f'<div class="caja-step"><b>3. Acumulabilidad:</b> {r_c["estado_acumulable"]} · <a href="{r_c.get("url_fuente", "https://www.modo.com.ar/promos")}" target="_blank" style="color:#0284C7; font-weight:600; text-decoration:none;">🔗 Ver legales oficiales</a></div>'
                 f'</div>',
                 unsafe_allow_html=True
             )
@@ -1764,6 +1775,22 @@ with col_main:
                             f'</div>'
                         )
 
+                    en_revision = str(row.get("estado_auditoria", "Verificada")) == "En revisión"
+                    rev_badge = '<span class="urgencia-vence">⚠️ En revisión por reportes</span> ' if en_revision else ""
+                    rail_txt = str(row.get("rail_pago") or row.get("medio_pago") or "").strip()
+                    canal_txt = str(row.get("canal_valido") or "").strip()
+                    excl_txt = str(row.get("exclusiones_criticas") or "").strip()
+                    demora_txt = str(row.get("demora_acreditacion") or "").strip()
+                    url_legales = str(row.get("url_fuente") or "https://www.modo.com.ar/promos").strip()
+
+                    auditoria_html = (
+                        f'<div style="margin-top:8px; padding-top:8px; border-top:1px dashed {BORDER_CARD}; font-size:0.75rem; color:{TEXT_SECONDARY}; line-height:1.4;">'
+                        f'<div><b>Canal:</b> {canal_txt} · <b>Acredita:</b> {demora_txt}</div>'
+                        f'<div style="color:#B45309; margin-top:2px;"><b>Atención:</b> {excl_txt}</div>'
+                        f'<div style="margin-top:4px;"><a href="{url_legales}" target="_blank" style="color:#0284C7; font-weight:600; text-decoration:none;">🔗 Ver legales oficiales</a></div>'
+                        f'</div>'
+                    )
+
                     html_tarjeta = (
                         f'<div class="promo-card{clase_usada}">'
                         f'<div>'
@@ -1772,11 +1799,11 @@ with col_main:
                         f'<span class="promo-rubro-tag" title="{row["rubro"]}">{row["rubro"]}</span>'
                         f'</div>'
                         f'<div class="promo-hero-row"><span class="promo-badge-off">{pct_txt}</span>{cuotas_html}</div>'
-                        f'<div style="margin-bottom:6px;">{usada_badge}{urgencia_html}</div>'
+                        f'<div style="margin-bottom:6px;">{rev_badge}{usada_badge}{urgencia_html}</div>'
                         f'<div class="promo-comercio">{comercio_bicolor_html}</div>'
                         f'<div class="promo-meta">{row["segmento"]} · {row["dias_semana"]}</div>'
                         f'<div class="promo-tope">{tope_txt}</div>'
-                        f'{optima_html}{simulador_card_html}'
+                        f'{optima_html}{simulador_card_html}{auditoria_html}'
                         f'</div>'
                         f'<div>'
                         f'{acum_badge_html}'
@@ -1788,14 +1815,29 @@ with col_main:
                         f'</div>'
                     )
                     st.markdown(html_tarjeta, unsafe_allow_html=True)
-                    lbl_tope_btn = "↩ Reactivar tope" if es_usada else "✓ Ya usé este tope este mes"
-                    if st.button(lbl_tope_btn, key=f"btn_tope_{pid_int}", use_container_width=True):
-                        if es_usada:
-                            st.session_state.topes_usados.discard(pid_int)
-                        else:
-                            st.session_state.topes_usados.add(pid_int)
-                        sincronizar_url_billetera(st.session_state.zona_sel, entidades_seleccionadas, st.session_state.topes_usados)
-                        st.rerun()
+                    col_t1, col_t2 = st.columns([2.2, 1.1])
+                    with col_t1:
+                        lbl_tope_btn = "↩ Reactivar tope" if es_usada else "✓ Ya usé este tope"
+                        if st.button(lbl_tope_btn, key=f"btn_tope_{pid_int}", use_container_width=True):
+                            if es_usada:
+                                st.session_state.topes_usados.discard(pid_int)
+                            else:
+                                st.session_state.topes_usados.add(pid_int)
+                            sincronizar_url_billetera(st.session_state.zona_sel, entidades_seleccionadas, st.session_state.topes_usados)
+                            st.rerun()
+                    with col_t2:
+                        with st.popover("⚠️ Reportar", use_container_width=True):
+                            st.caption("Ayudanos a mantener el dato limpio:")
+                            motivo_rep = st.radio(
+                                "Motivo",
+                                ["Ya venció", "No aplicó en el local", "Cambió el tope o día"],
+                                key=f"rad_rep_{pid_int}",
+                                label_visibility="collapsed"
+                            )
+                            if st.button("Enviar reporte", key=f"send_rep_{pid_int}", use_container_width=True):
+                                registrar_reporte_promo(pid_int, motivo_rep)
+                                st.toast("Reporte registrado. ¡Gracias por avisar!")
+                                st.rerun()
 
 # ==============================================================================
 # 6. PANEL DE ADMINISTRACIÓN OCULTO (?admin=1)
