@@ -133,9 +133,13 @@ def construir_planificador_semanal(df_filtrado):
         plan.append({"dia": dia, "resumen": mejores_dia[:3]})
     return plan
 
-def detectar_combos_del_dia(df_dia):
+def detectar_combos_del_dia(df_dia, dia_hoy_nombre=None):
     if df_dia.empty:
         return []
+    if dia_hoy_nombre:
+        df_dia = df_dia[df_dia["dias_semana"].str.contains(rf"\b{re.escape(dia_hoy_nombre)}\b", case=False, na=False)]
+        if df_dia.empty:
+            return []
     df_validas = df_dia[
         (~df_dia["estado_acumulable"].str.startswith("No acumulable", na=False)) &
         (df_dia["estado_auditoria"].fillna("Verificada") == "Verificada") &
