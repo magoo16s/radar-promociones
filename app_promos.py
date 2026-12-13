@@ -1248,6 +1248,21 @@ st.markdown(f"""
         border-radius: 10px !important;
         padding: 8px 10px !important;
     }}
+    /* Ocultar por completo 'Press Enter to apply' en cualquier input o popover */
+    [data-testid="InputInstructions"],
+    div[data-testid="InputInstructions"],
+    body [data-testid="InputInstructions"],
+    div[data-testid="stTextInput"] [data-testid="InputInstructions"] {{
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        height: 0 !important;
+        max-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+        font-size: 0 !important;
+    }}
 </style>
 """, unsafe_allow_html=True)
 
