@@ -70,8 +70,12 @@
       "Banco Macro", "MODO", "Mercado Pago", "Banco Galicia", "BBVA",
       "Banco Santander", "Cuenta DNI", "Banco Provincia", "Banco Nación",
       "Banco Ciudad", "ICBC", "Personal Pay", "Ualá", "Naranja X",
-      "Banco Patagonia", "Banco Supervielle", "Banco Comafi",
-      "Banco Hipotecario", "Banco Credicoop", "Brubank"
+      "BIND", "Banco de Córdoba", "Banco de Santa Fe", "Banco de Entre Ríos",
+      "Banco de La Pampa", "Banco del Chubut", "Banco de Corrientes",
+      "Banco de Santa Cruz", "Banco del Neuquén", "Banco de San Juan",
+      "Banco de Santiago del Estero", "Banco Patagonia", "Banco Supervielle",
+      "Banco Comafi", "Banco Hipotecario", "Banco Credicoop", "Brubank",
+      "Reba", "Wilobank", "BNA+"
     ];
     let BANCOS = [...BANCOS_PRIORITARIOS];
     let misBancos = JSON.parse(localStorage.getItem("misBancos") || "[]");
@@ -109,7 +113,7 @@
       promosCache = data.items || [];
       const entidadesEnDb = [...new Set(promosCache.map(p => (p.entidad || "").trim()).filter(Boolean))];
       BANCOS = [
-        ...BANCOS_PRIORITARIOS.filter(b => entidadesEnDb.includes(b) || BANCOS_PRIORITARIOS.indexOf(b) < 11),
+        ...BANCOS_PRIORITARIOS,
         ...entidadesEnDb.filter(e => !BANCOS_PRIORITARIOS.includes(e)).sort((a, b) => a.localeCompare(b, "es"))
       ];
       renderChips();
