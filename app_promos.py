@@ -206,24 +206,117 @@ else:
     CHAT_BG = "#0B1324"
     CHAT_MSG_BG = "#13203B"
 
+if es_claro:
+    BTN_SEC_BG = "#FFFFFF"
+    BTN_SEC_TXT = "#0F172A"
+    BTN_SEC_BORDER = "#CBD5E1"
+    BTN_SEC_HOVER_BG = "#EFF6FF"
+    BTN_SEC_HOVER_BORDER = "#0033A0"
+    BTN_PRI_BG = "#0033A0"
+    BTN_PRI_TXT = "#FFFFFF"
+    INPUT_BG = "#FFFFFF"
+    INPUT_TXT = "#0F172A"
+    INPUT_BORDER = "#CBD5E1"
+else:
+    BTN_SEC_BG = "#13203B"
+    BTN_SEC_TXT = "#F8FAFC"
+    BTN_SEC_BORDER = "#2A3F66"
+    BTN_SEC_HOVER_BG = "#1E325C"
+    BTN_SEC_HOVER_BORDER = "#38BDF8"
+    BTN_PRI_BG = "#0284C7"
+    BTN_PRI_TXT = "#FFFFFF"
+    INPUT_BG = "#13203B"
+    INPUT_TXT = "#F8FAFC"
+    INPUT_BORDER = "#2A3F66"
+
 st.markdown(f"""
 <style>
     /* Fondo general */
     .stApp {{
-        background-color: {BG_APP};
-        color: {TEXT_PRIMARY};
+        background-color: {BG_APP} !important;
+        color: {TEXT_PRIMARY} !important;
     }}
     header[data-testid="stHeader"] {{
         background-color: transparent !important;
     }}
+
     /* Sidebar estilo columna izquierda Tienda Macro */
     section[data-testid="stSidebar"] {{
         background-color: {BG_SIDEBAR} !important;
         border-right: 1px solid {BORDER_CARD} !important;
     }}
-    section[data-testid="stSidebar"] * {{
-        color: {TEXT_PRIMARY};
+    section[data-testid="stSidebar"] h1,
+    section[data-testid="stSidebar"] h2,
+    section[data-testid="stSidebar"] h3,
+    section[data-testid="stSidebar"] p,
+    section[data-testid="stSidebar"] label,
+    section[data-testid="stSidebar"] span {{
+        color: {TEXT_PRIMARY} !important;
     }}
+
+    /* Botones secundarios (no seleccionados) acordes al tema Claro / Oscuro */
+    .stApp button[kind="secondary"],
+    section[data-testid="stSidebar"] button[kind="secondary"] {{
+        background-color: {BTN_SEC_BG} !important;
+        color: {BTN_SEC_TXT} !important;
+        border: 1px solid {BTN_SEC_BORDER} !important;
+        border-radius: 8px !important;
+        font-weight: 600 !important;
+        transition: all 0.15s ease !important;
+    }}
+    .stApp button[kind="secondary"] p,
+    section[data-testid="stSidebar"] button[kind="secondary"] p {{
+        color: {BTN_SEC_TXT} !important;
+    }}
+    .stApp button[kind="secondary"]:hover,
+    section[data-testid="stSidebar"] button[kind="secondary"]:hover {{
+        background-color: {BTN_SEC_HOVER_BG} !important;
+        border-color: {BTN_SEC_HOVER_BORDER} !important;
+        color: {BTN_SEC_TXT} !important;
+    }}
+
+    /* Botones primarios (rubro/filtro activo) en azul institucional en lugar de rojo */
+    .stApp button[kind="primary"],
+    section[data-testid="stSidebar"] button[kind="primary"] {{
+        background-color: {BTN_PRI_BG} !important;
+        color: {BTN_PRI_TXT} !important;
+        border: 1px solid {BTN_PRI_BG} !important;
+        border-radius: 8px !important;
+        font-weight: 700 !important;
+    }}
+    .stApp button[kind="primary"] p,
+    section[data-testid="stSidebar"] button[kind="primary"] p {{
+        color: {BTN_PRI_TXT} !important;
+    }}
+
+    /* Inputs de texto y Selectboxes acordes al tema Claro / Oscuro */
+    .stApp div[data-baseweb="input"] > div,
+    .stApp div[data-baseweb="select"] > div,
+    section[data-testid="stSidebar"] div[data-baseweb="input"] > div,
+    section[data-testid="stSidebar"] div[data-baseweb="select"] > div {{
+        background-color: {INPUT_BG} !important;
+        color: {INPUT_TXT} !important;
+        border-color: {INPUT_BORDER} !important;
+        border-radius: 8px !important;
+    }}
+    .stApp input,
+    section[data-testid="stSidebar"] input {{
+        color: {INPUT_TXT} !important;
+    }}
+
+    /* Expanders (Mega-menú superior y acordeones laterales) */
+    .stApp details,
+    section[data-testid="stSidebar"] details {{
+        background-color: {BG_CARD} !important;
+        border: 1px solid {BORDER_CARD} !important;
+        border-radius: 10px !important;
+    }}
+    .stApp details summary,
+    section[data-testid="stSidebar"] details summary {{
+        color: {TEXT_PRIMARY} !important;
+        font-weight: 700 !important;
+    }}
+
     /* Top Navbar Azul Macro */
     .macro-topbar {{
         background: linear-gradient(90deg, #002677 0%, #0033A0 60%, #0044CC 100%);
@@ -240,20 +333,21 @@ st.markdown(f"""
         font-size: 1.35rem;
         font-weight: 800;
         letter-spacing: -0.3px;
-        color: #FFFFFF;
+        color: #FFFFFF !important;
         margin: 0;
     }}
     .macro-topbar-sub {{
         font-size: 0.82rem;
-        color: #DBEAFE;
+        color: #DBEAFE !important;
         margin: 0;
     }}
+
     /* Breadcrumb estilo Tienda > Rubro > Dia */
     .breadcrumb-bar {{
         font-size: 0.84rem;
         color: {TEXT_SECONDARY};
         margin: 6px 0 14px 0;
-        padding: 6px 12px;
+        padding: 8px 14px;
         background: {BG_CARD};
         border: 1px solid {BORDER_CARD};
         border-radius: 8px;
@@ -261,6 +355,7 @@ st.markdown(f"""
     .breadcrumb-bar b {{
         color: {ACCENT_MAIN};
     }}
+
     /* Tarjetas de promoción estilo producto Tienda Macro */
     .promo-card {{
         background-color: {BG_CARD};
@@ -341,7 +436,7 @@ st.markdown(f"""
     }}
     div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) div[data-testid="stVerticalBlockBorderWrapper"] {{
         background-color: {CHAT_BG} !important;
-        border: 2px solid #0033A0 !important;
+        border: 2px solid {ACCENT_MAIN} !important;
         border-radius: 16px !important;
         padding: 14px !important;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45) !important;
@@ -365,6 +460,9 @@ st.markdown(f"""
         padding: 10px 20px !important;
         font-weight: 800 !important;
         box-shadow: 0 8px 24px rgba(0, 51, 160, 0.45) !important;
+    }}
+    div[data-testid="stVerticalBlock"]:has(> div.element-container div#anchor-chat-fab) > div.element-container:last-child div.stButton > button p {{
+        color: #FFFFFF !important;
     }}
 </style>
 """, unsafe_allow_html=True)
