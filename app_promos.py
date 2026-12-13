@@ -149,6 +149,18 @@ df_all = cargar_promociones()
 # ==============================================================================
 # INICIALIZACIÓN DE ESTADO + RECUPERACIÓN DE "MIS BANCOS" DESDE URL (?bancos=...)
 # ==============================================================================
+if st.session_state.pop("reset_pendiente", False):
+    st.session_state.rubro_sel = "Todos"
+    st.session_state.dia_sel = "Todos los días"
+    st.session_state.solo_cuotas = False
+    st.session_state.solo_jubilados_cud = False
+    st.session_state.solo_modo = False
+    for k in list(st.session_state.keys()):
+        if k.startswith(("chk_ent_", "chk_seg_")):
+            st.session_state[k] = False
+    if "bancos" in st.query_params:
+        del st.query_params["bancos"]
+
 if "sidebar_abierta" not in st.session_state:
     st.session_state.sidebar_abierta = True
 
@@ -799,16 +811,7 @@ if col_filtros is not None:
             )
 
             if st.button("🔄 Limpiar todos los filtros", use_container_width=True):
-                st.session_state.rubro_sel = "Todos"
-                st.session_state.dia_sel = "Todos los días"
-                st.session_state.solo_cuotas = False
-                st.session_state.solo_jubilados_cud = False
-                st.session_state.solo_modo = False
-                for k in list(st.session_state.keys()):
-                    if k.startswith(("chk_ent_", "chk_seg_")):
-                        st.session_state[k] = False
-                if "bancos" in st.query_params:
-                    del st.query_params["bancos"]
+                st.session_state.reset_pendiente = True
                 st.rerun()
 
 # Leer selecciones activas (funciona tanto con columna abierta como cerrada)
@@ -927,14 +930,7 @@ with col_main:
     if df.empty:
         st.warning("No encontramos promociones con esa combinación exacta de filtros.")
         if st.button("🔄 Ver todas las promociones disponibles sin restricciones", type="primary"):
-            st.session_state.rubro_sel = "Todos"
-            st.session_state.dia_sel = "Todos los días"
-            st.session_state.solo_cuotas = False
-            st.session_state.solo_jubilados_cud = False
-            st.session_state.solo_modo = False
-            for k in list(st.session_state.keys()):
-                if k.startswith(("chk_ent_", "chk_seg_")):
-                    st.session_state[k] = False
+            st.session_state.reset_pendiente = True
             st.rerun()
     else:
         num_cols = 3 if st.session_state.sidebar_abierta else 4
