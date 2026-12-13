@@ -69,94 +69,92 @@ def _extraer_promos_desde_objeto(obj, acum=None):
                 _extraer_promos_desde_objeto(v, acum)
     return acum
 
-def _extraer_chunks_next_flight(html: str):
-    """Decodifica los bloques self.__next_f.push([1, "..."]) de Next.js App Router."""
-    objetos = []
-    chunks = re.findall(r'self\.__next_f\.push\(\[\s*1\s*,\s*("(?:\.|[^"\])*")\s*\]\)', html, flags=re.S)
-    for raw_str in chunks:
-        try:
-            decoded = json.loads(raw_str)
-        except Exception:
-            continue
-        # Buscar fragmentos JSON embebidos dentro del stream Flight (ej: "1a:{...}" o "[{...}]")
-        for m in re.finditer(r'(?:\{[^{}]*"(?:percentage|discount|cashback|cap|maxAmount|merchant|merchants)"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\[[^\[\]]*\{[^{}]*"(?:percentage|discount|cashback|cap)"[^{}]*\}[^\[\]]*\])', decoded, flags=re.I):
-            try:
-                parsed = json.loads(m.group(0))
-                _extraer_promos_desde_objeto(parsed, objetos)
-            except Exception:
-                pass
-    return objetos
-
 def obtener_promos_reales_modo():
-    """Extrae promociones reales desde el stream Next.js Flight de promoshub.modo.com.ar/promos."""
-    raw_items = []
-    fuente_usada = ""
-
+    """Extrae promociones desde los chunks Next.js Flight de promoshub.modo.com.ar/promos."""
     urls_modo = [
         "https://promoshub.modo.com.ar/promos",
         "https://www.modo.com.ar/promos",
     ]
-
+    html = ""
+    fuente_usada = ""
     for url in urls_modo:
         try:
             req = urllib.request.Request(url, headers=HEADERS_HTTP)
             with urllib.request.urlopen(req, timeout=14) as resp:
                 if resp.getcode() == 200:
                     html = resp.read().decode("utf-8", errors="ignore")
-                    raw_items = _extraer_chunks_next_flight(html)
-                    if raw_items:
-                        fuente_usada = url
-                        break
+                    fuente_usada = url
+                    break
         except Exception:
             continue
 
+    if not html:
+        return [], ""
+
+    raw_chunks = re.findall(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)', html, flags=re.S)
+    textos_decodificados = []
+    for rc in raw_chunks:
+        try:
+            dec = json.loads(f'"{rc}"')
+            textos_decodificados.append(dec)
+        except Exception:
+            textos_decodificados.append(rc)
+
+    payload_unido = "\n".join(textos_decodificados)
     normalizadas = []
     vistas = set()
-    for it in raw_items:
-        pct_val = it.get("percentage") or it.get("porcentaje") or it.get("discount") or it.get("cashback") or 0
-        if isinstance(pct_val, str):
-            m_pct = re.search(r"(\d{1,2})\s*%", pct_val)
-            pct_val = float(m_pct.group(1)) if m_pct else 0.0
-        pct_val = float(pct_val or 0)
+
+    # Buscar segmentos con porcentaje y/o tope en pesos dentro del stream Flight
+    for m in re.finditer(r'(.{0,180}?(?:\d{1,2}\s*%\s*(?:OFF|de reintegro|de descuento|cashback)?|tope\s*(?:de\s*)?\$?\s*[\d.]+).{0,180}?)', payload_unido, flags=re.I | re.S):
+        frag = re.sub(r'[\x00-\x1f]+', ' ', m.group(1))
+        m_pct = re.search(r'\b(\d{1,2})\s*%', frag)
+        if not m_pct:
+            continue
+        pct_val = float(m_pct.group(1))
         if pct_val <= 0 or pct_val > 80:
             continue
 
-        tope_val = it.get("cap") or it.get("maxAmount") or it.get("tope") or it.get("tope_reintegro") or it.get("limit") or 0
-        if isinstance(tope_val, str):
-            digits = re.sub(r"[^\d]", "", tope_val)
-            tope_val = float(digits) if digits else 0.0
-        tope_val = float(tope_val or 0)
+        m_tope = re.search(r'(?:tope|m[aá]ximo|hasta)\s*(?:de\s*)?\$?\s*([\d.]{3,9})', frag, flags=re.I)
+        tope_val = 0.0
+        if m_tope:
+            digits = re.sub(r'[^\d]', '', m_tope.group(1))
+            if digits:
+                tope_val = float(digits)
 
-        com = it.get("merchantName") or it.get("comercio") or it.get("title") or it.get("name") or ""
-        if isinstance(com, dict):
-            com = com.get("name", "")
-        com = str(com).strip()
-        if not com or len(com) > 80:
-            continue
+        # Intentar detectar comercio o banco cercano en el fragmento
+        comercio = ""
+        for c_cand in ["Coto", "Carrefour", "Jumbo", "Disco", "Vea", "Changomas", "YPF", "Axion", "Shell", "Farmacity", "Freddo", "McDonald", "Mostaza", "Día", "La Anónima"]:
+            if re.search(rf'\b{re.escape(c_cand)}\b', frag, flags=re.I):
+                comercio = c_cand
+                break
 
-        banco = it.get("bankName") or it.get("entidad") or "MODO"
-        if isinstance(banco, dict):
-            banco = banco.get("name", "MODO")
-        banco = str(banco).strip() or "MODO"
+        entidad = "MODO"
+        for b_cand in ["Banco Macro", "Banco Galicia", "BBVA", "Santander", "Banco Nación", "Banco Ciudad", "ICBC", "Supervielle", "Patagonia", "Hipotecario", "Credicoop", "Comafi"]:
+            if re.search(rf'\b{re.escape(b_cand)}\b', frag, flags=re.I):
+                entidad = b_cand.replace("Santander", "Banco Santander")
+                break
 
-        clave = (banco.lower(), com.lower(), pct_val, tope_val)
+        if not comercio:
+            # Tomar una etiqueta corta limpia si no matcheó comercio conocido
+            limpio = re.sub(r'[^A-Za-zÁÉÍÓÚáéíóúñÑ0-9 %$/.-]+', ' ', frag)
+            limpio = re.sub(r'\s+', ' ', limpio).strip()
+            if len(limpio) < 8:
+                continue
+            comercio = limpio[:45]
+
+        clave = (entidad.lower(), comercio.lower(), pct_val, tope_val)
         if clave in vistas:
             continue
         vistas.add(clave)
 
-        raw_end = str(it.get("endDate") or it.get("validTo") or it.get("fecha_fin") or "")
-        m_iso = re.search(r"(\d{4}-\d{2}-\d{2})", raw_end)
-        fecha_fin = m_iso.group(1) if m_iso else "2026-12-31"
-
-        dias = _normalizar_dias(it.get("days") or it.get("dias_semana") or it.get("validDays"))
-
+        dias = _normalizar_dias(frag)
         normalizadas.append({
-            "entidad": banco,
-            "comercio": com,
+            "entidad": entidad,
+            "comercio": comercio,
             "porcentaje": pct_val,
             "tope_reintegro": tope_val,
             "dias_semana": dias,
-            "fecha_fin": fecha_fin,
+            "fecha_fin": "2026-12-31",
             "url_fuente": "https://www.modo.com.ar/promos",
             "exclusiones": "Verificar comercios adheridos y tope por banco en app MODO",
         })
