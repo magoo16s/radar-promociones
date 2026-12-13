@@ -1,6 +1,5 @@
 import sqlite3
 import urllib.request
-import json
 import re
 import calendar
 from datetime import datetime
@@ -29,23 +28,16 @@ def leer_feed_oficial(nombre, url):
         with urllib.request.urlopen(req, timeout=10) as resp:
             status = resp.getcode()
             raw = resp.read().decode("utf-8", errors="ignore")
-
-            # Extraer datos estructurados JSON-LD / Next.js si existen en el HTML
-            json_blocks = re.findall(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', raw, flags=re.S)
             promos_detectadas = len(re.findall(r'(?:reintegro|descuento|cuotas sin inter[eé]s|\b(?:15|20|25|30|35|40|50)%)', raw, flags=re.I))
-            fechas_vigencia = re.findall(r'hasta el (\d{1,2}/\d{1,2}(?:/\d{2,4})?)', raw, flags=re.I)
-
-            resumen_fecha = f" · Vigencia detectada hasta {fechas_vigencia[0]}" if fechas_vigencia else ""
-            return True, f"HTTP {status} · {promos_detectadas} reglas activas{resumen_fecha}", fechas_vigencia
+            return True, f"HTTP {status} · {promos_detectadas} reglas activas"
     except Exception as e:
-        return False, f"Sin acceso directo ({type(e).__name__})", []
+        return False, f"Sin acceso directo ({type(e).__name__})"
 
 def calcular_alerta_vencimiento(hoy, vig_detalle, freq_tope):
     ultimo_dia_mes = calendar.monthrange(hoy.year, hoy.month)[1]
     dias_restantes_mes = ultimo_dia_mes - hoy.day
     txt = f"{vig_detalle} {freq_tope}".lower()
 
-    # Buscar fecha explícita tipo dd/mm en la letra chica
     match_fecha = re.search(r'(\d{1,2})/(\d{1,2})', txt)
     if match_fecha:
         d, m = int(match_fecha.group(1)), int(match_fecha.group(2))
@@ -59,7 +51,6 @@ def calcular_alerta_vencimiento(hoy, vig_detalle, freq_tope):
         return "Último día del mes"
     if dias_restantes_mes <= 4 and ("mes" in txt or "mensual" in txt):
         return "Últimos días del mes"
-
     return ""
 
 def ejecutar_actualizacion():
@@ -76,27 +67,25 @@ def ejecutar_actualizacion():
         )
     """)
 
-    cols = [r[1] for r in cur.execute("PRAGMA table_info(promociones)").fetchall()]
-    if "alerta_vencimiento" not in cols:
-        cur.execute("ALTER TABLE promociones ADD COLUMN alerta_vencimiento TEXT DEFAULT ''")
-
     hoy = datetime.now()
+    hoy_iso = hoy.strftime("%Y-%m-%d")
     ahora_str = hoy.strftime("%d/%m/%Y %H:%M")
+
+    # Caducidad automática estricta: marcar vencidas o en revisión por reportes
+    cur.execute("UPDATE promociones SET estado_auditoria = 'Vencida' WHERE fecha_fin < ?", (hoy_iso,))
+    cur.execute("UPDATE promociones SET estado_auditoria = 'En revisión' WHERE reportes_count >= 2 AND estado_auditoria != 'Vencida'")
+
     ok_count = 0
     logs = []
-
     for nombre, url in FEEDS_OFICIALES:
-        ok, msg, _ = leer_feed_oficial(nombre, url)
+        ok, msg = leer_feed_oficial(nombre, url)
         if ok:
             ok_count += 1
         logs.append(f"{nombre}: {msg}")
 
     filas = cur.execute("SELECT id, vigencia_detalle, frecuencia_tope FROM promociones").fetchall()
-    alertas_activas = 0
     for pid, vig, freq in filas:
         alerta = calcular_alerta_vencimiento(hoy, vig or "", freq or "")
-        if alerta:
-            alertas_activas += 1
         cur.execute("UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?", (alerta, pid))
 
     cur.execute(
@@ -106,7 +95,7 @@ def ejecutar_actualizacion():
 
     conn.commit()
     conn.close()
-    print(f"✅ Scraper nocturno completado ({ahora_str}) · Fuentes OK: {ok_count}/{len(FEEDS_OFICIALES)} · Alertas vencimiento: {alertas_activas}")
+    print(f"✅ Auditoría estricta completada ({ahora_str}) · Fuentes OK: {ok_count}/{len(FEEDS_OFICIALES)}")
 
 if __name__ == "__main__":
     ejecutar_actualizacion()
