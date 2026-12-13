@@ -1089,165 +1089,113 @@ st.markdown(f"""
         margin-bottom: 3px;
     }}
 
+    /* Carrusel horizontal para Selección Editorial en celular */
+    .editorial-carousel {{
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 10px;
+    }}
+
+    /* Botón discreto tipo enlace para "Ya usé este tope" */
+    div[data-testid="stVerticalBlock"] > div:has(button[key^="btn_tope_"]) button,
+    .stApp button[kind="secondary"]:has(p:contains("Ya usé este tope")) {{
+        font-size: 0.76rem !important;
+        padding: 4px 10px !important;
+        min-height: 30px !important;
+        height: 30px !important;
+        opacity: 0.82;
+    }}
+
     /* Ajuste fino en celular (@media responsive) */
     @media (max-width: 768px) {{
         .main .block-container {{
-            padding-left: 0.75rem !important;
-            padding-right: 0.75rem !important;
-            padding-bottom: 95px !important;
+            padding-top: 0.6rem !important;
+            padding-left: 0.65rem !important;
+            padding-right: 0.65rem !important;
+            padding-bottom: 88px !important;
         }}
         .macro-topbar {{
             height: auto !important;
-            min-height: 58px !important;
-            padding: 12px 14px !important;
-            border-radius: 14px !important;
+            min-height: 52px !important;
+            padding: 10px 14px !important;
+            border-radius: 13px !important;
         }}
         .macro-topbar-title {{
-            font-size: 1.05rem !important;
+            font-size: 1.02rem !important;
             white-space: normal !important;
         }}
         .macro-topbar-sub {{
-            font-size: 0.75rem !important;
-            line-height: 1.3 !important;
+            font-size: 0.72rem !important;
+            line-height: 1.25 !important;
         }}
+
+        /* Cinta editorial como carrusel deslizable horizontal en móvil */
+        .editorial-carousel {{
+            display: flex !important;
+            overflow-x: auto !important;
+            scroll-snap-type: x mandatory !important;
+            gap: 10px !important;
+            padding-bottom: 6px !important;
+            -webkit-overflow-scrolling: touch !important;
+        }}
+        .editorial-carousel::-webkit-scrollbar {{
+            display: none !important;
+        }}
+        .editorial-carousel > .editorial-pick-card {{
+            flex: 0 0 82% !important;
+            scroll-snap-align: start !important;
+            padding: 12px 14px !important;
+        }}
+
         /* Eliminar desfasaje escalonado cuando las columnas se apilan en móvil */
         div[data-testid="stHorizontalBlock"]:has(.promo-card) > div[data-testid="column"]:nth-child(2) .promo-card {{
             transform: none !important;
         }}
+
+        /* Tarjetas más ágiles y compactas en pantalla chica */
         .promo-card {{
-            padding: 16px !important;
-            border-radius: 15px !important;
-            margin-bottom: 12px !important;
+            padding: 14px 15px !important;
+            border-radius: 14px !important;
+            margin-bottom: 6px !important;
+        }}
+        .promo-card-header {{
+            margin-bottom: 8px !important;
+        }}
+        .promo-comercio {{
+            font-size: 0.98rem !important;
+            margin: 4px 0 !important;
+        }}
+        .promo-badge-off {{
+            font-size: 0.94rem !important;
+            padding: 4px 10px !important;
         }}
         .promo-rubro-tag {{
             max-width: 105px !important;
         }}
+        .breadcrumb-bar {{
+            padding: 8px 12px !important;
+            font-size: 0.78rem !important;
+            margin: 6px 0 10px 0 !important;
+        }}
+
         /* Reposicionar globito flotante en móvil para no tapar contenido ni Manage app */
         div[data-testid="stPopover"],
         div:has(> button[data-testid="stPopoverButton"]) {{
-            bottom: 54px !important;
+            bottom: 52px !important;
             right: 12px !important;
         }}
         .stApp div[data-testid="stPopover"] button,
         .stApp button[data-testid="stPopoverButton"] {{
-            padding: 8px 16px !important;
-            font-size: 0.86rem !important;
+            padding: 8px 15px !important;
+            font-size: 0.84rem !important;
         }}
-        [data-testid="InputInstructions"], .stApp [data-testid="InputInstructions"] {{
-        display: none !important;
-        visibility: hidden !important;
-        height: 0 !important;
-    }}
-    div[data-testid="stPopoverBody"] {{
+        div[data-testid="stPopoverBody"] {{
             width: calc(100vw - 24px) !important;
             max-width: calc(100vw - 24px) !important;
         }}
     }}
 
-
-    /* Pill de ahorro real en simulador */
-    .simulador-ahorro-pill {{
-        display: block;
-        background: linear-gradient(135deg, #065F46 0%, #059669 100%);
-        color: #FFFFFF;
-        font-weight: 700;
-        font-size: 0.85rem;
-        padding: 7px 11px;
-        border-radius: 10px;
-        margin-top: 8px;
-        box-shadow: 0 4px 12px rgba(5, 150, 105, 0.25);
-        font-variant-numeric: tabular-nums;
-    }}
-    .simulador-neto-sub {{
-        display: block;
-        font-size: 0.74rem;
-        font-weight: 500;
-        color: #D1FAE5;
-        margin-top: 1px;
-    }}
-
-    /* Modo Caja: tarjeta gigante de ejecución rápida */
-    .caja-card {{
-        background: {BG_CARD};
-        border: 2px solid #0284C7;
-        border-radius: 18px;
-        padding: 18px 20px;
-        margin-bottom: 14px;
-        box-shadow: 0 10px 28px rgba(2, 132, 199, 0.16);
-    }}
-    .caja-step {{
-        background: {BG_APP};
-        border: 1px solid {BORDER_CARD};
-        border-radius: 11px;
-        padding: 9px 12px;
-        margin-top: 8px;
-        font-size: 0.88rem;
-        color: {TEXT_PRIMARY};
-    }}
-
-    /* Tarjeta atenuada cuando el usuario marcó "Ya usé este tope" */
-    .promo-card-usada {{
-        opacity: 0.56;
-        filter: grayscale(0.35);
-    }}
-
-    /* Widget flotante chat abajo a la derecha (celeste garantizado) */
-    div[data-testid="stPopover"],
-    div:has(> button[data-testid="stPopoverButton"]) {{
-        position: fixed !important;
-        bottom: 62px !important;
-        right: 22px !important;
-        z-index: 999999 !important;
-        width: auto !important;
-    }}
-    .stApp div[data-testid="stPopover"] button,
-    .stApp button[data-testid="stPopoverButton"],
-    .stApp button[data-testid="stPopoverButton"][kind="secondary"],
-    .stApp div[data-testid="stPopover"] [role="button"] {{
-        background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%) !important;
-        background-color: #0284C7 !important;
-        color: #FFFFFF !important;
-        border: 1.5px solid #BAE6FD !important;
-        border-radius: 999px !important;
-        padding: 10px 22px !important;
-        font-weight: 700 !important;
-        font-size: 0.93rem !important;
-        box-shadow: 0 8px 24px rgba(2, 132, 199, 0.42) !important;
-        transition: transform 0.16s ease, box-shadow 0.16s ease !important;
-    }}
-    .stApp div[data-testid="stPopover"] button:hover,
-    .stApp button[data-testid="stPopoverButton"]:hover {{
-        background: linear-gradient(135deg, #0369A1 0%, #0284C7 100%) !important;
-        background-color: #0369A1 !important;
-        transform: translateY(-2px) !important;
-        box-shadow: 0 12px 28px rgba(2, 132, 199, 0.52) !important;
-    }}
-    .stApp div[data-testid="stPopover"] button p,
-    .stApp div[data-testid="stPopover"] button span,
-    .stApp div[data-testid="stPopover"] button div,
-    .stApp button[data-testid="stPopoverButton"] p,
-    .stApp button[data-testid="stPopoverButton"] span,
-    .stApp button[data-testid="stPopoverButton"] div,
-    .stApp button[data-testid="stPopoverButton"] svg {{
-        background: transparent !important;
-        background-color: transparent !important;
-        color: #FFFFFF !important;
-        fill: #FFFFFF !important;
-    }}
-    div[data-testid="stPopoverBody"] {{
-        background-color: {CHAT_BG} !important;
-        border: 1.5px solid #0284C7 !important;
-        border-radius: 14px !important;
-        width: 380px !important;
-        max-width: calc(100vw - 36px) !important;
-        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.30) !important;
-    }}
-    div[data-testid="stPopoverBody"] div[data-testid="stChatMessage"] {{
-        background-color: {CHAT_MSG_BG} !important;
-        border: 1px solid {BORDER_CARD} !important;
-        border-radius: 10px !important;
-        padding: 8px 10px !important;
-    }}
     /* Ocultar por completo 'Press Enter to apply' en cualquier input o popover */
     [data-testid="InputInstructions"],
     div[data-testid="InputInstructions"],
@@ -1649,22 +1597,23 @@ with col_main:
         top3 = df_dest.sort_values(by=["porcentaje", "tope_reintegro"], ascending=[False, False]).head(3)
 
         st.markdown(f'<div style="font-family:\'Plus Jakarta Sans\',sans-serif; font-size:0.82rem; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:{TEXT_SECONDARY}; margin: 4px 0 8px 2px;">Selección editorial · Lo imperdible para hoy</div>', unsafe_allow_html=True)
-        cols_top = st.columns(len(top3))
-        for idx_t, (_, r_top) in enumerate(top3.iterrows()):
-            with cols_top[idx_t]:
-                pct_t = f"{int(r_top['porcentaje'])}% OFF" if r_top["porcentaje"] > 0 else "Destacado"
-                tope_t = f"Tope ${int(r_top['tope_reintegro']):,}".replace(",", ".") if r_top["tope_reintegro"] > 0 else "Sin tope"
-                com_short = r_top["comercio"].split("/")[0].strip()
-                st.markdown(f"""
-                <div class="editorial-pick-card">
-                    <div class="editorial-kicker">Destacado · {r_top['rubro']}</div>
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">
-                        <span style="font-weight:700; font-size:0.95rem; color:{TEXT_PRIMARY};">{r_top['entidad']} · {com_short}</span>
-                        <span class="promo-badge-off" style="font-size:0.86rem; padding:3px 9px;">{pct_t}</span>
-                    </div>
-                    <div style="font-size:0.79rem; color:{TEXT_SECONDARY};">{tope_t} · {r_top['medio_pago']}</div>
-                </div>
-                """, unsafe_allow_html=True)
+        cards_editorial_html = ['<div class="editorial-carousel">']
+        for _, r_top in top3.iterrows():
+            pct_t = f"{int(r_top['porcentaje'])}% OFF" if r_top["porcentaje"] > 0 else "Destacado"
+            tope_t = f"Tope ${int(r_top['tope_reintegro']):,}".replace(",", ".") if r_top["tope_reintegro"] > 0 else "Sin tope"
+            com_short = r_top["comercio"].split("/")[0].strip()
+            cards_editorial_html.append(
+                f'<div class="editorial-pick-card">'
+                f'<div class="editorial-kicker">Destacado · {r_top["rubro"]}</div>'
+                f'<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;">'
+                f'<span style="font-weight:700; font-size:0.94rem; color:{TEXT_PRIMARY};">{r_top["entidad"]} · {com_short}</span>'
+                f'<span class="promo-badge-off" style="font-size:0.84rem; padding:3px 9px; white-space:nowrap;">{pct_t}</span>'
+                f'</div>'
+                f'<div style="font-size:0.78rem; color:{TEXT_SECONDARY};">{tope_t} · {r_top["medio_pago"]}</div>'
+                f'</div>'
+            )
+        cards_editorial_html.append('</div>')
+        st.markdown("".join(cards_editorial_html), unsafe_allow_html=True)
 
         combos_hoy = detectar_combos_del_dia(df, dia_hoy_nombre)
         if combos_hoy:
@@ -1714,14 +1663,30 @@ with col_main:
 
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
-    if st.session_state.modo_caja and not df.empty:
+    if st.session_state.modo_caja:
         st.markdown(
-            f'<div style="background:linear-gradient(135deg,#0F2C59,#0284C7); color:#FFFFFF; padding:12px 16px; border-radius:13px; margin-bottom:14px; font-size:0.88rem;">'
-            f'<b>⚡ Modo Caja activo ({dia_hoy_nombre})</b> · Mostrando exactamente qué app abrir y qué tarjeta pasar hoy para no perder el reintegro.'
+            f'<div style="background:linear-gradient(135deg,#0F2C59,#0284C7); color:#FFFFFF; padding:12px 16px; border-radius:13px; margin-bottom:10px; font-size:0.86rem;">'
+            f'<b>⚡ Modo Caja ({dia_hoy_nombre})</b> · Escribí el local donde estás parado y te muestro la mejor tarjeta para pasar ahora.'
             f'</div>',
             unsafe_allow_html=True
         )
-        for _, r_c in df.head(12).iterrows():
+        local_caja = st.text_input(
+            "Local en caja",
+            placeholder="¿Dónde estás pagando ahora? Ej: Coto, Carrefour, YPF, Farmacity...",
+            label_visibility="collapsed",
+            key="input_local_modo_caja"
+        )
+        df_caja_view = df.copy()
+        if local_caja.strip():
+            q_caja = local_caja.strip()
+            df_caja_view = df_caja_view[
+                df_caja_view["comercio"].str.contains(q_caja, case=False, na=False) |
+                df_caja_view["rubro"].str.contains(q_caja, case=False, na=False) |
+                df_caja_view["entidad"].str.contains(q_caja, case=False, na=False)
+            ]
+        if df_caja_view.empty:
+            st.info(f"No hay promociones vigentes hoy {dia_hoy_nombre} para '{local_caja}' con tus filtros actuales.")
+        for _, r_c in df_caja_view.head(8).iterrows():
             pct_c = f"{int(r_c['porcentaje'])}% OFF" if r_c["porcentaje"] > 0 else "Beneficio"
             tope_c = f"Tope ${int(r_c['tope_reintegro']):,}".replace(",", ".") if r_c["tope_reintegro"] > 0 else "Sin tope"
             sim_c_html = ""
