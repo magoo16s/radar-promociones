@@ -611,20 +611,64 @@ st.markdown(f"""
     div.element-container:has(#anchor-chat-fab) + div.element-container + div.element-container:has(button) button p {{
         color: #FFFFFF !important;
     }}
+
+    /* Sidebar controlada 100% por nuestro boton Filtros */
+    section[data-testid="stSidebar"] {{
+        display: {"flex" if st.session_state.sidebar_abierta else "none"} !important;
+        width: {"310px" if st.session_state.sidebar_abierta else "0px"} !important;
+        min-width: {"310px" if st.session_state.sidebar_abierta else "0px"} !important;
+        max-width: {"310px" if st.session_state.sidebar_abierta else "0px"} !important;
+        background-color: {BG_SIDEBAR} !important;
+        border-right: 1px solid {BORDER_CARD} !important;
+    }}
+
+    /* Alinear al ras el buscador y el input de monto sin label extra */
+    div[data-testid="stNumberInput"] label {{
+        display: none !important;
+    }}
+    div[data-testid="stNumberInput"] {{
+        margin-top: 0px !important;
+        margin-bottom: 0px !important;
+    }}
+    div[data-testid="stTextInput"] {{
+        margin-top: 0px !important;
+        margin-bottom: 0px !important;
+    }}
+
+    /* Subir boton flotante del chat para que no lo tape '< Manage app' de Streamlit Cloud */
+    div.element-container:has(#anchor-chat-fab) + div.element-container:has(div[data-testid="stVerticalBlockBorderWrapper"]) {{
+        bottom: 108px !important;
+    }}
+    div.element-container:has(#anchor-chat-fab) + div.element-container:has(button),
+    div.element-container:has(#anchor-chat-fab) + div.element-container + div.element-container:has(button) {{
+        bottom: 58px !important;
+    }}
 </style>
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# 1. BARRA SUPERIOR + BUSCADOR + CALCULADORA DE COMPRA + SELECTOR CLARO/OSCURO
+# 1. BARRA SUPERIOR + BOTÓN FILTROS + BUSCADOR + MONTO ALINEADO + CLARO/OSCURO
 # ==============================================================================
-top_c1, top_c2, top_c3, top_c4 = st.columns([4.2, 2.6, 1.9, 1.3])
+top_btn, top_c1, top_c2, top_c3, top_c4 = st.columns([1.05, 3.35, 2.35, 1.95, 1.30], vertical_alignment="center")
+
+with top_btn:
+    lbl_side = "✕ Filtros" if st.session_state.sidebar_abierta else "☰ Filtros"
+    if st.button(
+        lbl_side,
+        key="btn_toggle_sidebar_real",
+        use_container_width=True,
+        type="secondary" if st.session_state.sidebar_abierta else "primary",
+        help="Mostrar u ocultar el panel izquierdo de filtros"
+    ):
+        st.session_state.sidebar_abierta = not st.session_state.sidebar_abierta
+        st.rerun()
 
 with top_c1:
     st.markdown(f"""
-    <div class="macro-topbar">
+    <div class="macro-topbar" style="height: 62px; padding: 10px 16px;">
         <div>
-            <div class="macro-topbar-title">💳 Radar Central de Beneficios</div>
-            <div class="macro-topbar-sub">Elegí qué tarjeta te conviene usar hoy • Hoy es <b>{dia_hoy_nombre}</b></div>
+            <div class="macro-topbar-title" style="font-size: 1.18rem;">💳 Radar Central de Beneficios</div>
+            <div class="macro-topbar-sub" style="font-size: 0.78rem;">Hoy es <b>{dia_hoy_nombre}</b> • Comparador de tarjetas</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -632,20 +676,23 @@ with top_c1:
 with top_c2:
     busqueda_libre = st.text_input(
         "Buscar comercio o banco",
-        placeholder="🔍 Buscar comercio, banco o tarjeta...",
+        placeholder="🔍 Buscar comercio, banco...",
         label_visibility="collapsed"
     )
 
 with top_c3:
     monto_input = st.number_input(
-        "💰 ¿Cuánto vas a gastar? ($)",
+        "Monto a gastar",
         min_value=0,
         max_value=10000000,
         step=5000,
         value=st.session_state.monto_gasto,
-        help="Opcional: ingresá el monto de tu compra (ej. 50000) para calcular cuánto te devuelven en pesos en cada tarjeta."
+        label_visibility="collapsed",
+        format="%d",
+        help="¿Cuánto vas a gastar? Ingresá un monto (ej: 50000) para calcular cuánto te devuelven en pesos."
     )
     st.session_state.monto_gasto = monto_input
+    st.markdown(f'<div style="font-size:0.72rem; color:{TEXT_SECONDARY}; margin-top:-10px; text-align:center;">💰 Gasto estimado ($)</div>', unsafe_allow_html=True)
 
 with top_c4:
     nuevo_tema = st.radio(
