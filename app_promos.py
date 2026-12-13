@@ -691,28 +691,23 @@ else:
                 cuotas_html = f'<span class="promo-badge-cuotas">Hasta {int(row["cuotas_sin_interes"])} cuotas s/int</span>' if row["cuotas_sin_interes"] > 0 else ""
                 tope_txt = f"Tope: ${int(row['tope_reintegro']):,} ({row['frecuencia_tope']})".replace(",", ".") if row["tope_reintegro"] > 0 else "Sin tope especificado"
 
-                st.markdown(f"""
-                <div class="promo-card">
-                    <div>
-                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                {logo_html}
-                                <span style="font-weight:700; font-size:0.9rem;">{row['entidad']}</span>
-                            </div>
-                            <span style="font-size:0.74rem; color:{TEXT_SECONDARY}; font-weight:600;">{row['rubro']}</span>
-                        </div>
-                        <div>
-                            <span class="promo-badge-off">{pct_txt}</span>
-                            {cuotas_html}
-                        </div>
-                        <div class="promo-comercio">{row['comercio']}</div>
-                        <div class="promo-meta">💳 <b>{row['segmento']}</b> • {row['medio_pago']}</div>
-                        <div class="promo-meta">📅 {row['dias_semana']}</div>
-                        <div class="promo-tope">{tope_txt}</div>
-                    </div>
-                    <div class="promo-footer-tag">{row['vigencia_detalle']}</div>
-                </div>
-                """, unsafe_allow_html=True)
+                html_tarjeta = (
+                    f'<div class="promo-card">'
+                    f'<div>'
+                    f'<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">'
+                    f'<div style="display:flex; align-items:center; gap:8px;">{logo_html}<span style="font-weight:700; font-size:0.9rem;">{row["entidad"]}</span></div>'
+                    f'<span style="font-size:0.74rem; color:{TEXT_SECONDARY}; font-weight:600;">{row["rubro"]}</span>'
+                    f'</div>'
+                    f'<div><span class="promo-badge-off">{pct_txt}</span>{cuotas_html}</div>'
+                    f'<div class="promo-comercio">{row["comercio"]}</div>'
+                    f'<div class="promo-meta">💳 <b>{row["segmento"]}</b> • {row["medio_pago"]}</div>'
+                    f'<div class="promo-meta">📅 {row["dias_semana"]}</div>'
+                    f'<div class="promo-tope">{tope_txt}</div>'
+                    f'</div>'
+                    f'<div class="promo-footer-tag">{row["vigencia_detalle"]}</div>'
+                    f'</div>'
+                )
+                st.markdown(html_tarjeta, unsafe_allow_html=True)
 
 # ==============================================================================
 # PANEL DE ADMINISTRACIÓN OCULTO (?admin=1)
