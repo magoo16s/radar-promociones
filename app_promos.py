@@ -210,104 +210,69 @@ if "chat_historial" not in st.session_state:
 es_claro = (st.session_state.tema_ui == "Claro")
 
 if es_claro:
-    BG_APP = "#F4F6F9"
+    BG_APP = "#F8F7F4"           # Papel marfil suave, cálido y descansado
     BG_SIDEBAR = "#FFFFFF"
     BG_CARD = "#FFFFFF"
-    BORDER_CARD = "#E2E8F0"
-    TEXT_PRIMARY = "#0F172A"
-    TEXT_SECONDARY = "#475569"
-    ACCENT_MAIN = "#0033A0"
-    BADGE_OFF_BG = "#0033A0"
+    BORDER_CARD = "#EAE6DF"      # Borde arena sutil
+    TEXT_PRIMARY = "#1C1917"     # Carbón cálido (menos duro que #000)
+    TEXT_SECONDARY = "#57534E"   # Piedra media
+    ACCENT_MAIN = "#0F2C59"      # Azul marino editorial profundo
+    ACCENT_WARM = "#B45309"      # Ámbar tostado sutil para detalles
+    BADGE_OFF_BG = "#0F2C59"
     BADGE_OFF_TXT = "#FFFFFF"
     CHAT_BG = "#FFFFFF"
-    CHAT_MSG_BG = "#F1F5F9"
+    CHAT_MSG_BG = "#F5F3EE"
     BTN_SEC_BG = "#FFFFFF"
-    BTN_SEC_TXT = "#0F172A"
-    BTN_SEC_BORDER = "#CBD5E1"
-    BTN_SEC_HOVER_BG = "#EFF6FF"
-    BTN_SEC_HOVER_BORDER = "#0033A0"
-    BTN_PRI_BG = "#0033A0"
+    BTN_SEC_TXT = "#1C1917"
+    BTN_SEC_BORDER = "#DDD8CE"
+    BTN_SEC_HOVER_BG = "#F3F1EC"
+    BTN_SEC_HOVER_BORDER = "#0F2C59"
+    BTN_PRI_BG = "#0F2C59"
     BTN_PRI_TXT = "#FFFFFF"
     INPUT_BG = "#FFFFFF"
-    INPUT_TXT = "#0F172A"
-    INPUT_BORDER = "#CBD5E1"
+    INPUT_TXT = "#1C1917"
+    INPUT_BORDER = "#DDD8CE"
+    CARD_SHADOW = "0 2px 10px rgba(28, 25, 23, 0.04)"
+    CARD_SHADOW_HOVER = "0 10px 24px rgba(15, 44, 89, 0.09)"
 else:
-    BG_APP = "#070D19"
-    BG_SIDEBAR = "#0B1324"
-    BG_CARD = "#0F1A30"
-    BORDER_CARD = "#1E293B"
-    TEXT_PRIMARY = "#F8FAFC"
-    TEXT_SECONDARY = "#94A3B8"
-    ACCENT_MAIN = "#38BDF8"
-    BADGE_OFF_BG = "#10B981"
-    BADGE_OFF_TXT = "#042F2E"
-    CHAT_BG = "#0B1324"
-    CHAT_MSG_BG = "#13203B"
-    BTN_SEC_BG = "#13203B"
-    BTN_SEC_TXT = "#F8FAFC"
-    BTN_SEC_BORDER = "#2A3F66"
-    BTN_SEC_HOVER_BG = "#1E325C"
-    BTN_SEC_HOVER_BORDER = "#38BDF8"
-    BTN_PRI_BG = "#0284C7"
-    BTN_PRI_TXT = "#FFFFFF"
-    INPUT_BG = "#13203B"
-    INPUT_TXT = "#F8FAFC"
-    INPUT_BORDER = "#2A3F66"
-
-if es_claro:
-    BG_APP = "#F5F7FA"
-    BG_SIDEBAR = "#FFFFFF"
-    BG_CARD = "#FFFFFF"
-    BORDER_CARD = "#E2E8F0"
-    TEXT_PRIMARY = "#111827"
-    TEXT_SECONDARY = "#4B5563"
-    ACCENT_MAIN = "#002D72"
-    BADGE_OFF_BG = "#002D72"
-    BADGE_OFF_TXT = "#FFFFFF"
-    CHAT_BG = "#FFFFFF"
-    CHAT_MSG_BG = "#F3F4F6"
-    BTN_SEC_BG = "#FFFFFF"
-    BTN_SEC_TXT = "#111827"
-    BTN_SEC_BORDER = "#D1D5DB"
-    BTN_SEC_HOVER_BG = "#F0F4FF"
-    BTN_SEC_HOVER_BORDER = "#002D72"
-    BTN_PRI_BG = "#002D72"
-    BTN_PRI_TXT = "#FFFFFF"
-    INPUT_BG = "#FFFFFF"
-    INPUT_TXT = "#111827"
-    INPUT_BORDER = "#D1D5DB"
-else:
-    BG_APP = "#0B1120"
-    BG_SIDEBAR = "#111827"
-    BG_CARD = "#162032"
-    BORDER_CARD = "#263349"
-    TEXT_PRIMARY = "#F9FAFB"
+    BG_APP = "#111317"           # Carbón nocturno cálido
+    BG_SIDEBAR = "#171A20"
+    BG_CARD = "#1A1D24"
+    BORDER_CARD = "#282C36"
+    TEXT_PRIMARY = "#F3F4F6"
     TEXT_SECONDARY = "#9CA3AF"
-    ACCENT_MAIN = "#3B82F6"
-    BADGE_OFF_BG = "#2563EB"
+    ACCENT_MAIN = "#60A5FA"
+    ACCENT_WARM = "#FBBF24"
+    BADGE_OFF_BG = "#1D4ED8"
     BADGE_OFF_TXT = "#FFFFFF"
-    CHAT_BG = "#111827"
-    CHAT_MSG_BG = "#1E293B"
-    BTN_SEC_BG = "#1E293B"
-    BTN_SEC_TXT = "#F9FAFB"
-    BTN_SEC_BORDER = "#334155"
-    BTN_SEC_HOVER_BG = "#273549"
-    BTN_SEC_HOVER_BORDER = "#3B82F6"
+    CHAT_BG = "#171A20"
+    CHAT_MSG_BG = "#222630"
+    BTN_SEC_BG = "#1F232D"
+    BTN_SEC_TXT = "#F3F4F6"
+    BTN_SEC_BORDER = "#323846"
+    BTN_SEC_HOVER_BG = "#282D3A"
+    BTN_SEC_HOVER_BORDER = "#60A5FA"
     BTN_PRI_BG = "#2563EB"
     BTN_PRI_TXT = "#FFFFFF"
-    INPUT_BG = "#1E293B"
-    INPUT_TXT = "#F9FAFB"
-    INPUT_BORDER = "#334155"
-
-sidebar_display = "flex" if st.session_state.sidebar_abierta else "none"
+    INPUT_BG = "#1F232D"
+    INPUT_TXT = "#F3F4F6"
+    INPUT_BORDER = "#323846"
+    CARD_SHADOW = "0 2px 10px rgba(0, 0, 0, 0.22)"
+    CARD_SHADOW_HOVER = "0 10px 24px rgba(0, 0, 0, 0.38)"
 
 st.markdown(f"""
 <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+
     html, body, .stApp {{
         color-scheme: {"light" if es_claro else "dark"} !important;
         background-color: {BG_APP} !important;
         color: {TEXT_PRIMARY} !important;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        letter-spacing: -0.01em;
+    }}
+    h1, h2, h3, .macro-topbar-title, .promo-comercio, .promo-badge-off {{
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important;
     }}
     :root {{
         --primary-color: {ACCENT_MAIN} !important;
@@ -316,57 +281,58 @@ st.markdown(f"""
         --text-color: {TEXT_PRIMARY} !important;
     }}
 
-    /* Ocultar barra superior de Streamlit pero mantener control propio de filtros */
+    /* Ocultar chrome técnico de Streamlit */
     header[data-testid="stHeader"],
     div[data-testid="stToolbar"],
     div[data-testid="stDecoration"] {{
         display: none !important;
     }}
 
-    /* Visibilidad controlada de la columna lateral de filtros */
-    section[data-testid="stSidebar"] {{
-        display: {sidebar_display} !important;
+    /* Contenedor de filtros lateral con aire editorial */
+    div[data-testid="stVerticalBlockBorderWrapper"] {{
         background-color: {BG_SIDEBAR} !important;
-        border-right: 1px solid {BORDER_CARD} !important;
-    }}
-    section[data-testid="stSidebar"] h1,
-    section[data-testid="stSidebar"] h2,
-    section[data-testid="stSidebar"] h3,
-    section[data-testid="stSidebar"] p,
-    section[data-testid="stSidebar"] label,
-    section[data-testid="stSidebar"] span {{
-        color: {TEXT_PRIMARY} !important;
+        border: 1px solid {BORDER_CARD} !important;
+        border-radius: 14px !important;
+        box-shadow: {CARD_SHADOW} !important;
     }}
 
-    /* Botones sobrios acordes al tema */
-    .stApp button[kind="secondary"],
-    section[data-testid="stSidebar"] button[kind="secondary"] {{
+    .filter-section-label {{
+        font-family: 'Plus Jakarta Sans', sans-serif;
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: {TEXT_SECONDARY};
+        margin: 4px 0 8px 0;
+    }}
+
+    /* Botones con tacto suave y tipografía cuidada */
+    .stApp button[kind="secondary"] {{
         background-color: {BTN_SEC_BG} !important;
         color: {BTN_SEC_TXT} !important;
         border: 1px solid {BTN_SEC_BORDER} !important;
-        border-radius: 6px !important;
+        border-radius: 9px !important;
         font-weight: 500 !important;
+        font-size: 0.86rem !important;
+        transition: all 0.16s ease !important;
     }}
-    .stApp button[kind="secondary"] p,
-    section[data-testid="stSidebar"] button[kind="secondary"] p {{
+    .stApp button[kind="secondary"] p {{
         color: {BTN_SEC_TXT} !important;
     }}
-    .stApp button[kind="secondary"]:hover,
-    section[data-testid="stSidebar"] button[kind="secondary"]:hover {{
+    .stApp button[kind="secondary"]:hover {{
         background-color: {BTN_SEC_HOVER_BG} !important;
         border-color: {BTN_SEC_HOVER_BORDER} !important;
     }}
 
-    .stApp button[kind="primary"],
-    section[data-testid="stSidebar"] button[kind="primary"] {{
+    .stApp button[kind="primary"] {{
         background-color: {BTN_PRI_BG} !important;
         color: {BTN_PRI_TXT} !important;
         border: 1px solid {BTN_PRI_BG} !important;
-        border-radius: 6px !important;
+        border-radius: 9px !important;
         font-weight: 600 !important;
+        font-size: 0.86rem !important;
     }}
-    .stApp button[kind="primary"] p,
-    section[data-testid="stSidebar"] button[kind="primary"] p {{
+    .stApp button[kind="primary"] p {{
         color: {BTN_PRI_TXT} !important;
     }}
 
@@ -374,39 +340,18 @@ st.markdown(f"""
     div[data-testid="stTextInput"] div[data-baseweb="input"],
     div[data-testid="stTextInput"] div[data-baseweb="base-input"],
     div[data-testid="stTextInput"] input,
-    div[data-testid="stNumberInput"] div[data-baseweb="input"],
-    div[data-testid="stNumberInput"] div[data-baseweb="base-input"],
-    div[data-testid="stNumberInput"] input,
     div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
     div[data-testid="stSelectbox"] div[data-baseweb="select"] > div > div {{
         background-color: {INPUT_BG} !important;
         color: {INPUT_TXT} !important;
         -webkit-text-fill-color: {INPUT_TXT} !important;
         border-color: {INPUT_BORDER} !important;
-        border-radius: 6px !important;
-        height: 38px !important;
-        min-height: 38px !important;
+        border-radius: 9px !important;
+        height: 40px !important;
+        min-height: 40px !important;
     }}
-    div[data-testid="stNumberInput"] {{
-        margin-bottom: 0px !important;
-        width: 100% !important;
-        max-width: 100% !important;
-        overflow: hidden !important;
-    }}
-    div[data-testid="stNumberInput"] > div {{
-        width: 100% !important;
-        max-width: 100% !important;
-    }}
-    div[data-testid="stNumberInput"] label {{
-        margin-bottom: 3px !important;
-        font-size: 0.78rem !important;
-        font-weight: 600 !important;
-        color: {TEXT_SECONDARY} !important;
-    }}
-    div[data-testid="stNumberInput"] button {{
-        background-color: {INPUT_BG} !important;
-        color: {INPUT_TXT} !important;
-        border-color: {INPUT_BORDER} !important;
+    div[data-testid="stTextInput"] {{
+        margin: 0 !important;
     }}
     div[data-testid="stSelectbox"] svg {{
         fill: {INPUT_TXT} !important;
@@ -424,29 +369,22 @@ st.markdown(f"""
     }}
 
     /* Acordeones y Checkboxes */
-    .stApp details,
-    section[data-testid="stSidebar"] details {{
+    .stApp details {{
         background-color: {BG_CARD} !important;
         border: 1px solid {BORDER_CARD} !important;
-        border-radius: 8px !important;
+        border-radius: 10px !important;
     }}
-    .stApp details summary,
-    section[data-testid="stSidebar"] details summary,
-    section[data-testid="stSidebar"] details summary:hover,
-    section[data-testid="stSidebar"] details[open] > summary {{
-        background-color: {INPUT_BG} !important;
+    .stApp details summary {{
+        background-color: {BG_APP} !important;
         color: {TEXT_PRIMARY} !important;
-        border-radius: 6px !important;
+        border-radius: 9px !important;
         font-weight: 600 !important;
-    }}
-    section[data-testid="stSidebar"] details summary svg {{
-        fill: {TEXT_PRIMARY} !important;
-        color: {TEXT_PRIMARY} !important;
+        font-size: 0.86rem !important;
     }}
     div[data-testid="stCheckbox"] [data-baseweb="checkbox"] > div:first-child {{
         background-color: {INPUT_BG} !important;
         border: 1.5px solid {INPUT_BORDER} !important;
-        border-radius: 4px !important;
+        border-radius: 5px !important;
     }}
     div[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > div:first-child {{
         background-color: {ACCENT_MAIN} !important;
@@ -459,133 +397,173 @@ st.markdown(f"""
     div[data-testid="stRadio"] label,
     div[data-testid="stRadio"] label p {{
         color: {TEXT_PRIMARY} !important;
+        font-size: 0.84rem !important;
     }}
 
-    /* Cabecera sobria estilo portal comercial */
+    /* Cabecera cálida y sobria (sin sensación de plantilla) */
     .macro-topbar {{
-        background-color: {ACCENT_MAIN};
+        background: linear-gradient(120deg, #0F2C59 0%, #163A70 100%);
         color: #FFFFFF;
-        padding: 12px 18px;
-        border-radius: 8px;
-        height: 68px;
+        padding: 12px 20px;
+        border-radius: 12px;
+        height: 62px;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        box-shadow: 0 4px 16px rgba(15, 44, 89, 0.14);
     }}
     .macro-topbar-title {{
-        font-size: 1.25rem;
+        font-size: 1.16rem;
         font-weight: 700;
         color: #FFFFFF !important;
         margin: 0;
-        line-height: 1.2;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
     }}
     .macro-topbar-sub {{
-        font-size: 0.80rem;
-        color: rgba(255, 255, 255, 0.85) !important;
+        font-size: 0.79rem;
+        color: rgba(255, 255, 255, 0.82) !important;
         margin: 2px 0 0 0;
     }}
 
-    /* Breadcrumb discreto */
+    /* Línea de estado editorial */
     .breadcrumb-bar {{
         font-size: 0.84rem;
         color: {TEXT_SECONDARY};
-        margin: 6px 0 12px 0;
-        padding: 7px 12px;
+        margin: 6px 0 14px 0;
+        padding: 9px 14px;
         background: {BG_CARD};
         border: 1px solid {BORDER_CARD};
-        border-radius: 6px;
+        border-radius: 10px;
     }}
     .breadcrumb-bar b {{
         color: {TEXT_PRIMARY};
     }}
 
-    /* Tarjetas sobrias estilo ficha comercial */
+    /* Tarjeta estilo catálogo editorial argentino */
     .promo-card {{
         background-color: {BG_CARD};
         border: 1px solid {BORDER_CARD};
-        border-radius: 8px;
-        padding: 15px;
+        border-radius: 14px;
+        padding: 18px;
         height: 100%;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        margin-bottom: 12px;
+        box-shadow: {CARD_SHADOW};
+        transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        margin-bottom: 14px;
     }}
     .promo-card:hover {{
+        transform: translateY(-2px);
+        box-shadow: {CARD_SHADOW_HOVER};
         border-color: {ACCENT_MAIN};
+    }}
+    .promo-card-header {{
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 14px;
+    }}
+    .promo-entidad-name {{
+        font-weight: 600;
+        font-size: 0.90rem;
+        color: {TEXT_PRIMARY};
+    }}
+    .promo-rubro-tag {{
+        font-size: 0.73rem;
+        color: {TEXT_SECONDARY};
+        background-color: {BG_APP};
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-weight: 500;
+    }}
+    .promo-hero-row {{
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 8px;
     }}
     .promo-badge-off {{
         background-color: {BADGE_OFF_BG};
         color: {BADGE_OFF_TXT};
-        font-weight: 700;
-        font-size: 0.92rem;
-        padding: 4px 10px;
-        border-radius: 5px;
-        display: inline-block;
+        font-weight: 800;
+        font-size: 1.02rem;
+        padding: 4px 11px;
+        border-radius: 7px;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
     }}
     .promo-badge-cuotas {{
         background-color: {BG_APP};
         color: {TEXT_PRIMARY};
         border: 1px solid {BORDER_CARD};
         font-weight: 600;
-        font-size: 0.80rem;
-        padding: 4px 8px;
-        border-radius: 5px;
-        display: inline-block;
-        margin-left: 6px;
+        font-size: 0.79rem;
+        padding: 4px 9px;
+        border-radius: 7px;
     }}
     .promo-comercio {{
-        font-size: 1.04rem;
+        font-size: 1.06rem;
         font-weight: 700;
         color: {TEXT_PRIMARY};
-        margin: 10px 0 5px 0;
-        line-height: 1.3;
+        margin: 6px 0 6px 0;
+        line-height: 1.32;
+        letter-spacing: -0.015em;
     }}
     .promo-meta {{
-        font-size: 0.84rem;
+        font-size: 0.83rem;
         color: {TEXT_SECONDARY};
         margin-bottom: 4px;
+        line-height: 1.4;
     }}
     .promo-tope {{
-        font-size: 0.90rem;
+        font-size: 0.88rem;
         font-weight: 600;
         color: {TEXT_PRIMARY};
-        margin-top: 8px;
+        margin-top: 10px;
+        font-variant-numeric: tabular-nums;
     }}
-    .promo-calc-line {{
-        font-size: 0.84rem;
-        font-weight: 600;
-        color: {ACCENT_MAIN};
-        margin-top: 4px;
+    .promo-optima {{
+        font-size: 0.79rem;
+        color: {ACCENT_WARM};
+        font-weight: 500;
+        margin-top: 2px;
     }}
     .promo-pago-line {{
         font-size: 0.82rem;
         color: {TEXT_SECONDARY};
-        margin-top: 8px;
-        padding-top: 8px;
-        border-top: 1px solid {BORDER_CARD};
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px dashed {BORDER_CARD};
+    }}
+    .promo-pago-line b {{
+        color: {TEXT_PRIMARY};
+        font-weight: 600;
     }}
     .promo-footer-tag {{
         margin-top: 8px;
-        font-size: 0.76rem;
+        font-size: 0.75rem;
         color: {TEXT_SECONDARY};
+        line-height: 1.35;
     }}
 
-    /* Widget flotante chat abajo a la derecha (sin afectar el layout principal) */
+    /* Widget flotante chat abajo a la derecha */
     div.element-container:has(#anchor-chat-fab) {{
         display: none !important;
     }}
     div.element-container:has(#anchor-chat-fab) + div.element-container:has(div[data-testid="stVerticalBlockBorderWrapper"]) {{
         position: fixed !important;
-        bottom: 68px !important;
+        bottom: 108px !important;
         right: 20px !important;
         z-index: 999999 !important;
         width: 370px !important;
         max-width: calc(100vw - 40px) !important;
         background-color: {CHAT_BG} !important;
         border: 1.5px solid {ACCENT_MAIN} !important;
-        border-radius: 12px !important;
-        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.30) !important;
+        border-radius: 14px !important;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25) !important;
     }}
     div.element-container:has(#anchor-chat-fab) + div.element-container:has(div[data-testid="stVerticalBlockBorderWrapper"]) div[data-testid="stVerticalBlockBorderWrapper"] {{
         background-color: {CHAT_BG} !important;
@@ -595,13 +573,13 @@ st.markdown(f"""
     div.element-container:has(#anchor-chat-fab) + div.element-container div[data-testid="stChatMessage"] {{
         background-color: {CHAT_MSG_BG} !important;
         border: 1px solid {BORDER_CARD} !important;
-        border-radius: 8px !important;
+        border-radius: 10px !important;
         padding: 8px 10px !important;
     }}
     div.element-container:has(#anchor-chat-fab) + div.element-container:has(button),
     div.element-container:has(#anchor-chat-fab) + div.element-container + div.element-container:has(button) {{
         position: fixed !important;
-        bottom: 18px !important;
+        bottom: 58px !important;
         right: 20px !important;
         z-index: 999999 !important;
         width: auto !important;
@@ -610,39 +588,15 @@ st.markdown(f"""
     div.element-container:has(#anchor-chat-fab) + div.element-container + div.element-container:has(button) button {{
         background-color: {ACCENT_MAIN} !important;
         color: #FFFFFF !important;
-        border: 1px solid rgba(255, 255, 255, 0.25) !important;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
         border-radius: 999px !important;
         padding: 9px 18px !important;
         font-weight: 600 !important;
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25) !important;
+        box-shadow: 0 6px 20px rgba(15, 44, 89, 0.28) !important;
     }}
     div.element-container:has(#anchor-chat-fab) + div.element-container:has(button) button p,
     div.element-container:has(#anchor-chat-fab) + div.element-container + div.element-container:has(button) button p {{
         color: #FFFFFF !important;
-    }}
-
-
-
-    /* Alinear al ras el buscador y el input de monto sin label extra */
-    div[data-testid="stNumberInput"] label {{
-        display: none !important;
-    }}
-    div[data-testid="stNumberInput"] {{
-        margin-top: 0px !important;
-        margin-bottom: 0px !important;
-    }}
-    div[data-testid="stTextInput"] {{
-        margin-top: 0px !important;
-        margin-bottom: 0px !important;
-    }}
-
-    /* Subir boton flotante del chat para que no lo tape '< Manage app' de Streamlit Cloud */
-    div.element-container:has(#anchor-chat-fab) + div.element-container:has(div[data-testid="stVerticalBlockBorderWrapper"]) {{
-        bottom: 108px !important;
-    }}
-    div.element-container:has(#anchor-chat-fab) + div.element-container:has(button),
-    div.element-container:has(#anchor-chat-fab) + div.element-container + div.element-container:has(button) {{
-        bottom: 58px !important;
     }}
 </style>
 """, unsafe_allow_html=True)
@@ -668,8 +622,8 @@ with top_c1:
     st.markdown(f"""
     <div class="macro-topbar" style="height: 62px; padding: 10px 16px;">
         <div>
-            <div class="macro-topbar-title" style="font-size: 1.15rem; white-space: nowrap;">💳 Radar Central de Beneficios</div>
-            <div class="macro-topbar-sub" style="font-size: 0.78rem;">Hoy es <b>{dia_hoy_nombre}</b> • Comparador de tarjetas y billeteras</div>
+            <div class="macro-topbar-title">Radar Central de Beneficios</div>
+            <div class="macro-topbar-sub">Buen {dia_hoy_nombre.lower()} · Elegí dónde te conviene pagar hoy</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -725,7 +679,7 @@ if col_filtros is not None:
     with col_filtros:
         with st.container(border=True):
             # PASO 1 APB: ¿CUÁNDO COMPRÁS?
-            st.markdown("### 1️⃣ ¿Cuándo comprás?")
+            st.markdown('<div class="filter-section-label">Día de compra</div>', unsafe_allow_html=True)
             c_d1, c_d2 = st.columns([1, 1])
             if c_d1.button(f"⚡ Hoy ({dia_hoy_nombre[:3]})", use_container_width=True, type="primary" if st.session_state.dia_sel == dia_hoy_nombre else "secondary"):
                 st.session_state.dia_sel = dia_hoy_nombre
@@ -750,8 +704,8 @@ if col_filtros is not None:
             st.divider()
 
             # PASO 2 APB: TUS BANCOS Y BILLETERAS + GUARDAR EN URL
-            st.markdown("### 2️⃣ Tus Bancos y Billeteras")
-            with st.expander("🏦 Elegir mis entidades", expanded=True):
+            st.markdown('<div class="filter-section-label">Tus bancos y billeteras</div>', unsafe_allow_html=True)
+            with st.expander("Seleccionar entidades", expanded=True):
                 filtro_txt_ent = st.text_input("Buscar banco...", placeholder="Filtrar banco o billetera...", label_visibility="collapsed", key="search_ent_side")
                 entidades_filtradas_lista = [e for e in entidades_todas if filtro_txt_ent.lower() in e.lower()]
                 for ent in entidades_filtradas_lista:
@@ -766,7 +720,7 @@ if col_filtros is not None:
             st.divider()
 
             # PASO 3 APB: ATAJOS RÁPIDOS
-            st.markdown("### 3️⃣ Atajos rápidos")
+            st.markdown('<div class="filter-section-label">Condiciones especiales</div>', unsafe_allow_html=True)
             st.session_state.solo_jubilados_cud = st.checkbox("👴 Jubilados, Pensionados y CUD", value=st.session_state.solo_jubilados_cud)
             st.session_state.solo_cuotas = st.checkbox("💳 Solo con cuotas sin interés", value=st.session_state.solo_cuotas)
             st.session_state.solo_modo = st.checkbox("📲 Pagando con QR MODO", value=st.session_state.solo_modo)
@@ -774,7 +728,7 @@ if col_filtros is not None:
             st.divider()
 
             # PASO 4 APB: RUBROS / CATEGORÍAS
-            st.markdown("### 4️⃣ ¿Qué vas a comprar?")
+            st.markdown('<div class="filter-section-label">Rubros</div>', unsafe_allow_html=True)
             entidades_sel_cnt = [e for e in entidades_todas if st.session_state.get(f"chk_ent_{e}", False)]
             df_side_dia = df_all if st.session_state.dia_sel == "Todos los días" else df_all[df_all["dias_semana"].str.contains(st.session_state.dia_sel, case=False, na=False)]
             if entidades_sel_cnt:
@@ -796,7 +750,7 @@ if col_filtros is not None:
             st.divider()
 
             # PASO 5: SEGMENTO Y ORDENAMIENTO
-            with st.expander("💎 Segmento / Paquete", expanded=False):
+            with st.expander("Segmento o paquete", expanded=False):
                 for seg in segmentos_todos:
                     st.checkbox(seg, key=f"chk_seg_{seg}")
 
@@ -810,7 +764,7 @@ if col_filtros is not None:
                 ]
             )
 
-            if st.button("🔄 Limpiar todos los filtros", use_container_width=True):
+            if st.button("Restablecer filtros", use_container_width=True):
                 st.session_state.reset_pendiente = True
                 st.rerun()
 
@@ -950,30 +904,30 @@ with col_main:
                         if row["porcentaje"] > 0:
                             compra_max = int((row["tope_reintegro"] * 100) / row["porcentaje"])
                             compra_fmt = f"${compra_max:,}".replace(",", ".")
-                            optima_html = f'<div class="promo-meta">Tope cubierto hasta compras de {compra_fmt}</div>'
+                            optima_html = f'<div class="promo-optima">Aprovechás el tope máximo hasta {compra_fmt}</div>'
                         else:
                             optima_html = ""
                     else:
                         tope_txt = "Sin tope informado"
                         optima_html = ""
 
-
-
                     html_tarjeta = (
                         f'<div class="promo-card">'
                         f'<div>'
-                        f'<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">'
-                        f'<div style="display:flex; align-items:center; gap:8px;">{logo_html}<span style="font-weight:700; font-size:0.92rem;">{row["entidad"]}</span></div>'
-                        f'<span style="font-size:0.75rem; color:{TEXT_SECONDARY};">{row["rubro"]}</span>'
+                        f'<div class="promo-card-header">'
+                        f'<div style="display:flex; align-items:center; gap:9px;">{logo_html}<span class="promo-entidad-name">{row["entidad"]}</span></div>'
+                        f'<span class="promo-rubro-tag">{row["rubro"]}</span>'
                         f'</div>'
-                        f'<div><span class="promo-badge-off">{pct_txt}</span>{cuotas_html}</div>'
+                        f'<div class="promo-hero-row"><span class="promo-badge-off">{pct_txt}</span>{cuotas_html}</div>'
                         f'<div class="promo-comercio">{row["comercio"]}</div>'
                         f'<div class="promo-meta">{row["segmento"]} · {row["dias_semana"]}</div>'
                         f'<div class="promo-tope">{tope_txt}</div>'
                         f'{optima_html}'
-                            f'<div class="promo-pago-line">Medio de pago: <b>{row["medio_pago"]}</b></div>'
                         f'</div>'
+                        f'<div>'
+                        f'<div class="promo-pago-line">Pagando con <b>{row["medio_pago"]}</b></div>'
                         f'<div class="promo-footer-tag">{row["vigencia_detalle"]}</div>'
+                        f'</div>'
                         f'</div>'
                     )
                     st.markdown(html_tarjeta, unsafe_allow_html=True)
