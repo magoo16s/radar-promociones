@@ -640,21 +640,37 @@ st.markdown(f"""
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 8px;
+        min-height: 32px;
         margin-bottom: 14px;
+    }}
+    .promo-entidad-wrap {{
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+        white-space: nowrap;
     }}
     .promo-entidad-name {{
         font-weight: 700;
-        font-size: 0.91rem;
+        font-size: 0.90rem;
         color: {TEXT_PRIMARY};
+        white-space: nowrap;
+        line-height: 1.2;
     }}
     .promo-rubro-tag {{
-        font-size: 0.72rem;
+        font-size: 0.71rem;
         color: {TEXT_SECONDARY};
         background-color: {BG_APP};
         border: 1px solid {BORDER_CARD};
         padding: 3px 9px;
         border-radius: 999px;
         font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 128px;
+        flex-shrink: 1;
     }}
     .promo-hero-row {{
         display: flex;
@@ -1334,8 +1350,8 @@ with col_main:
                         f'<div class="promo-card">'
                         f'<div>'
                         f'<div class="promo-card-header">'
-                        f'<div style="display:flex; align-items:center; gap:9px;">{logo_html}<span class="promo-entidad-name">{row["entidad"]}</span></div>'
-                        f'<span class="promo-rubro-tag">{row["rubro"]}</span>'
+                        f'<div class="promo-entidad-wrap">{logo_html}<span class="promo-entidad-name">{row["entidad"]}</span></div>'
+                        f'<span class="promo-rubro-tag" title="{row["rubro"]}">{row["rubro"]}</span>'
                         f'</div>'
                         f'<div class="promo-hero-row"><span class="promo-badge-off">{pct_txt}</span>{cuotas_html}</div>'
                         f'<div style="margin-bottom:6px;">{urgencia_html}</div>'
