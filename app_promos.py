@@ -1784,7 +1784,7 @@ with col_main:
                         f'<div class="promo-acum-nota">{row["detalle_acumulable"]}</div>'
                         f'<div class="promo-pago-line">Pagando con <b>{row["medio_pago"]}</b></div>'
                         f'<div class="promo-footer-tag">Alcance: <b>{row["zona_geografica"]}</b> · {row["vigencia_detalle"]}</div>'
-                        f'<a class="wa-share-link" href="{wa_url}" target="_blank" rel="noopener noreferrer">📲 Compartir dato por WhatsApp</a>'
+                        f'<a class="wa-share-link" href="{wa_url}" target="_blank" rel="noopener noreferrer">📲 Compartir promo por WhatsApp</a>'
                         f'</div>'
                         f'</div>'
                     )
