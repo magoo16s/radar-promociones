@@ -120,7 +120,7 @@ def obtener_promos_reales_modo():
             comercio = re.sub(r'\s+', ' ', comercio).strip(" .·-|\"'}")
             if not comercio or len(comercio) < 2 or len(comercio) > 45:
                 continue
-            if any(bad in comercio.lower() for bad in ("http", "children", "href", "class", "script", "schema.org")):
+            if any(bad in comercio.lower() for bad in ("http", "children", "href", "class", "script", "schema.org", "qr ", "nfc", "celular", "en el local", "app modo")):
                 continue
 
             fecha_fin = m.group(3) if (m.lastindex and m.lastindex >= 3 and m.group(3)) else "2027-01-31"
