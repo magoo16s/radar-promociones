@@ -606,14 +606,20 @@ st.markdown(f"""
         width: auto !important;
     }}
     div[data-testid="stPopover"] > button {{
-        background-color: {ACCENT_MAIN} !important;
+        background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%) !important;
         color: #FFFFFF !important;
-        border: 1.5px solid rgba(255, 255, 255, 0.30) !important;
+        border: 1.5px solid #BAE6FD !important;
         border-radius: 999px !important;
-        padding: 10px 20px !important;
+        padding: 10px 22px !important;
         font-weight: 700 !important;
-        font-size: 0.92rem !important;
-        box-shadow: 0 8px 24px rgba(15, 44, 89, 0.35) !important;
+        font-size: 0.93rem !important;
+        box-shadow: 0 8px 24px rgba(2, 132, 199, 0.38) !important;
+        transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+    }}
+    div[data-testid="stPopover"] > button:hover {{
+        background: linear-gradient(135deg, #0369A1 0%, #0284C7 100%) !important;
+        transform: translateY(-2px) !important;
+        box-shadow: 0 12px 28px rgba(2, 132, 199, 0.48) !important;
     }}
     div[data-testid="stPopover"] > button p,
     div[data-testid="stPopover"] > button span,
@@ -1050,10 +1056,10 @@ if "chat_historial" not in st.session_state:
 svg_comic_bubble = """
 <svg width="26" height="26" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
   <path d="M32 6C16.536 6 4 16.297 4 29C4 35.612 7.392 41.57 12.838 45.774L8.5 57.5L21.65 51.026C24.918 51.662 28.4 52 32 52C47.464 52 60 41.703 60 29C60 16.297 47.464 6 32 6Z"
-        fill="#FFFFFF" stroke="#0F2C59" stroke-width="4" stroke-linejoin="round"/>
-  <circle cx="21" cy="29" r="3.5" fill="#0F2C59"/>
-  <circle cx="32" cy="29" r="3.5" fill="#0F2C59"/>
-  <circle cx="43" cy="29" r="3.5" fill="#0F2C59"/>
+        fill="#FFFFFF" stroke="#0284C7" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="21" cy="29" r="3.5" fill="#0284C7"/>
+  <circle cx="32" cy="29" r="3.5" fill="#0284C7"/>
+  <circle cx="43" cy="29" r="3.5" fill="#0284C7"/>
 </svg>
 """
 
