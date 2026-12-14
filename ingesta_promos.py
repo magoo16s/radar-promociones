@@ -52,6 +52,7 @@ def obtener_fuente_modo() -> list[dict]:
         {
             "entidad": "MODO",
             "tipo_entidad": "Billetera",
+            "segmento": "General",
             "comercio": "changomas",
             "rubro": "Supermercados",
             "porcentaje": 25,
@@ -59,12 +60,14 @@ def obtener_fuente_modo() -> list[dict]:
             "frecuencia_tope": "Por semana",
             "dias_semana": "Miércoles",
             "medio_pago": "QR MODO desde app bancaria",
+            "vigencia_detalle": "Campaña vigente según legales MODO",
             "exclusiones_criticas": "Verificar topes vigentes y productos excluidos en legales MODO",
             "fuente": "Ingesta Automatizada",
         },
         {
             "entidad": "Banco Macro",
             "tipo_entidad": "Banco",
+            "segmento": "General",
             "comercio": "ypf",
             "rubro": "Combustibles",
             "porcentaje": 20,
@@ -72,6 +75,7 @@ def obtener_fuente_modo() -> list[dict]:
             "frecuencia_tope": "Por mes",
             "dias_semana": "Miércoles",
             "medio_pago": "Tarjeta Visa / MODO",
+            "vigencia_detalle": "Campaña vigente según legales Banco Macro",
             "exclusiones_criticas": "Aplica en estaciones adheridas; verificar combustible seleccionado",
             "fuente": "Ingesta Automatizada",
         },
@@ -87,13 +91,15 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
     for p in promos:
         entidad = " ".join(p["entidad"].split())
         tipo_entidad = p.get("tipo_entidad") or inferir_tipo_entidad(entidad)
+        segmento = p.get("segmento") or "General"
         comercio = limpiar_comercio(p["comercio"])
         rubro = " ".join(p["rubro"].split())
         dias = p.get("dias_semana", "Todos")
+        vigencia_detalle = p.get("vigencia_detalle") or "Vigente según legales de la entidad"
 
         existente = cur.execute(
             """
-            SELECT id, porcentaje, tope_reintegro, frecuencia_tope, medio_pago, exclusiones_criticas
+            SELECT id, porcentaje, tope_reintegro, frecuencia_tope, medio_pago, exclusiones_criticas, vigencia_detalle
             FROM promociones
             WHERE entidad = ? AND comercio = ? AND rubro = ? AND dias_semana = ?
             """,
@@ -101,27 +107,31 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
         ).fetchone()
 
         if existente:
-            promo_id, pct_old, tope_old, freq_old, medio_old, excl_old = existente
+            promo_id, pct_old, tope_old, freq_old, medio_old, excl_old, vig_old = existente
             if (
                 pct_old != p["porcentaje"]
                 or tope_old != p["tope_reintegro"]
                 or freq_old != p["frecuencia_tope"]
                 or medio_old != p["medio_pago"]
                 or excl_old != p["exclusiones_criticas"]
+                or vig_old != vigencia_detalle
             ):
                 cur.execute(
                     """
                     UPDATE promociones
-                    SET tipo_entidad = ?, porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
-                        medio_pago = ?, exclusiones_criticas = ?, fuente = ?, activa = 1
+                    SET tipo_entidad = ?, segmento = ?, porcentaje = ?, tope_reintegro = ?,
+                        frecuencia_tope = ?, medio_pago = ?, vigencia_detalle = ?,
+                        exclusiones_criticas = ?, fuente = ?, activa = 1
                     WHERE id = ?
                     """,
                     (
                         tipo_entidad,
+                        segmento,
                         p["porcentaje"],
                         p["tope_reintegro"],
                         p["frecuencia_tope"],
                         p["medio_pago"],
+                        vigencia_detalle,
                         p["exclusiones_criticas"],
                         p["fuente"],
                         promo_id,
@@ -132,13 +142,15 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
             cur.execute(
                 """
                 INSERT INTO promociones (
-                    entidad, tipo_entidad, comercio, rubro, porcentaje, tope_reintegro,
-                    frecuencia_tope, dias_semana, medio_pago, exclusiones_criticas, fuente, activa
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    entidad, tipo_entidad, segmento, comercio, rubro, porcentaje,
+                    tope_reintegro, frecuencia_tope, dias_semana, medio_pago,
+                    vigencia_detalle, exclusiones_criticas, fuente, activa
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     entidad,
                     tipo_entidad,
+                    segmento,
                     comercio,
                     rubro,
                     p["porcentaje"],
@@ -146,6 +158,7 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
                     p["frecuencia_tope"],
                     dias,
                     p["medio_pago"],
+                    vigencia_detalle,
                     p["exclusiones_criticas"],
                     p["fuente"],
                 ),
