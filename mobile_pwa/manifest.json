@@ -1,17 +1,20 @@
 {
-  "name": "Paseo de Beneficios · Modo Caja",
-  "short_name": "Beneficios",
-  "description": "Asistente móvil de descuentos bancarios y billeteras en Argentina",
-  "start_url": "/app",
+  "name": "Radar de Promociones",
+  "short_name": "Radar Promos",
+  "description": "Buscador y simulador de descuentos bancarios y billeteras en Argentina.",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#0F172A",
-  "theme_color": "#0284C7",
   "orientation": "portrait",
+  "background_color": "#f6f7f9",
+  "theme_color": "#0f172a",
+  "lang": "es-AR",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%230284C7'/%3E%3Ctext x='96' y='125' font-size='96' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3E%25%3C/text%3E%3C/svg%3E",
-      "sizes": "192x192",
-      "type": "image/svg+xml"
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ]
 }

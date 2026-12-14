@@ -203,5 +203,17 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
 def servir_pwa():
     return FileResponse("mobile_pwa/index.html")
 
+@app.get("/manifest.json", include_in_schema=False)
+def serve_manifest():
+    return FileResponse("mobile_pwa/manifest.json", media_type="application/manifest+json")
+
+@app.get("/service-worker.js", include_in_schema=False)
+def serve_sw():
+    return FileResponse("mobile_pwa/service-worker.js", media_type="application/javascript")
+
+@app.get("/icon.svg", include_in_schema=False)
+def serve_icon():
+    return FileResponse("mobile_pwa/icon.svg", media_type="image/svg+xml")
+
 app.mount("/pwa", StaticFiles(directory="mobile_pwa"), name="pwa")
 
