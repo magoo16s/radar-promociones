@@ -1,4 +1,3 @@
-import json
 import sqlite3
 import unicodedata
 from datetime import datetime
@@ -6,7 +5,8 @@ from urllib.request import Request, urlopen
 
 DB_PATH = "promos_bancarias.db"
 
-# Diccionario de normalización para evitar duplicados en cruces de combos
+BILLETERAS = {"modo", "mercado pago", "cuenta dni", "personal pay", "uala", "naranja x"}
+
 ALIAS_COMERCIOS = {
     "changomas": "ChangoMás",
     "chango mas": "ChangoMás",
@@ -35,12 +35,10 @@ def limpiar_comercio(nombre: str) -> str:
     clave = normalizar_clave(nombre)
     return ALIAS_COMERCIOS.get(clave, " ".join((nombre or "").split()))
 
+def inferir_tipo_entidad(entidad: str) -> str:
+    return "Billetera" if normalizar_clave(entidad) in BILLETERAS else "Banco"
+
 def obtener_fuente_modo() -> list[dict]:
-    """
-    Conector extensible para ingesta externa.
-    Intenta consultar el endpoint público si está disponible; si el sitio bloquea
-    o cambia el formato, falla de forma segura sin romper el pipeline.
-    """
     url = "https://www.modo.com.ar/promos"
     try:
         req = Request(url, headers={"User-Agent": "RadarPromocionesBot/1.0"})
@@ -50,10 +48,10 @@ def obtener_fuente_modo() -> list[dict]:
     except Exception as e:
         print(f"[WARN] No se pudo consultar {url} en esta corrida: {e}")
 
-    # Lote estructurado listo para ampliar con conectores por banco/billetera
     return [
         {
             "entidad": "MODO",
+            "tipo_entidad": "Billetera",
             "comercio": "changomas",
             "rubro": "Supermercados",
             "porcentaje": 25,
@@ -66,6 +64,7 @@ def obtener_fuente_modo() -> list[dict]:
         },
         {
             "entidad": "Banco Macro",
+            "tipo_entidad": "Banco",
             "comercio": "ypf",
             "rubro": "Combustibles",
             "porcentaje": 20,
@@ -87,6 +86,7 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
 
     for p in promos:
         entidad = " ".join(p["entidad"].split())
+        tipo_entidad = p.get("tipo_entidad") or inferir_tipo_entidad(entidad)
         comercio = limpiar_comercio(p["comercio"])
         rubro = " ".join(p["rubro"].split())
         dias = p.get("dias_semana", "Todos")
@@ -112,11 +112,12 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
                 cur.execute(
                     """
                     UPDATE promociones
-                    SET porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
+                    SET tipo_entidad = ?, porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
                         medio_pago = ?, exclusiones_criticas = ?, fuente = ?, activa = 1
                     WHERE id = ?
                     """,
                     (
+                        tipo_entidad,
                         p["porcentaje"],
                         p["tope_reintegro"],
                         p["frecuencia_tope"],
@@ -131,12 +132,13 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
             cur.execute(
                 """
                 INSERT INTO promociones (
-                    entidad, comercio, rubro, porcentaje, tope_reintegro, frecuencia_tope,
-                    dias_semana, medio_pago, exclusiones_criticas, fuente, activa
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    entidad, tipo_entidad, comercio, rubro, porcentaje, tope_reintegro,
+                    frecuencia_tope, dias_semana, medio_pago, exclusiones_criticas, fuente, activa
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     entidad,
+                    tipo_entidad,
                     comercio,
                     rubro,
                     p["porcentaje"],
@@ -152,7 +154,6 @@ def ejecutar_upsert(promos: list[dict]) -> tuple[int, int]:
 
     conn.commit()
 
-    # Auditoría rápida de calidad de datos
     total_activas = cur.execute("SELECT COUNT(*) FROM promociones WHERE activa = 1").fetchone()[0]
     anomalias = cur.execute(
         "SELECT COUNT(*) FROM promociones WHERE activa = 1 AND (porcentaje <= 0 OR porcentaje > 100 OR tope_reintegro < 0)"
