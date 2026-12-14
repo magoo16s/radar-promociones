@@ -2,385 +2,966 @@
 <html lang="es-AR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Radar de Promociones</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #f1f5f9;
+      --bg: #f6f7f9;
       --surface: #ffffff;
+      --surface-subtle: #f8fafc;
       --text: #0f172a;
-      --muted: #475569;
+      --text-secondary: #475569;
+      --text-muted: #94a3b8;
       --border: #e2e8f0;
-      --primary: #2563eb;
-      --green-bg: #dcfce7;
-      --green-text: #166534;
+      --border-subtle: #f1f5f9;
+      --accent: #0f172a;
+      --brand: #2563eb;
+      --brand-soft: #eff6ff;
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --emerald-border: #a7f3d0;
       --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05);
+      --nav-height: 68px;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding-bottom: 40px;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: calc(var(--nav-height) + 28px + env(safe-area-inset-bottom));
     }
-    .container {
-      max-width: 720px;
+
+    /* Header */
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-inner {
+      max-width: 680px;
       margin: 0 auto;
-      padding: 12px 14px;
-    }
-    .top-bar {
+      padding: 12px 16px;
       display: flex;
+      align-items: center;
       justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
       align-items: center;
       gap: 10px;
-      margin-bottom: 10px;
-    }
-    .top-bar h1 {
-      margin: 0;
-      font-size: 21px;
-      font-weight: 800;
-      letter-spacing: -0.3px;
-    }
-    .subtitulo {
-      margin: 2px 0 0;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .btn-dark {
-      background: #0f172a;
-      color: #ffffff;
-      border: none;
-      border-radius: 10px;
-      padding: 9px 14px;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .btn-dark:active { opacity: 0.85; }
-
-    .tabs {
-      display: flex;
-      background: #e2e8f0;
-      padding: 3px;
-      border-radius: 12px;
-      gap: 4px;
-      margin-bottom: 10px;
-    }
-    .tab-btn {
-      flex: 1;
-      border: none;
-      background: transparent;
-      color: #334155;
-      padding: 9px;
-      border-radius: 9px;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .tab-btn.active {
-      background: #0f172a;
-      color: #ffffff;
     }
 
-    .panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 12px;
-      margin-bottom: 12px;
-    }
-    .controls-row {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 10px;
-      flex-wrap: wrap;
-    }
-    .field { display: flex; flex-direction: column; }
-    .field-search { flex: 1.6; min-width: 170px; }
-    .field-monto { flex: 1; min-width: 110px; }
-    .field-orden { flex: 1; min-width: 120px; }
-    .label {
-      font-size: 12px;
-      font-weight: 600;
-      color: #334155;
-      margin-bottom: 4px;
-    }
-    .input-wrap { position: relative; display: flex; align-items: center; }
-    input, select {
-      width: 100%;
-      background: #f8fafc;
-      color: var(--text);
-      border: 1px solid #cbd5e1;
-      border-radius: 10px;
-      padding: 9px 11px;
-      font-size: 14px;
-      outline: none;
-    }
-    input:focus, select:focus { border-color: var(--primary); }
-    .btn-clear-input {
-      position: absolute;
-      right: 8px;
-      width: 22px;
-      height: 22px;
-      border-radius: 50%;
-      border: none;
-      background: #e2e8f0;
-      color: #0f172a;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      display: none;
-    }
-
-    .section-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-top: 6px;
-      margin-bottom: 4px;
-    }
-    .label-mini {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .link-btn {
-      background: none;
-      border: none;
-      color: var(--primary);
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      padding: 0;
-    }
-
-    .scroll-row {
-      display: flex;
-      overflow-x: auto;
-      gap: 7px;
-      padding: 4px 2px 6px;
-      scrollbar-width: none;
-    }
-    .scroll-row::-webkit-scrollbar { display: none; }
-
-    .chip {
-      flex: 0 0 auto;
-      height: 34px;
-      padding: 0 13px;
-      border-radius: 17px;
-      border: 1px solid #cbd5e1;
-      background: #f1f5f9;
-      color: #334155;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      white-space: nowrap;
-    }
-    .chip.active {
-      background: var(--primary);
-      border-color: var(--primary);
-      color: #ffffff;
-      font-weight: 700;
-    }
-
-    .chip-banco {
-      flex: 0 0 auto;
+    .brand-icon {
+      width: 36px;
       height: 36px;
-      padding: 0 12px 0 5px;
-      border-radius: 18px;
-      border: 1.5px solid #cbd5e1;
-      background: #ffffff;
-      color: #0f172a;
-      font-size: 12.5px;
-      font-weight: 700;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      white-space: nowrap;
-    }
-    .mini-logo {
-      height: 24px;
-      padding: 0 6px;
-      border-radius: 12px;
-      font-size: 10px;
-      font-weight: 800;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      letter-spacing: 0.3px;
-    }
-
-    .error-msg {
-      color: #dc2626;
-      font-size: 13px;
-      font-weight: 600;
-      margin: 8px 0;
-    }
-    .empty-msg {
-      text-align: center;
-      color: #64748b;
-      font-size: 14px;
-      margin: 28px 12px;
-    }
-    .loader {
-      text-align: center;
-      color: var(--primary);
-      font-weight: 700;
-      margin: 28px 0;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-left: 5px solid #1e293b;
-      border-radius: 14px;
-      padding: 14px;
-      margin-bottom: 12px;
-    }
-    .card-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .card-logo {
-      height: 28px;
-      padding: 0 7px;
-      border-radius: 8px;
+      border-radius: 10px;
+      background: var(--accent);
       color: #ffffff;
-      font-size: 11px;
-      font-weight: 800;
-      display: inline-flex;
+      display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
     }
-    .card-title {
-      flex: 1;
+
+    .brand-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, transform 0.15s;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.95);
+      background: var(--surface-subtle);
+    }
+
+    .icon-btn.spinning svg {
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Main Layout */
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 14px 16px 0;
+    }
+
+    /* Search & Controls Card */
+    .controls-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px;
+      box-shadow: var(--shadow-xs);
+      margin-bottom: 14px;
+    }
+
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 12px;
+      color: var(--text-muted);
+      pointer-events: none;
+      display: flex;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 42px;
+      padding: 0 36px 0 38px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      outline: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .search-input:focus {
+      border-color: var(--brand);
+      background: var(--surface);
+    }
+
+    .search-input::placeholder {
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+
+    .clear-btn {
+      position: absolute;
+      right: 8px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: none;
+      background: #e2e8f0;
+      color: var(--text-secondary);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .sim-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    .input-prefix-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input-prefix {
+      position: absolute;
+      left: 11px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .field-input, .field-select {
+      width: 100%;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      outline: none;
+    }
+
+    .field-input {
+      padding: 0 10px 0 24px;
+    }
+
+    .field-select {
+      padding: 0 10px;
+      cursor: pointer;
+    }
+
+    .field-input:focus, .field-select:focus {
+      border-color: var(--brand);
+      background: var(--surface);
+    }
+
+    /* Day selector */
+    .days-row {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+
+    .days-row::-webkit-scrollbar { display: none; }
+
+    .day-pill {
+      flex: 0 0 auto;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .day-pill.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    /* Active wallet banner */
+    .wallet-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      margin-bottom: 12px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .wallet-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .wallet-bar-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 500;
+    }
+
+    .wallet-bar-text strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .text-btn {
+      background: none;
+      border: none;
+      color: var(--brand);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 4px;
+      flex-shrink: 0;
+    }
+
+    /* Promo Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 15px;
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-xs);
+      transition: border-color 0.15s;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .card-identity {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .entity-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .card-titles {
+      min-width: 0;
+    }
+
+    .card-comercio {
+      margin: 0;
       font-size: 15px;
       font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.01em;
       line-height: 1.25;
     }
-    .badge {
-      background: var(--green-bg);
-      color: var(--green-text);
-      font-size: 12px;
-      font-weight: 800;
-      padding: 4px 9px;
-      border-radius: 8px;
-      white-space: nowrap;
-    }
-    .meta {
-      margin: 6px 0 0;
+
+    .card-entidad {
+      margin: 2px 0 0;
       font-size: 12.5px;
-      color: var(--muted);
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .pct-pill {
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      color: var(--emerald);
+      font-size: 12.5px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Savings highlight */
+    .savings-strip {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .savings-main {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .savings-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .savings-amount {
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--emerald);
+      letter-spacing: -0.02em;
+    }
+
+    .savings-neto {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .savings-neto strong {
+      color: var(--text);
+    }
+
+    /* Summary footer row */
+    .card-meta-row {
+      margin-top: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .meta-tags {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-weight: 500;
+    }
+
+    .details-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 0;
+      flex-shrink: 0;
+    }
+
+    .details-toggle svg {
+      transition: transform 0.2s ease;
+    }
+
+    .card.open .details-toggle svg {
+      transform: rotate(180deg);
+    }
+
+    /* Expandable details */
+    .card-details {
+      display: none;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .card.open .card-details {
+      display: block;
+    }
+
+    .detail-line {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 8px;
       line-height: 1.45;
     }
-    .meta strong { color: var(--text); }
-    .excl {
-      margin: 6px 0 0;
-      font-size: 12px;
+
+    .detail-line svg {
+      flex-shrink: 0;
+      margin-top: 2px;
+      color: var(--text-muted);
+    }
+
+    .detail-warn {
+      background: var(--amber-soft);
       color: var(--amber);
-      line-height: 1.4;
-    }
-    .ahorro-box {
-      margin-top: 9px;
-      background: #f0fdf4;
-      border: 1px solid #bbf7d0;
-      border-radius: 8px;
-      padding: 7px 10px;
-      color: #15803d;
-      font-size: 13px;
-      font-weight: 700;
-    }
-    .card-actions {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px solid #f1f5f9;
+      align-items: flex-start;
       gap: 8px;
+      margin: 8px 0 12px;
+      line-height: 1.4;
+      font-size: 12px;
+      font-weight: 500;
     }
-    .link-legales {
-      color: var(--primary);
+
+    .detail-warn svg {
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .detail-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 4px;
+    }
+
+    .action-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--brand);
+      font-weight: 600;
       font-size: 12.5px;
-      font-weight: 700;
       text-decoration: none;
     }
-    .btn-reporte {
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
-      color: #334155;
-      border-radius: 8px;
+
+    .action-report {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      border-radius: var(--radius-sm);
       padding: 6px 10px;
+      font-family: inherit;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
+
+    .action-report:active {
+      background: var(--border-subtle);
+    }
+
+    /* Wallet (Mis Bancos) View */
+    .wallet-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .wallet-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .wallet-desc {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .bank-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 8px;
+    }
+
+    .bank-tile {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 11px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      transition: all 0.15s;
+      text-align: left;
+      font-family: inherit;
+    }
+
+    .bank-tile.selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+
+    .bank-tile-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .bank-mini {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      font-size: 10px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .bank-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .check-circle {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: #ffffff;
+    }
+
+    .bank-tile.selected .check-circle {
+      background: var(--brand);
+      border-color: var(--brand);
+    }
+
+    /* Skeleton Loader */
+    .skeleton-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      margin-bottom: 10px;
+    }
+
+    .skel {
+      background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.2s infinite;
+      border-radius: 6px;
+    }
+
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    /* Empty & Error States */
+    .state-box {
+      text-align: center;
+      padding: 36px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      color: var(--text-secondary);
+    }
+
+    .state-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 10px;
+    }
+
+    .state-title {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .state-text {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .error-banner {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 12px;
+    }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    .bottom-nav-inner {
+      max-width: 680px;
+      height: var(--nav-height);
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+    }
+
+    .nav-item {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color 0.15s;
+    }
+
+    .nav-item.active {
+      color: var(--accent);
+    }
+
+    .nav-badge {
+      position: absolute;
+      top: 8px;
+      margin-left: 22px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--brand);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(var(--nav-height) + 16px + env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(16px);
+      background: var(--accent);
+      color: #ffffff;
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 50;
+      white-space: nowrap;
+      max-width: 90vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="top-bar">
-      <div>
-        <h1>Radar de Promociones</h1>
-        <p class="subtitulo" id="subtitulo">Cargando beneficios...</p>
+  <header class="header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Radar de Promociones</h1>
+          <p class="brand-sub" id="subtitulo">Actualizando beneficios...</p>
+        </div>
       </div>
-      <button class="btn-dark" id="btnActualizar">Actualizar</button>
+      <button class="icon-btn" id="btnActualizar" title="Actualizar promociones" aria-label="Actualizar promociones">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
+        </svg>
+      </button>
     </div>
+  </header>
 
-    <div class="tabs">
-      <button class="tab-btn active" id="tabPromos">Promociones</button>
-      <button class="tab-btn" id="tabCombos">Combos acumulables</button>
-    </div>
+  <main class="container">
+    <!-- Vista Promos / Combos -->
+    <section id="vistaExplorar">
+      <div class="controls-card">
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </span>
+          <input id="inputBusqueda" class="search-input" type="text" placeholder="Buscar comercio, rubro o banco..." autocomplete="off" />
+          <button class="clear-btn" id="btnLimpiarBusqueda" aria-label="Limpiar búsqueda">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
 
-    <div class="panel">
-      <div class="controls-row">
-        <div class="field field-search">
-          <label class="label" for="inputBusqueda">Comercio, rubro o entidad</label>
-          <div class="input-wrap">
-            <input id="inputBusqueda" type="text" placeholder="Ej: YPF, Supermercados, BIND..." autocomplete="off" />
-            <button class="btn-clear-input" id="btnLimpiarBusqueda" title="Limpiar">✕</button>
+        <div class="sim-row" id="filaSimulador">
+          <div class="field-group">
+            <label class="field-label" for="inputMonto">Compra estimada</label>
+            <div class="input-prefix-wrap">
+              <span class="input-prefix">$</span>
+              <input id="inputMonto" class="field-input" type="number" inputmode="numeric" value="25000" placeholder="25000" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="selectOrden">Ordenar por</label>
+            <select id="selectOrden" class="field-select">
+              <option value="ahorro">Mayor ahorro ($)</option>
+              <option value="porcentaje">Mayor descuento (%)</option>
+            </select>
           </div>
         </div>
-        <div class="field field-monto" id="boxMonto">
-          <label class="label" for="inputMonto">Monto ($)</label>
-          <input id="inputMonto" type="number" inputmode="numeric" value="25000" placeholder="25000" />
-        </div>
-        <div class="field field-orden" id="boxOrden">
-          <label class="label" for="selectOrden">Ordenar por</label>
-          <select id="selectOrden">
-            <option value="ahorro">Mayor ahorro ($)</option>
-            <option value="porcentaje">Mayor % OFF</option>
-          </select>
-        </div>
+
+        <div class="days-row" id="filaDias"></div>
       </div>
 
-      <div class="section-row">
-        <span class="label-mini">Día de la semana:</span>
-        <button class="link-btn" id="btnLimpiarFiltros" style="display:none;">Limpiar filtros</button>
+      <div class="wallet-bar">
+        <div class="wallet-bar-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;color:#64748b">
+            <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+          </svg>
+          <span class="wallet-bar-text" id="walletResumen">Mostrando todas las entidades</span>
+        </div>
+        <button class="text-btn" id="btnEditarBancos">Configurar</button>
       </div>
-      <div class="scroll-row" id="filaDias"></div>
 
-      <div class="section-row">
-        <span class="label-mini">Mis bancos y billeteras:</span>
+      <div class="error-banner" id="errorBox">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
+          <circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>
+        </svg>
+        <span>No pudimos conectar con el servidor. Intentá nuevamente en unos segundos.</span>
       </div>
-      <div class="scroll-row" id="filaEntidades"></div>
+
+      <div id="lista"></div>
+    </section>
+
+    <!-- Vista Mis Bancos -->
+    <section id="vistaBancos" style="display:none;">
+      <div class="wallet-header">
+        <div>
+          <h2 class="wallet-title">Mis bancos y billeteras</h2>
+          <p class="wallet-desc">Seleccioná tus medios de pago para filtrar los beneficios automáticamente.</p>
+        </div>
+        <button class="text-btn" id="btnLimpiarBancos" style="display:none;">Limpiar</button>
+      </div>
+      <div class="bank-grid" id="gridBancos"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navegación principal">
+    <div class="bottom-nav-inner">
+      <button class="nav-item active" id="navPromos">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/>
+          <circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>
+        </svg>
+        <span>Promos</span>
+      </button>
+
+      <button class="nav-item" id="navCombos">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>
+          <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>
+          <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>
+        </svg>
+        <span>Combos</span>
+      </button>
+
+      <button class="nav-item" id="navBancos">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>
+        </svg>
+        <span class="nav-badge" id="navBadgeBancos">0</span>
+        <span>Mis Bancos</span>
+      </button>
     </div>
+  </nav>
 
-    <div id="errorBox" class="error-msg" style="display:none;"></div>
-    <div id="lista"></div>
-  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
     const API_BASE_URL = window.location.origin.includes("onrender.com")
@@ -391,37 +972,37 @@
     const DIAS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 
     const ESTILO_ENTIDADES = {
-      "Banco Macro": { sigla: "BM", color: "#003366", bgSuave: "#dbeafe" },
-      "MODO": { sigla: "MD", color: "#00a650", bgSuave: "#dcfce7" },
-      "Mercado Pago": { sigla: "MP", color: "#009ee3", bgSuave: "#e0f2fe" },
-      "Banco Galicia": { sigla: "GAL", color: "#f97316", bgSuave: "#ffedd5" },
-      "BBVA": { sigla: "BBVA", color: "#004481", bgSuave: "#dbeafe" },
-      "Banco Santander": { sigla: "SAN", color: "#ec0000", bgSuave: "#fee2e2" },
-      "Cuenta DNI": { sigla: "DNI", color: "#059669", bgSuave: "#d1fae5" },
-      "Banco Provincia": { sigla: "BAP", color: "#15803d", bgSuave: "#dcfce7" },
-      "Banco Nación": { sigla: "BNA", color: "#0284c7", bgSuave: "#e0f2fe" },
-      "Banco Ciudad": { sigla: "CIU", color: "#0369a1", bgSuave: "#e0f2fe" },
-      "ICBC": { sigla: "ICBC", color: "#b91c1c", bgSuave: "#fee2e2" },
-      "Personal Pay": { sigla: "PP", color: "#7c3aed", bgSuave: "#ede9fe" },
-      "Ualá": { sigla: "UAL", color: "#be185d", bgSuave: "#fce7f3" },
-      "Naranja X": { sigla: "NX", color: "#ea580c", bgSuave: "#ffedd5" },
-      "BIND": { sigla: "BND", color: "#0f766e", bgSuave: "#ccfbf1" },
-      "Banco de Córdoba": { sigla: "BCO", color: "#047857", bgSuave: "#d1fae5" },
-      "Banco de Santa Fe": { sigla: "BSF", color: "#1d4ed8", bgSuave: "#dbeafe" },
-      "Banco de Entre Ríos": { sigla: "BER", color: "#1e40af", bgSuave: "#dbeafe" },
-      "Banco de La Pampa": { sigla: "BLP", color: "#166534", bgSuave: "#dcfce7" },
-      "Banco del Chubut": { sigla: "BCH", color: "#0e7490", bgSuave: "#cffafe" },
-      "Banco de Corrientes": { sigla: "BCR", color: "#0f766e", bgSuave: "#ccfbf1" },
-      "Banco de Santa Cruz": { sigla: "BSC", color: "#1d4ed8", bgSuave: "#dbeafe" },
-      "Banco del Neuquén": { sigla: "BPN", color: "#0369a1", bgSuave: "#e0f2fe" },
-      "Banco de San Juan": { sigla: "BSJ", color: "#b45309", bgSuave: "#fef3c7" },
-      "Banco de Santiago del Estero": { sigla: "BSE", color: "#7e22ce", bgSuave: "#f3e8ff" }
+      "Banco Macro": { sigla: "BM", color: "#003366", bg: "#e0ecff" },
+      "MODO": { sigla: "MD", color: "#008f45", bg: "#dcfce7" },
+      "Mercado Pago": { sigla: "MP", color: "#0084c9", bg: "#e0f2fe" },
+      "Banco Galicia": { sigla: "GAL", color: "#ea580c", bg: "#ffedd5" },
+      "BBVA": { sigla: "BBVA", color: "#004481", bg: "#dbeafe" },
+      "Banco Santander": { sigla: "SAN", color: "#dc2626", bg: "#fee2e2" },
+      "Cuenta DNI": { sigla: "DNI", color: "#059669", bg: "#d1fae5" },
+      "Banco Provincia": { sigla: "BAP", color: "#15803d", bg: "#dcfce7" },
+      "Banco Nación": { sigla: "BNA", color: "#0284c7", bg: "#e0f2fe" },
+      "Banco Ciudad": { sigla: "CIU", color: "#0369a1", bg: "#e0f2fe" },
+      "ICBC": { sigla: "ICBC", color: "#b91c1c", bg: "#fee2e2" },
+      "Personal Pay": { sigla: "PP", color: "#7c3aed", bg: "#ede9fe" },
+      "Ualá": { sigla: "UAL", color: "#be185d", bg: "#fce7f3" },
+      "Naranja X": { sigla: "NX", color: "#ea580c", bg: "#ffedd5" },
+      "BIND": { sigla: "BND", color: "#0f766e", bg: "#ccfbf1" },
+      "Banco de Córdoba": { sigla: "BCO", color: "#047857", bg: "#d1fae5" },
+      "Banco de Santa Fe": { sigla: "BSF", color: "#1d4ed8", bg: "#dbeafe" },
+      "Banco de Entre Ríos": { sigla: "BER", color: "#1e40af", bg: "#dbeafe" },
+      "Banco de La Pampa": { sigla: "BLP", color: "#166534", bg: "#dcfce7" },
+      "Banco del Chubut": { sigla: "BCH", color: "#0e7490", bg: "#cffafe" },
+      "Banco de Corrientes": { sigla: "BCR", color: "#0f766e", bg: "#ccfbf1" },
+      "Banco de Santa Cruz": { sigla: "BSC", color: "#1d4ed8", bg: "#dbeafe" },
+      "Banco del Neuquén": { sigla: "BPN", color: "#0369a1", bg: "#e0f2fe" },
+      "Banco de San Juan": { sigla: "BSJ", color: "#b45309", bg: "#fef3c7" },
+      "Banco de Santiago del Estero": { sigla: "BSE", color: "#7e22ce", bg: "#f3e8ff" }
     };
 
     const ENTIDADES = Object.keys(ESTILO_ENTIDADES);
 
     let state = {
-      pestana: "promos",
+      vista: "promos", // promos | combos | bancos
       dia: DIAS[new Date().getDay()],
       bancos: cargarBancos(),
       monto: 25000,
@@ -455,11 +1036,20 @@
         .trim();
     }
 
+    function escaparHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
     function getEstilo(entidad) {
       if (entidad && ESTILO_ENTIDADES[entidad]) return ESTILO_ENTIDADES[entidad];
       const limpia = (entidad || "BK").replace(/^(Banco\s+(de\s+|del\s+)?)/i, "").trim();
       const sigla = limpia.split(/\s+/).slice(0, 2).map(p => p[0] || "").join("").toUpperCase() || "BK";
-      return { sigla: sigla.slice(0, 3), color: "#1e293b", bgSuave: "#e2e8f0" };
+      return { sigla: sigla.slice(0, 3), color: "#334155", bg: "#e2e8f0" };
     }
 
     function fmtPesos(n) {
@@ -473,43 +1063,81 @@
       return item.tope_reintegro && item.tope_reintegro > 0 ? Math.min(bruto, item.tope_reintegro) : bruto;
     }
 
-    function renderChips() {
+    let toastTimer = null;
+    function mostrarToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+    }
+
+    function actualizarBadgeBancos() {
+      const badge = document.getElementById("navBadgeBancos");
+      const resumen = document.getElementById("walletResumen");
+      const btnLimpiar = document.getElementById("btnLimpiarBancos");
+      const n = state.bancos.length;
+
+      if (n > 0) {
+        badge.textContent = n;
+        badge.style.display = "inline-flex";
+        btnLimpiar.style.display = "inline";
+        const preview = state.bancos.slice(0, 2).join(", ");
+        resumen.innerHTML = n <= 2
+          ? `Filtrando por <strong>${escaparHtml(preview)}</strong>`
+          : `Filtrando por <strong>${escaparHtml(preview)} y ${n - 2} más</strong>`;
+      } else {
+        badge.style.display = "none";
+        btnLimpiar.style.display = "none";
+        resumen.textContent = "Mostrando todas las entidades";
+      }
+    }
+
+    function renderDias() {
       const filaDias = document.getElementById("filaDias");
       filaDias.innerHTML = "";
+
+      const btnTodos = document.createElement("button");
+      btnTodos.className = "day-pill" + (state.dia === "" ? " active" : "");
+      btnTodos.textContent = "Todos";
+      btnTodos.onclick = () => {
+        state.dia = "";
+        renderDias();
+        cargarDatos();
+      };
+      filaDias.appendChild(btnTodos);
+
       DIAS.forEach(d => {
         const btn = document.createElement("button");
-        btn.className = "chip" + (state.dia === d ? " active" : "");
+        btn.className = "day-pill" + (state.dia === d ? " active" : "");
         btn.textContent = d;
         btn.onclick = () => {
           state.dia = state.dia === d ? "" : d;
-          renderChips();
+          renderDias();
           cargarDatos();
         };
         filaDias.appendChild(btn);
       });
+    }
 
-      const filaEnt = document.getElementById("filaEntidades");
-      filaEnt.innerHTML = "";
+    function renderBancosGrid() {
+      const grid = document.getElementById("gridBancos");
+      grid.innerHTML = "";
+
       ENTIDADES.forEach(ent => {
         const activa = state.bancos.includes(ent);
         const est = getEstilo(ent);
         const btn = document.createElement("button");
-        btn.className = "chip-banco";
-        btn.style.borderColor = est.color;
-        btn.style.background = activa ? est.color : "#ffffff";
-        btn.style.color = activa ? "#ffffff" : "#0f172a";
-
-        const logo = document.createElement("span");
-        logo.className = "mini-logo";
-        logo.textContent = est.sigla;
-        logo.style.background = activa ? "rgba(255,255,255,0.22)" : est.bgSuave;
-        logo.style.color = activa ? "#ffffff" : est.color;
-
-        const txt = document.createElement("span");
-        txt.textContent = ent;
-
-        btn.appendChild(logo);
-        btn.appendChild(txt);
+        btn.className = "bank-tile" + (activa ? " selected" : "");
+        btn.innerHTML = `
+          <div class="bank-tile-left">
+            <span class="bank-mini" style="background:${est.bg};color:${est.color}">${est.sigla}</span>
+            <span class="bank-name">${escaparHtml(ent)}</span>
+          </div>
+          <span class="check-circle">
+            ${activa ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ""}
+          </span>
+        `;
         btn.onclick = () => {
           if (activa) {
             state.bancos = state.bancos.filter(b => b !== ent);
@@ -517,15 +1145,27 @@
             state.bancos = [...state.bancos, ent];
           }
           guardarBancos(state.bancos);
-          renderChips();
-          if (state.pestana === "promos") cargarDatos();
-          else renderLista();
+          actualizarBadgeBancos();
+          renderBancosGrid();
         };
-        filaEnt.appendChild(btn);
+        grid.appendChild(btn);
       });
+    }
 
-      const btnLimpiar = document.getElementById("btnLimpiarFiltros");
-      btnLimpiar.style.display = (state.busqueda.trim() || state.bancos.length > 0) ? "inline" : "none";
+    function renderSkeletons() {
+      return Array(4).fill(0).map(() => `
+        <div class="skeleton-card">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="skel" style="width:40px;height:40px;border-radius:10px;"></div>
+            <div style="flex:1;">
+              <div class="skel" style="height:14px;width:55%;margin-bottom:8px;"></div>
+              <div class="skel" style="height:12px;width:35%;"></div>
+            </div>
+            <div class="skel" style="width:64px;height:24px;border-radius:999px;"></div>
+          </div>
+          <div class="skel" style="height:38px;width:100%;margin-top:12px;border-radius:10px;"></div>
+        </div>
+      `).join("");
     }
 
     async function reportarPromo(id, entidad, comercio) {
@@ -536,10 +1176,16 @@
           body: JSON.stringify({ motivo: "No aplicó en el local" })
         });
         if (!res.ok) throw new Error();
-        alert(`Reporte enviado sobre ${entidad} · ${comercio}.`);
+        mostrarToast(`Reporte enviado sobre ${entidad} en ${comercio}`);
       } catch {
-        alert("No se pudo enviar el reporte en este momento.");
+        mostrarToast("No se pudo enviar el reporte en este momento");
       }
+    }
+
+    function toggleDetalles(btn) {
+      const card = btn.closest(".card");
+      const abierto = card.classList.toggle("open");
+      btn.querySelector("span").textContent = abierto ? "Ocultar" : "Detalles";
     }
 
     function renderLista() {
@@ -549,11 +1195,11 @@
 
       if (state.cargando) {
         subEl.textContent = "Actualizando...";
-        listaEl.innerHTML = '<div class="loader">Cargando datos...</div>';
+        listaEl.innerHTML = renderSkeletons();
         return;
       }
 
-      if (state.pestana === "promos") {
+      if (state.vista === "promos") {
         let items = state.promos.filter(p => {
           if (!q) return true;
           return normalizar(p.comercio).includes(q) || normalizar(p.rubro).includes(q) || normalizar(p.entidad).includes(q);
@@ -566,10 +1212,21 @@
           return (b.porcentaje || 0) - (a.porcentaje || 0);
         });
 
-        subEl.textContent = `${items.length} beneficios · Billetera guardada en este dispositivo`;
+        const diaTxt = state.dia ? state.dia : "Todos los días";
+        subEl.textContent = `${items.length} beneficios · ${diaTxt}`;
 
         if (items.length === 0) {
-          listaEl.innerHTML = `<div class="empty-msg">${q ? `No hay promociones que coincidan con "${state.busqueda.trim()}".` : "No hay promociones para los filtros elegidos."}</div>`;
+          listaEl.innerHTML = `
+            <div class="state-box">
+              <div class="state-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                </svg>
+              </div>
+              <h3 class="state-title">Sin promociones encontradas</h3>
+              <p class="state-text">${q ? `No hay resultados para "${escaparHtml(state.busqueda.trim())}".` : "Probá cambiando el día o los bancos seleccionados."}</p>
+            </div>
+          `;
           return;
         }
 
@@ -578,28 +1235,78 @@
           const ahorro = calcularAhorro(item, state.monto);
           const neto = typeof item.monto_neto === "number" ? item.monto_neto : Math.max(state.monto - ahorro, 0);
           const topeTxt = item.tope_reintegro && item.tope_reintegro > 0 ? `Tope $${fmtPesos(item.tope_reintegro)}` : "Sin tope fijo";
+          const freqTxt = item.frecuencia_tope ? ` · ${item.frecuencia_tope}` : "";
           const medio = item.rail_pago || item.medio_pago || "Según condiciones";
           const legales = item.url_fuente && item.url_fuente.trim() ? item.url_fuente.trim() : "https://www.modo.com.ar/promos";
 
           return `
-            <div class="card" style="border-left-color:${est.color}">
-              <div class="card-top">
-                <span class="card-logo" style="background:${est.color}">${est.sigla}</span>
-                <div class="card-title">${item.entidad} · ${item.comercio}</div>
-                <span class="badge">${item.porcentaje}% OFF</span>
+            <article class="card">
+              <div class="card-header">
+                <div class="card-identity">
+                  <span class="entity-badge" style="background:${est.bg};color:${est.color}">${est.sigla}</span>
+                  <div class="card-titles">
+                    <h3 class="card-comercio">${escaparHtml(item.comercio)}</h3>
+                    <p class="card-entidad">${escaparHtml(item.entidad)} · ${escaparHtml(item.rubro || "General")}</p>
+                  </div>
+                </div>
+                <span class="pct-pill">${item.porcentaje}% OFF</span>
               </div>
-              <p class="meta"><strong>${topeTxt}</strong> (${item.frecuencia_tope || "Vigencia"}) · ${item.dias_semana || "Todos los días"}</p>
-              <p class="meta"><strong>Cómo pagar:</strong> ${medio}</p>
-              ${item.exclusiones_criticas ? `<p class="excl">⚠️ ${item.exclusiones_criticas}</p>` : ""}
-              ${state.monto > 0 && ahorro > 0 ? `<div class="ahorro-box">Ahorro estimado: $${fmtPesos(ahorro)} · Pagás neto: $${fmtPesos(neto)}</div>` : ""}
-              <div class="card-actions">
-                <a class="link-legales" href="${legales}" target="_blank" rel="noopener noreferrer">🔗 Legales oficiales</a>
-                <button class="btn-reporte" onclick="reportarPromo(${item.id}, '${String(item.entidad).replace(/'/g, "\\'")}', '${String(item.comercio).replace(/'/g, "\\'")}')">⚠️ Reportar error</button>
+
+              ${state.monto > 0 && ahorro > 0 ? `
+                <div class="savings-strip">
+                  <div class="savings-main">
+                    <span class="savings-label">Ahorrás</span>
+                    <span class="savings-amount">$${fmtPesos(ahorro)}</span>
+                  </div>
+                  <span class="savings-neto">Pagás <strong>$${fmtPesos(neto)}</strong></span>
+                </div>
+              ` : ""}
+
+              <div class="card-meta-row">
+                <div class="meta-tags">
+                  <span class="meta-item">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg>
+                    ${topeTxt}${escaparHtml(freqTxt)}
+                  </span>
+                  <span class="meta-item">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
+                    ${escaparHtml(item.dias_semana || "Todos los días")}
+                  </span>
+                </div>
+                <button class="details-toggle" onclick="toggleDetalles(this)">
+                  <span>Detalles</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m6 9 6 6 6-6"/>
+                  </svg>
+                </button>
               </div>
-            </div>
+
+              <div class="card-details">
+                <div class="detail-line">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+                  <div><strong>Cómo pagar:</strong> ${escaparHtml(medio)}</div>
+                </div>
+                ${item.exclusiones_criticas ? `
+                  <div class="detail-warn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                    <span>${escaparHtml(item.exclusiones_criticas)}</span>
+                  </div>
+                ` : ""}
+                <div class="detail-actions">
+                  <a class="action-link" href="${escaparHtml(legales)}" target="_blank" rel="noopener noreferrer">
+                    <span>Ver legales oficiales</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+                  </a>
+                  <button class="action-report" onclick="reportarPromo(${item.id}, '${escaparHtml(item.entidad)}', '${escaparHtml(item.comercio)}')">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
+                    <span>Reportar</span>
+                  </button>
+                </div>
+              </div>
+            </article>
           `;
         }).join("");
-      } else {
+      } else if (state.vista === "combos") {
         const items = state.combos.filter(c => {
           const okTexto = !q || normalizar(c.comercio).includes(q) || normalizar(c.rubro).includes(q) || normalizar(c.entidad_1).includes(q) || normalizar(c.entidad_2).includes(q);
           if (!okTexto) return false;
@@ -607,10 +1314,21 @@
           return state.bancos.includes(c.entidad_1) || state.bancos.includes(c.entidad_2);
         });
 
-        subEl.textContent = `${items.length} combos acumulables detectados`;
+        subEl.textContent = `${items.length} combos acumulables`;
 
         if (items.length === 0) {
-          listaEl.innerHTML = `<div class="empty-msg">No hay combos acumulables para el día o filtro seleccionado.</div>`;
+          listaEl.innerHTML = `
+            <div class="state-box">
+              <div class="state-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>
+                  <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>
+                </svg>
+              </div>
+              <h3 class="state-title">Sin combos para este filtro</h3>
+              <p class="state-text">Probá seleccionando otro día o ampliando tus bancos configurados.</p>
+            </div>
+          `;
           return;
         }
 
@@ -618,14 +1336,26 @@
           const est1 = getEstilo(c.entidad_1);
           const est2 = getEstilo(c.entidad_2);
           return `
-            <div class="card" style="border-left-color:${est1.color}">
-              <div class="card-top">
-                <div class="card-title">${c.comercio} · ${c.rubro}</div>
-                <span class="badge">${c.porcentaje_1}% + ${c.porcentaje_2}%</span>
+            <article class="card">
+              <div class="card-header">
+                <div class="card-identity">
+                  <span class="entity-badge" style="background:${est1.bg};color:${est1.color}">${est1.sigla}</span>
+                  <div class="card-titles">
+                    <h3 class="card-comercio">${escaparHtml(c.comercio)}</h3>
+                    <p class="card-entidad">${escaparHtml(c.rubro || "General")}</p>
+                  </div>
+                </div>
+                <span class="pct-pill">${c.porcentaje_1}% + ${c.porcentaje_2}%</span>
               </div>
-              <p class="meta"><strong>Cruce:</strong> ${c.entidad_1} (${est1.sigla}) + ${c.entidad_2} (${est2.sigla})</p>
-              <p class="excl">⚠️ Verificá en caja y en legales si la acumulación aplica según rail/QR y topes vigentes.</p>
-            </div>
+              <div class="savings-strip">
+                <span class="savings-label">Combinación detectada</span>
+                <span class="savings-neto"><strong>${escaparHtml(c.entidad_1)}</strong> + <strong>${escaparHtml(c.entidad_2)}</strong></span>
+              </div>
+              <div class="detail-warn" style="margin:10px 0 0;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+                <span>Verificá en caja y en legales si ambos beneficios acumulan según el QR o medio de pago utilizado.</span>
+              </div>
+            </article>
           `;
         }).join("");
       }
@@ -633,71 +1363,103 @@
 
     async function cargarDatos() {
       const errBox = document.getElementById("errorBox");
+      const btnAct = document.getElementById("btnActualizar");
       errBox.style.display = "none";
       state.cargando = true;
+      btnAct.classList.add("spinning");
       renderLista();
 
       try {
-        if (state.pestana === "promos") {
+        if (state.vista === "promos") {
           const params = new URLSearchParams();
           if (state.dia) params.set("dia", state.dia);
           if (state.bancos.length > 0) params.set("entidades", state.bancos.join(","));
           if (state.monto > 0) params.set("monto_simulador", String(state.monto));
           const res = await fetch(`${API_BASE_URL}/promos?${params.toString()}`);
-          if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
           state.promos = data.items || [];
-        } else {
+        } else if (state.vista === "combos") {
           const params = new URLSearchParams();
           if (state.dia) params.set("dia", state.dia);
           const res = await fetch(`${API_BASE_URL}/combos?${params.toString()}`);
-          if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
           state.combos = Array.isArray(data) ? data : (data.items || data.combos || []);
         }
-      } catch (e) {
-        errBox.textContent = "No se pudieron cargar los datos. Verificá que el servidor en Render esté activo.";
-        errBox.style.display = "block";
+      } catch {
+        errBox.style.display = "flex";
       } finally {
         state.cargando = false;
+        btnAct.classList.remove("spinning");
         renderLista();
       }
     }
 
-    // Eventos UI
-    document.getElementById("btnActualizar").onclick = cargarDatos;
+    function cambiarVista(nuevaVista) {
+      const anterior = state.vista;
+      state.vista = nuevaVista;
 
-    document.getElementById("tabPromos").onclick = () => {
-      state.pestana = "promos";
-      document.getElementById("tabPromos").classList.add("active");
-      document.getElementById("tabCombos").classList.remove("active");
-      document.getElementById("boxMonto").style.display = "flex";
-      document.getElementById("boxOrden").style.display = "flex";
-      cargarDatos();
+      document.getElementById("navPromos").classList.toggle("active", nuevaVista === "promos");
+      document.getElementById("navCombos").classList.toggle("active", nuevaVista === "combos");
+      document.getElementById("navBancos").classList.toggle("active", nuevaVista === "bancos");
+
+      const vistaExplorar = document.getElementById("vistaExplorar");
+      const vistaBancos = document.getElementById("vistaBancos");
+      const filaSimulador = document.getElementById("filaSimulador");
+
+      if (nuevaVista === "bancos") {
+        vistaExplorar.style.display = "none";
+        vistaBancos.style.display = "block";
+        document.getElementById("subtitulo").textContent = `${state.bancos.length} seleccionados`;
+        renderBancosGrid();
+      } else {
+        vistaBancos.style.display = "none";
+        vistaExplorar.style.display = "block";
+        filaSimulador.style.display = nuevaVista === "promos" ? "grid" : "none";
+        if (anterior !== nuevaVista || state.promos.length === 0) {
+          cargarDatos();
+        } else {
+          renderLista();
+        }
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    // Eventos
+    document.getElementById("btnActualizar").onclick = () => {
+      if (state.vista === "bancos") {
+        mostrarToast("Tus bancos ya están guardados en este dispositivo");
+      } else {
+        cargarDatos();
+      }
     };
 
-    document.getElementById("tabCombos").onclick = () => {
-      state.pestana = "combos";
-      document.getElementById("tabCombos").classList.add("active");
-      document.getElementById("tabPromos").classList.remove("active");
-      document.getElementById("boxMonto").style.display = "none";
-      document.getElementById("boxOrden").style.display = "none";
-      cargarDatos();
+    document.getElementById("navPromos").onclick = () => cambiarVista("promos");
+    document.getElementById("navCombos").onclick = () => cambiarVista("combos");
+    document.getElementById("navBancos").onclick = () => cambiarVista("bancos");
+    document.getElementById("btnEditarBancos").onclick = () => cambiarVista("bancos");
+
+    document.getElementById("btnLimpiarBancos").onclick = () => {
+      state.bancos = [];
+      guardarBancos([]);
+      actualizarBadgeBancos();
+      renderBancosGrid();
+      document.getElementById("subtitulo").textContent = "0 seleccionados";
+      mostrarToast("Se limpiaron los filtros de bancos");
     };
 
     const inputBusqueda = document.getElementById("inputBusqueda");
     const btnLimpiarBusqueda = document.getElementById("btnLimpiarBusqueda");
     inputBusqueda.oninput = (e) => {
       state.busqueda = e.target.value;
-      btnLimpiarBusqueda.style.display = state.busqueda ? "block" : "none";
-      renderChips();
+      btnLimpiarBusqueda.style.display = state.busqueda ? "inline-flex" : "none";
       renderLista();
     };
     btnLimpiarBusqueda.onclick = () => {
       state.busqueda = "";
       inputBusqueda.value = "";
       btnLimpiarBusqueda.style.display = "none";
-      renderChips();
       renderLista();
     };
 
@@ -706,7 +1468,7 @@
       state.monto = Number(e.target.value) || 0;
       clearTimeout(montoTimer);
       montoTimer = setTimeout(() => {
-        if (state.pestana === "promos") cargarDatos();
+        if (state.vista === "promos") cargarDatos();
       }, 350);
     };
 
@@ -715,17 +1477,9 @@
       renderLista();
     };
 
-    document.getElementById("btnLimpiarFiltros").onclick = () => {
-      state.busqueda = "";
-      inputBusqueda.value = "";
-      btnLimpiarBusqueda.style.display = "none";
-      state.bancos = [];
-      guardarBancos([]);
-      renderChips();
-      cargarDatos();
-    };
-
-    renderChips();
+    // Init
+    actualizarBadgeBancos();
+    renderDias();
     cargarDatos();
   </script>
 </body>
