@@ -1,172 +1,732 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-AR">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0F2C59" />
-  <link rel="manifest" href="/pwa/manifest.json" />
-  <title>Paseo de Beneficios · Móvil</title>
+  <title>Radar de Promociones</title>
   <style>
-    :root { --bg:#F1F5F9; --card:#FFFFFF; --primary:#0284C7; --dark:#0F2C59; --text:#0F172A; --muted:#475569; --green:#059669; }
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 32px; }
-    header { background: linear-gradient(135deg, var(--dark), var(--primary)); color: #fff; padding: 16px; position: sticky; top: 0; z-index: 20; box-shadow: 0 4px 14px rgba(15,44,89,0.2); }
-    header h1 { margin: 0; font-size: 1.15rem; }
-    header p { margin: 4px 0 0; font-size: 0.78rem; opacity: 0.9; }
-    .controls { padding: 12px; display: grid; gap: 8px; background: #fff; border-bottom: 1px solid #E2E8F0; }
-    .row { display: flex; gap: 8px; }
-    input, select, button { padding: 10px 12px; border-radius: 10px; border: 1px solid #CBD5E1; font-size: 0.92rem; }
-    input, select { flex: 1; background: #F8FAFC; }
-    button.primary { background: var(--primary); color: #fff; border: none; font-weight: 700; cursor: pointer; }
-    .chips { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; }
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --green-bg: #dcfce7;
+      --green-text: #166534;
+      --amber: #b45309;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 40px;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 12px 14px;
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .top-bar h1 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+    }
+    .subtitulo {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .btn-dark {
+      background: #0f172a;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-dark:active { opacity: 0.85; }
+
+    .tabs {
+      display: flex;
+      background: #e2e8f0;
+      padding: 3px;
+      border-radius: 12px;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+    .tab-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: #334155;
+      padding: 9px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #0f172a;
+      color: #ffffff;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .controls-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .field { display: flex; flex-direction: column; }
+    .field-search { flex: 1.6; min-width: 170px; }
+    .field-monto { flex: 1; min-width: 110px; }
+    .field-orden { flex: 1; min-width: 120px; }
+    .label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 4px;
+    }
+    .input-wrap { position: relative; display: flex; align-items: center; }
+    input, select {
+      width: 100%;
+      background: #f8fafc;
+      color: var(--text);
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--primary); }
+    .btn-clear-input {
+      position: absolute;
+      right: 8px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: none;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: none;
+    }
+
+    .section-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 6px;
+      margin-bottom: 4px;
+    }
+    .label-mini {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .scroll-row {
+      display: flex;
+      overflow-x: auto;
+      gap: 7px;
+      padding: 4px 2px 6px;
+      scrollbar-width: none;
+    }
+    .scroll-row::-webkit-scrollbar { display: none; }
+
     .chip {
       flex: 0 0 auto;
-      white-space: nowrap; white-space: nowrap; padding: 6px 12px; border-radius: 999px; background: #fff; border: 1px solid #CBD5E1; font-size: 0.8rem; cursor: pointer; }
-    .chip.active { background: var(--dark); color: #fff; border-color: var(--dark); font-weight: 600; }
-    .list { padding: 8px 12px; display: grid; gap: 10px; }
-    .card { background: var(--card); border-radius: 14px; padding: 14px; box-shadow: 0 2px 8px rgba(15,23,42,0.06); border: 1px solid #E2E8F0; }
-    .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .badge { background: #E0F2FE; color: #0369A1; font-weight: 800; padding: 4px 10px; border-radius: 8px; font-size: 0.92rem; }
-    .ahorro { background: #ECFDF5; color: var(--green); font-weight: 700; padding: 6px 10px; border-radius: 8px; margin-top: 8px; font-size: 0.85rem; }
-    .meta { font-size: 0.78rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
-    .excl { font-size: 0.75rem; color: #B45309; margin-top: 4px; }
-    .actions { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #E2E8F0; font-size: 0.78rem; }
-    .actions a, .actions button { background: none; border: none; color: var(--primary); font-weight: 600; padding: 0; cursor: pointer; text-decoration: none; }
+      height: 34px;
+      padding: 0 13px;
+      border-radius: 17px;
+      border: 1px solid #cbd5e1;
+      background: #f1f5f9;
+      color: #334155;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .chip.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .chip-banco {
+      flex: 0 0 auto;
+      height: 36px;
+      padding: 0 12px 0 5px;
+      border-radius: 18px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .mini-logo {
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 12px;
+      font-size: 10px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: 0.3px;
+    }
+
+    .error-msg {
+      color: #dc2626;
+      font-size: 13px;
+      font-weight: 600;
+      margin: 8px 0;
+    }
+    .empty-msg {
+      text-align: center;
+      color: #64748b;
+      font-size: 14px;
+      margin: 28px 12px;
+    }
+    .loader {
+      text-align: center;
+      color: var(--primary);
+      font-weight: 700;
+      margin: 28px 0;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 5px solid #1e293b;
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-logo {
+      height: 28px;
+      padding: 0 7px;
+      border-radius: 8px;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .card-title {
+      flex: 1;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+    .badge {
+      background: var(--green-bg);
+      color: var(--green-text);
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+    .meta {
+      margin: 6px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .meta strong { color: var(--text); }
+    .excl {
+      margin: 6px 0 0;
+      font-size: 12px;
+      color: var(--amber);
+      line-height: 1.4;
+    }
+    .ahorro-box {
+      margin-top: 9px;
+      background: #f0fdf4;
+      border: 1px solid #bbf7d0;
+      border-radius: 8px;
+      padding: 7px 10px;
+      color: #15803d;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .card-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid #f1f5f9;
+      gap: 8px;
+    }
+    .link-legales {
+      color: var(--primary);
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .btn-reporte {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: #334155;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
-  <header>
-    <h1>⚡ Paseo de Beneficios · Modo Caja</h1>
-    <p id="subtitulo">Cargando beneficios vigentes...</p>
-  </header>
+  <div class="container">
+    <div class="top-bar">
+      <div>
+        <h1>Radar de Promociones</h1>
+        <p class="subtitulo" id="subtitulo">Cargando beneficios...</p>
+      </div>
+      <button class="btn-dark" id="btnActualizar">Actualizar</button>
+    </div>
 
-  <div class="controls">
-    <div class="row">
-      <input id="busqueda" type="text" placeholder="Comercio (ej. Coto, YPF)..." oninput="renderizar()" />
-      <input id="monto" type="number" placeholder="$ Compra" onchange="cargarPromos()" />
+    <div class="tabs">
+      <button class="tab-btn active" id="tabPromos">Promociones</button>
+      <button class="tab-btn" id="tabCombos">Combos acumulables</button>
     </div>
-    <div class="row">
-      <select id="dia" onchange="cargarPromos()">
-        <option value="">Todos los días</option>
-        <option value="Lunes">Lunes</option>
-        <option value="Martes">Martes</option>
-        <option value="Miércoles">Miércoles</option>
-        <option value="Jueves">Jueves</option>
-        <option value="Viernes">Viernes</option>
-        <option value="Sábado">Sábado</option>
-        <option value="Domingo">Domingo</option>
-      </select>
-      <button class="primary" onclick="cargarPromos()">Actualizar</button>
+
+    <div class="panel">
+      <div class="controls-row">
+        <div class="field field-search">
+          <label class="label" for="inputBusqueda">Comercio, rubro o entidad</label>
+          <div class="input-wrap">
+            <input id="inputBusqueda" type="text" placeholder="Ej: YPF, Supermercados, BIND..." autocomplete="off" />
+            <button class="btn-clear-input" id="btnLimpiarBusqueda" title="Limpiar">✕</button>
+          </div>
+        </div>
+        <div class="field field-monto" id="boxMonto">
+          <label class="label" for="inputMonto">Monto ($)</label>
+          <input id="inputMonto" type="number" inputmode="numeric" value="25000" placeholder="25000" />
+        </div>
+        <div class="field field-orden" id="boxOrden">
+          <label class="label" for="selectOrden">Ordenar por</label>
+          <select id="selectOrden">
+            <option value="ahorro">Mayor ahorro ($)</option>
+            <option value="porcentaje">Mayor % OFF</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="section-row">
+        <span class="label-mini">Día de la semana:</span>
+        <button class="link-btn" id="btnLimpiarFiltros" style="display:none;">Limpiar filtros</button>
+      </div>
+      <div class="scroll-row" id="filaDias"></div>
+
+      <div class="section-row">
+        <span class="label-mini">Mis bancos y billeteras:</span>
+      </div>
+      <div class="scroll-row" id="filaEntidades"></div>
     </div>
+
+    <div id="errorBox" class="error-msg" style="display:none;"></div>
+    <div id="lista"></div>
   </div>
 
-  <div class="chips" id="chipsBancos"></div>
-  <div class="list" id="listaPromos"></div>
-
   <script>
-    const BANCOS_PRIORITARIOS = [
-      "Banco Macro", "MODO", "Mercado Pago", "Banco Galicia", "BBVA",
-      "Banco Santander", "Cuenta DNI", "Banco Provincia", "Banco Nación",
-      "Banco Ciudad", "ICBC", "Personal Pay", "Ualá", "Naranja X",
-      "BIND", "Banco de Córdoba", "Banco de Santa Fe", "Banco de Entre Ríos",
-      "Banco de La Pampa", "Banco del Chubut", "Banco de Corrientes",
-      "Banco de Santa Cruz", "Banco del Neuquén", "Banco de San Juan",
-      "Banco de Santiago del Estero", "Banco Patagonia", "Banco Supervielle",
-      "Banco Comafi", "Banco Hipotecario", "Banco Credicoop", "Brubank",
-      "Reba", "Wilobank", "BNA+"
-    ];
-    let BANCOS = [...BANCOS_PRIORITARIOS];
-    let misBancos = JSON.parse(localStorage.getItem("misBancos") || "[]");
-    let promosCache = [];
+    const API_BASE_URL = window.location.origin.includes("onrender.com")
+      ? window.location.origin
+      : "https://radar-promociones.onrender.com";
 
-    const diasSemana = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
-    document.getElementById("dia").value = diasSemana[new Date().getDay()];
+    const STORAGE_KEY = "radar_mis_bancos_v1";
+    const DIAS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+    const ESTILO_ENTIDADES = {
+      "Banco Macro": { sigla: "BM", color: "#003366", bgSuave: "#dbeafe" },
+      "MODO": { sigla: "MD", color: "#00a650", bgSuave: "#dcfce7" },
+      "Mercado Pago": { sigla: "MP", color: "#009ee3", bgSuave: "#e0f2fe" },
+      "Banco Galicia": { sigla: "GAL", color: "#f97316", bgSuave: "#ffedd5" },
+      "BBVA": { sigla: "BBVA", color: "#004481", bgSuave: "#dbeafe" },
+      "Banco Santander": { sigla: "SAN", color: "#ec0000", bgSuave: "#fee2e2" },
+      "Cuenta DNI": { sigla: "DNI", color: "#059669", bgSuave: "#d1fae5" },
+      "Banco Provincia": { sigla: "BAP", color: "#15803d", bgSuave: "#dcfce7" },
+      "Banco Nación": { sigla: "BNA", color: "#0284c7", bgSuave: "#e0f2fe" },
+      "Banco Ciudad": { sigla: "CIU", color: "#0369a1", bgSuave: "#e0f2fe" },
+      "ICBC": { sigla: "ICBC", color: "#b91c1c", bgSuave: "#fee2e2" },
+      "Personal Pay": { sigla: "PP", color: "#7c3aed", bgSuave: "#ede9fe" },
+      "Ualá": { sigla: "UAL", color: "#be185d", bgSuave: "#fce7f3" },
+      "Naranja X": { sigla: "NX", color: "#ea580c", bgSuave: "#ffedd5" },
+      "BIND": { sigla: "BND", color: "#0f766e", bgSuave: "#ccfbf1" },
+      "Banco de Córdoba": { sigla: "BCO", color: "#047857", bgSuave: "#d1fae5" },
+      "Banco de Santa Fe": { sigla: "BSF", color: "#1d4ed8", bgSuave: "#dbeafe" },
+      "Banco de Entre Ríos": { sigla: "BER", color: "#1e40af", bgSuave: "#dbeafe" },
+      "Banco de La Pampa": { sigla: "BLP", color: "#166534", bgSuave: "#dcfce7" },
+      "Banco del Chubut": { sigla: "BCH", color: "#0e7490", bgSuave: "#cffafe" },
+      "Banco de Corrientes": { sigla: "BCR", color: "#0f766e", bgSuave: "#ccfbf1" },
+      "Banco de Santa Cruz": { sigla: "BSC", color: "#1d4ed8", bgSuave: "#dbeafe" },
+      "Banco del Neuquén": { sigla: "BPN", color: "#0369a1", bgSuave: "#e0f2fe" },
+      "Banco de San Juan": { sigla: "BSJ", color: "#b45309", bgSuave: "#fef3c7" },
+      "Banco de Santiago del Estero": { sigla: "BSE", color: "#7e22ce", bgSuave: "#f3e8ff" }
+    };
+
+    const ENTIDADES = Object.keys(ESTILO_ENTIDADES);
+
+    let state = {
+      pestana: "promos",
+      dia: DIAS[new Date().getDay()],
+      bancos: cargarBancos(),
+      monto: 25000,
+      busqueda: "",
+      orden: "ahorro",
+      promos: [],
+      combos: [],
+      cargando: false
+    };
+
+    function cargarBancos() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function guardarBancos(lista) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(lista));
+      } catch {}
+    }
+
+    function normalizar(texto) {
+      return (texto || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+    }
+
+    function getEstilo(entidad) {
+      if (entidad && ESTILO_ENTIDADES[entidad]) return ESTILO_ENTIDADES[entidad];
+      const limpia = (entidad || "BK").replace(/^(Banco\s+(de\s+|del\s+)?)/i, "").trim();
+      const sigla = limpia.split(/\s+/).slice(0, 2).map(p => p[0] || "").join("").toUpperCase() || "BK";
+      return { sigla: sigla.slice(0, 3), color: "#1e293b", bgSuave: "#e2e8f0" };
+    }
+
+    function fmtPesos(n) {
+      return Math.round(Number(n) || 0).toLocaleString("es-AR");
+    }
+
+    function calcularAhorro(item, monto) {
+      if (typeof item.ahorro_estimado === "number") return item.ahorro_estimado;
+      if (monto <= 0 || !item.porcentaje) return 0;
+      const bruto = monto * (item.porcentaje / 100);
+      return item.tope_reintegro && item.tope_reintegro > 0 ? Math.min(bruto, item.tope_reintegro) : bruto;
+    }
 
     function renderChips() {
-      const cont = document.getElementById("chipsBancos");
-      cont.innerHTML = BANCOS.map(b => {
-        const act = misBancos.includes(b) ? "active" : "";
-        return `<div class="chip ${act}" onclick="toggleBanco('${b}')">${b}</div>`;
-      }).join("");
+      const filaDias = document.getElementById("filaDias");
+      filaDias.innerHTML = "";
+      DIAS.forEach(d => {
+        const btn = document.createElement("button");
+        btn.className = "chip" + (state.dia === d ? " active" : "");
+        btn.textContent = d;
+        btn.onclick = () => {
+          state.dia = state.dia === d ? "" : d;
+          renderChips();
+          cargarDatos();
+        };
+        filaDias.appendChild(btn);
+      });
+
+      const filaEnt = document.getElementById("filaEntidades");
+      filaEnt.innerHTML = "";
+      ENTIDADES.forEach(ent => {
+        const activa = state.bancos.includes(ent);
+        const est = getEstilo(ent);
+        const btn = document.createElement("button");
+        btn.className = "chip-banco";
+        btn.style.borderColor = est.color;
+        btn.style.background = activa ? est.color : "#ffffff";
+        btn.style.color = activa ? "#ffffff" : "#0f172a";
+
+        const logo = document.createElement("span");
+        logo.className = "mini-logo";
+        logo.textContent = est.sigla;
+        logo.style.background = activa ? "rgba(255,255,255,0.22)" : est.bgSuave;
+        logo.style.color = activa ? "#ffffff" : est.color;
+
+        const txt = document.createElement("span");
+        txt.textContent = ent;
+
+        btn.appendChild(logo);
+        btn.appendChild(txt);
+        btn.onclick = () => {
+          if (activa) {
+            state.bancos = state.bancos.filter(b => b !== ent);
+          } else {
+            state.bancos = [...state.bancos, ent];
+          }
+          guardarBancos(state.bancos);
+          renderChips();
+          if (state.pestana === "promos") cargarDatos();
+          else renderLista();
+        };
+        filaEnt.appendChild(btn);
+      });
+
+      const btnLimpiar = document.getElementById("btnLimpiarFiltros");
+      btnLimpiar.style.display = (state.busqueda.trim() || state.bancos.length > 0) ? "inline" : "none";
     }
 
-    function toggleBanco(b) {
-      if (misBancos.includes(b)) misBancos = misBancos.filter(x => x !== b);
-      else misBancos.push(b);
-      localStorage.setItem("misBancos", JSON.stringify(misBancos));
-      renderChips();
-      cargarPromos();
+    async function reportarPromo(id, entidad, comercio) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/promos/${id}/reportar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ motivo: "No aplicó en el local" })
+        });
+        if (!res.ok) throw new Error();
+        alert(`Reporte enviado sobre ${entidad} · ${comercio}.`);
+      } catch {
+        alert("No se pudo enviar el reporte en este momento.");
+      }
     }
 
-    async function cargarPromos() {
-      const dia = document.getElementById("dia").value;
-      const monto = document.getElementById("monto").value || 0;
-      const params = new URLSearchParams();
-      if (misBancos.length) params.set("entidades", misBancos.join(","));
-      if (dia) params.set("dia", dia);
-      if (monto > 0) params.set("monto_simulador", monto);
+    function renderLista() {
+      const listaEl = document.getElementById("lista");
+      const subEl = document.getElementById("subtitulo");
+      const q = normalizar(state.busqueda);
 
-      const res = await fetch(`/promos?${params.toString()}`);
-      const data = await res.json();
-      promosCache = data.items || [];
-      const entidadesEnDb = [...new Set(promosCache.map(p => (p.entidad || "").trim()).filter(Boolean))];
-      BANCOS = [
-        ...BANCOS_PRIORITARIOS,
-        ...entidadesEnDb.filter(e => !BANCOS_PRIORITARIOS.includes(e)).sort((a, b) => a.localeCompare(b, "es"))
-      ];
-      renderChips();
-      document.getElementById("subtitulo").textContent = `${data.total} beneficios disponibles · Billetera guardada en este teléfono`;
-      renderizar();
-    }
-
-    function renderizar() {
-      const q = document.getElementById("busqueda").value.toLowerCase().trim();
-      const filtradas = promosCache.filter(p =>
-        !q || p.comercio.toLowerCase().includes(q) || p.rubro.toLowerCase().includes(q) || p.entidad.toLowerCase().includes(q)
-      );
-      const cont = document.getElementById("listaPromos");
-      if (!filtradas.length) {
-        cont.innerHTML = `<div class="card">No hay beneficios para este filtro. Probá cambiar el día o tus bancos arriba.</div>`;
+      if (state.cargando) {
+        subEl.textContent = "Actualizando...";
+        listaEl.innerHTML = '<div class="loader">Cargando datos...</div>';
         return;
       }
-      cont.innerHTML = filtradas.slice(0, 25).map(p => {
-        const tope = p.tope_reintegro > 0 ? `Tope $${Number(p.tope_reintegro).toLocaleString("es-AR")}` : "Sin tope";
-        const ahorroHtml = p.ahorro_simulado > 0
-          ? `<div class="ahorro">Te vuelven $${Number(p.ahorro_simulado).toLocaleString("es-AR")} · Pagás neto $${Number(p.neto_simulado).toLocaleString("es-AR")}</div>`
-          : "";
-        return `
-          <div class="card">
-            <div class="card-top">
-              <strong>${p.entidad} · ${p.comercio}</strong>
-              <span class="badge">${p.porcentaje}% OFF</span>
+
+      if (state.pestana === "promos") {
+        let items = state.promos.filter(p => {
+          if (!q) return true;
+          return normalizar(p.comercio).includes(q) || normalizar(p.rubro).includes(q) || normalizar(p.entidad).includes(q);
+        });
+
+        items = [...items].sort((a, b) => {
+          if (state.orden === "ahorro") {
+            return calcularAhorro(b, state.monto) - calcularAhorro(a, state.monto);
+          }
+          return (b.porcentaje || 0) - (a.porcentaje || 0);
+        });
+
+        subEl.textContent = `${items.length} beneficios · Billetera guardada en este dispositivo`;
+
+        if (items.length === 0) {
+          listaEl.innerHTML = `<div class="empty-msg">${q ? `No hay promociones que coincidan con "${state.busqueda.trim()}".` : "No hay promociones para los filtros elegidos."}</div>`;
+          return;
+        }
+
+        listaEl.innerHTML = items.map(item => {
+          const est = getEstilo(item.entidad);
+          const ahorro = calcularAhorro(item, state.monto);
+          const neto = typeof item.monto_neto === "number" ? item.monto_neto : Math.max(state.monto - ahorro, 0);
+          const topeTxt = item.tope_reintegro && item.tope_reintegro > 0 ? `Tope $${fmtPesos(item.tope_reintegro)}` : "Sin tope fijo";
+          const medio = item.rail_pago || item.medio_pago || "Según condiciones";
+          const legales = item.url_fuente && item.url_fuente.trim() ? item.url_fuente.trim() : "https://www.modo.com.ar/promos";
+
+          return `
+            <div class="card" style="border-left-color:${est.color}">
+              <div class="card-top">
+                <span class="card-logo" style="background:${est.color}">${est.sigla}</span>
+                <div class="card-title">${item.entidad} · ${item.comercio}</div>
+                <span class="badge">${item.porcentaje}% OFF</span>
+              </div>
+              <p class="meta"><strong>${topeTxt}</strong> (${item.frecuencia_tope || "Vigencia"}) · ${item.dias_semana || "Todos los días"}</p>
+              <p class="meta"><strong>Cómo pagar:</strong> ${medio}</p>
+              ${item.exclusiones_criticas ? `<p class="excl">⚠️ ${item.exclusiones_criticas}</p>` : ""}
+              ${state.monto > 0 && ahorro > 0 ? `<div class="ahorro-box">Ahorro estimado: $${fmtPesos(ahorro)} · Pagás neto: $${fmtPesos(neto)}</div>` : ""}
+              <div class="card-actions">
+                <a class="link-legales" href="${legales}" target="_blank" rel="noopener noreferrer">🔗 Legales oficiales</a>
+                <button class="btn-reporte" onclick="reportarPromo(${item.id}, '${String(item.entidad).replace(/'/g, "\\'")}', '${String(item.comercio).replace(/'/g, "\\'")}')">⚠️ Reportar error</button>
+              </div>
             </div>
-            <div class="meta"><b>${tope}</b> (${p.frecuencia_tope}) · ${p.dias_semana}</div>
-            <div class="meta"><b>Cómo pagar:</b> ${p.rail_pago || p.medio_pago}</div>
-            <div class="excl">⚠️ ${p.exclusiones_criticas || ""}</div>
-            ${ahorroHtml}
-            <div class="actions">
-              <a href="${p.url_fuente || 'https://www.modo.com.ar/promos'}" target="_blank">🔗 Legales oficiales</a>
-              <button onclick="reportar(${p.id})">⚠️ Reportar error</button>
+          `;
+        }).join("");
+      } else {
+        const items = state.combos.filter(c => {
+          const okTexto = !q || normalizar(c.comercio).includes(q) || normalizar(c.rubro).includes(q) || normalizar(c.entidad_1).includes(q) || normalizar(c.entidad_2).includes(q);
+          if (!okTexto) return false;
+          if (state.bancos.length === 0) return true;
+          return state.bancos.includes(c.entidad_1) || state.bancos.includes(c.entidad_2);
+        });
+
+        subEl.textContent = `${items.length} combos acumulables detectados`;
+
+        if (items.length === 0) {
+          listaEl.innerHTML = `<div class="empty-msg">No hay combos acumulables para el día o filtro seleccionado.</div>`;
+          return;
+        }
+
+        listaEl.innerHTML = items.map(c => {
+          const est1 = getEstilo(c.entidad_1);
+          const est2 = getEstilo(c.entidad_2);
+          return `
+            <div class="card" style="border-left-color:${est1.color}">
+              <div class="card-top">
+                <div class="card-title">${c.comercio} · ${c.rubro}</div>
+                <span class="badge">${c.porcentaje_1}% + ${c.porcentaje_2}%</span>
+              </div>
+              <p class="meta"><strong>Cruce:</strong> ${c.entidad_1} (${est1.sigla}) + ${c.entidad_2} (${est2.sigla})</p>
+              <p class="excl">⚠️ Verificá en caja y en legales si la acumulación aplica según rail/QR y topes vigentes.</p>
             </div>
-          </div>
-        `;
-      }).join("");
+          `;
+        }).join("");
+      }
     }
 
-    async function reportar(id) {
-      await fetch(`/promos/${id}/reportar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ motivo: "No aplicó en el local" })
-      });
-      alert("Reporte registrado. ¡Gracias por avisar!");
+    async function cargarDatos() {
+      const errBox = document.getElementById("errorBox");
+      errBox.style.display = "none";
+      state.cargando = true;
+      renderLista();
+
+      try {
+        if (state.pestana === "promos") {
+          const params = new URLSearchParams();
+          if (state.dia) params.set("dia", state.dia);
+          if (state.bancos.length > 0) params.set("entidades", state.bancos.join(","));
+          if (state.monto > 0) params.set("monto_simulador", String(state.monto));
+          const res = await fetch(`${API_BASE_URL}/promos?${params.toString()}`);
+          if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+          const data = await res.json();
+          state.promos = data.items || [];
+        } else {
+          const params = new URLSearchParams();
+          if (state.dia) params.set("dia", state.dia);
+          const res = await fetch(`${API_BASE_URL}/combos?${params.toString()}`);
+          if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+          const data = await res.json();
+          state.combos = Array.isArray(data) ? data : (data.items || data.combos || []);
+        }
+      } catch (e) {
+        errBox.textContent = "No se pudieron cargar los datos. Verificá que el servidor en Render esté activo.";
+        errBox.style.display = "block";
+      } finally {
+        state.cargando = false;
+        renderLista();
+      }
     }
 
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/pwa/sw.js");
+    // Eventos UI
+    document.getElementById("btnActualizar").onclick = cargarDatos;
+
+    document.getElementById("tabPromos").onclick = () => {
+      state.pestana = "promos";
+      document.getElementById("tabPromos").classList.add("active");
+      document.getElementById("tabCombos").classList.remove("active");
+      document.getElementById("boxMonto").style.display = "flex";
+      document.getElementById("boxOrden").style.display = "flex";
+      cargarDatos();
+    };
+
+    document.getElementById("tabCombos").onclick = () => {
+      state.pestana = "combos";
+      document.getElementById("tabCombos").classList.add("active");
+      document.getElementById("tabPromos").classList.remove("active");
+      document.getElementById("boxMonto").style.display = "none";
+      document.getElementById("boxOrden").style.display = "none";
+      cargarDatos();
+    };
+
+    const inputBusqueda = document.getElementById("inputBusqueda");
+    const btnLimpiarBusqueda = document.getElementById("btnLimpiarBusqueda");
+    inputBusqueda.oninput = (e) => {
+      state.busqueda = e.target.value;
+      btnLimpiarBusqueda.style.display = state.busqueda ? "block" : "none";
+      renderChips();
+      renderLista();
+    };
+    btnLimpiarBusqueda.onclick = () => {
+      state.busqueda = "";
+      inputBusqueda.value = "";
+      btnLimpiarBusqueda.style.display = "none";
+      renderChips();
+      renderLista();
+    };
+
+    let montoTimer = null;
+    document.getElementById("inputMonto").oninput = (e) => {
+      state.monto = Number(e.target.value) || 0;
+      clearTimeout(montoTimer);
+      montoTimer = setTimeout(() => {
+        if (state.pestana === "promos") cargarDatos();
+      }, 350);
+    };
+
+    document.getElementById("selectOrden").onchange = (e) => {
+      state.orden = e.target.value;
+      renderLista();
+    };
+
+    document.getElementById("btnLimpiarFiltros").onclick = () => {
+      state.busqueda = "";
+      inputBusqueda.value = "";
+      btnLimpiarBusqueda.style.display = "none";
+      state.bancos = [];
+      guardarBancos([]);
+      renderChips();
+      cargarDatos();
+    };
+
     renderChips();
-    cargarPromos();
+    cargarDatos();
   </script>
 </body>
 </html>
