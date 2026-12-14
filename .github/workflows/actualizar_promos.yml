@@ -1,0 +1,32 @@
+name: Actualizar Promociones
+
+on:
+  schedule:
+    # Todos los lunes a las 09:00 UTC (06:00 AM Argentina)
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ingesta:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ejecutar ingesta idempotente
+        run: python3 ingesta_promos.py
+
+      - name: Subir cambios si la base se actualizó
+        run: |
+          git config user.name "Radar Promos Bot"
+          git config user.email "bot@radar-promociones.local"
+          git add promos_bancarias.db
+          git diff --staged --quiet || (git commit -m "Actualización automática de promociones" && git push)
