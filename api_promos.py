@@ -1,13 +1,16 @@
 import base64
 import copy
+import json
 import os
 import sqlite3
 import re
 import threading
 import time
+import traceback
 import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, List, Sequence, Tuple
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -20,9 +23,21 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 DB_PATH = "promos_bancarias.db"
+TZ_ART = timezone(timedelta(hours=-3))
 
 RATE_LIMIT_ASISTENTE = "10/minute"
 RATE_LIMIT_ASISTENTE_MSG = "Hiciste muchas consultas seguidas. Esperá un minuto e intentá de nuevo."
+ERROR_ALERT_COOLDOWN_SECONDS = 600  # 10 minutos
+
+
+def ahora_art() -> datetime:
+    """Devuelve la fecha y hora actual en horario argentino (ART, UTC-3)."""
+    return datetime.now(TZ_ART)
+
+
+def ahora_art_str() -> str:
+    """Devuelve timestamp ART ordenable (YYYY-MM-DD HH:MM:SS)."""
+    return ahora_art().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def obtener_ip_cliente(request: Request) -> str:
@@ -52,6 +67,29 @@ async def manejar_rate_limit_excedido(request: Request, exc: RateLimitExceeded):
         content={"detail": RATE_LIMIT_ASISTENTE_MSG},
     )
 
+
+@app.exception_handler(Exception)
+async def manejar_error_interno_global(request: Request, exc: Exception):
+    mensaje = f"{type(exc).__name__}: {str(exc) or 'Error interno no manejado'}"
+    tb = traceback.format_exc()
+    detalle = f"{request.method} {request.url.path}\n{tb}".strip()
+    try:
+        registro = registrar_error_app(origen="backend", mensaje=mensaje, detalle=detalle)
+        enviar_alerta_telegram_error(
+            origen=registro["origen"],
+            mensaje=registro["mensaje"],
+            detalle=registro["detalle"],
+            fecha_hora=registro["fecha_hora"],
+            error_id=registro.get("id"),
+        )
+    except Exception:
+        # El monitoreo nunca debe impedir responder un HTTP 500 limpio.
+        pass
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Error interno del servidor."},
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -77,6 +115,17 @@ class AsistenteIn(BaseModel):
     bancos: Optional[List[str]] = Field(default=None, description="Entidades seleccionadas por el usuario")
     dia: Optional[str] = Field(default=None, description="Día de la semana opcional, ej: Miércoles")
     monto: Optional[float] = Field(default=None, ge=0, description="Monto estimado de compra opcional en pesos (None por defecto)")
+
+
+class ErrorReporteIn(BaseModel):
+    origen: str = Field(default="app", description="Origen del error: 'backend' o 'app'")
+    mensaje: str = Field(..., min_length=1, description="Mensaje descriptivo del error")
+    detalle: str = Field(default="", description="Detalle técnico o traza del error")
+
+
+class MetricaEventoIn(BaseModel):
+    evento: str = Field(..., min_length=1, description="Nombre del evento anónimo de uso")
+    detalle: str = Field(default="", description="Detalle adicional del evento (texto o JSON)")
 
 
 DIAS_SEMANA_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
@@ -1449,6 +1498,394 @@ _promos_cache = {
 }
 _schema_lock = threading.Lock()
 _schema_asegurado_por_backend: set = set()
+_monitoreo_schema_lock = threading.Lock()
+_monitoreo_schema_asegurado_por_backend: set = set()
+_error_alert_lock = threading.Lock()
+_error_alert_last_sent: dict[Tuple[str, str], float] = {}
+
+SQL_CREATE_ERRORES_APP = """
+CREATE TABLE IF NOT EXISTS errores_app (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha_hora TEXT NOT NULL,
+    origen TEXT NOT NULL,
+    mensaje TEXT NOT NULL,
+    detalle TEXT DEFAULT ''
+)
+"""
+
+SQL_CREATE_METRICAS_USO = """
+CREATE TABLE IF NOT EXISTS metricas_uso (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha_hora TEXT NOT NULL,
+    evento TEXT NOT NULL,
+    detalle TEXT DEFAULT ''
+)
+"""
+
+
+def asegurar_tablas_monitoreo() -> None:
+    """
+    Crea de forma segura (idempotente) las tablas errores_app y metricas_uso
+    en Turso (o en SQLite local si Turso no está configurado).
+    """
+    backend = "turso" if usar_turso() else "sqlite"
+    with _monitoreo_schema_lock:
+        if backend in _monitoreo_schema_asegurado_por_backend:
+            return
+
+        stmts: List[Tuple[str, Sequence[Any]]] = [
+            (SQL_CREATE_ERRORES_APP, ()),
+            (SQL_CREATE_METRICAS_USO, ()),
+            ("CREATE INDEX IF NOT EXISTS idx_errores_app_fecha ON errores_app(fecha_hora)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_metricas_uso_fecha_evento ON metricas_uso(fecha_hora, evento)", ()),
+        ]
+
+        if backend == "turso":
+            turso_execute_pipeline(stmts)
+        else:
+            conn = get_db()
+            try:
+                cur = conn.cursor()
+                for sql, _ in stmts:
+                    cur.execute(sql)
+                conn.commit()
+            finally:
+                conn.close()
+
+        _monitoreo_schema_asegurado_por_backend.add(backend)
+
+
+def _normalizar_origen_error(origen: str, detalle: str) -> Tuple[str, str]:
+    raw = str(origen or "").strip().lower()
+    if raw == "backend":
+        return "backend", detalle
+    if not raw or raw == "app":
+        return "app", detalle
+    prefijo = f"[origen_original={raw}] "
+    detalle_final = f"{prefijo}{detalle}".strip() if detalle else prefijo.strip()
+    return "app", detalle_final
+
+
+def registrar_error_app(origen: str, mensaje: str, detalle: str = "") -> dict:
+    """Guarda un error en la tabla errores_app con fecha_hora en hora ART."""
+    asegurar_tablas_monitoreo()
+    fecha_hora = ahora_art_str()
+    mensaje_limpio = str(mensaje or "").strip()[:500] or "Error sin mensaje"
+    detalle_base = str(detalle or "").strip()[:4000]
+    origen_norm, detalle_limpio = _normalizar_origen_error(origen, detalle_base)
+    detalle_limpio = detalle_limpio[:4000]
+
+    if usar_turso():
+        resultados = turso_execute_pipeline([
+            (
+                "INSERT INTO errores_app (fecha_hora, origen, mensaje, detalle) VALUES (?, ?, ?, ?)",
+                (fecha_hora, origen_norm, mensaje_limpio, detalle_limpio),
+            ),
+            ("SELECT last_insert_rowid() AS id", ()),
+        ])
+        error_id = int(resultados[1][0]["id"]) if len(resultados) > 1 and resultados[1] else None
+    else:
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO errores_app (fecha_hora, origen, mensaje, detalle) VALUES (?, ?, ?, ?)",
+                (fecha_hora, origen_norm, mensaje_limpio, detalle_limpio),
+            )
+            conn.commit()
+            error_id = int(cur.lastrowid) if cur.lastrowid is not None else None
+        finally:
+            conn.close()
+
+    return {
+        "id": error_id,
+        "fecha_hora": fecha_hora,
+        "origen": origen_norm,
+        "mensaje": mensaje_limpio,
+        "detalle": detalle_limpio,
+    }
+
+
+def _clave_antispam_error(origen: str, mensaje: str) -> Tuple[str, str]:
+    return (
+        normalizar_pregunta_cache(origen),
+        normalizar_pregunta_cache(mensaje)[:250],
+    )
+
+
+def enviar_alerta_telegram_error(
+    origen: str,
+    mensaje: str,
+    detalle: str = "",
+    fecha_hora: str = "",
+    error_id: Optional[int] = None,
+) -> Tuple[bool, bool]:
+    """
+    Envía alerta inmediata a Telegram ante un error, aplicando filtro anti-spam en memoria:
+    no repite la alerta del mismo error más de una vez cada 10 minutos.
+    Devuelve (telegram_notificado, omitida_por_antispam).
+    """
+    clave = _clave_antispam_error(origen, mensaje)
+    ahora = time.monotonic()
+
+    with _error_alert_lock:
+        expiradas = [
+            k for k, ts in _error_alert_last_sent.items()
+            if (ahora - ts) >= ERROR_ALERT_COOLDOWN_SECONDS
+        ]
+        for k in expiradas:
+            _error_alert_last_sent.pop(k, None)
+
+        ultimo = _error_alert_last_sent.get(clave)
+        if ultimo is not None and (ahora - ultimo) < ERROR_ALERT_COOLDOWN_SECONDS:
+            return False, True
+
+        bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+        if not bot_token or not chat_id:
+            return False, False
+
+        # Reservar ventana antes de enviar para evitar alertas duplicadas concurrentes
+        _error_alert_last_sent[clave] = ahora
+
+    ts_mostrar = fecha_hora or ahora_art_str()
+    lineas = [
+        f"🚨 Error en {str(origen or 'backend').upper()} - Paseo de Beneficios",
+        f"🕒 Fecha (ART): {ts_mostrar}",
+    ]
+    if error_id is not None:
+        lineas.append(f"🆔 Error ID: {error_id}")
+    lineas.append(f"❌ Mensaje: {str(mensaje or '').strip()[:500]}")
+    if detalle:
+        lineas.append(f"📋 Detalle:\n{str(detalle).strip()[:2000]}")
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    enviado = False
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "text": "\n".join(lineas)[:4000]},
+            timeout=10.0,
+        )
+        enviado = 200 <= resp.status_code < 300
+    except requests.RequestException:
+        enviado = False
+
+    if not enviado:
+        with _error_alert_lock:
+            if _error_alert_last_sent.get(clave) == ahora:
+                _error_alert_last_sent.pop(clave, None)
+
+    return enviado, False
+
+
+def registrar_metrica_uso(evento: str, detalle: str = "") -> dict:
+    """Guarda un evento anónimo de uso en metricas_uso con fecha_hora en hora ART."""
+    asegurar_tablas_monitoreo()
+    fecha_hora = ahora_art_str()
+    evento_limpio = str(evento or "").strip()[:120]
+    detalle_limpio = str(detalle or "").strip()[:2000]
+
+    if usar_turso():
+        resultados = turso_execute_pipeline([
+            (
+                "INSERT INTO metricas_uso (fecha_hora, evento, detalle) VALUES (?, ?, ?)",
+                (fecha_hora, evento_limpio, detalle_limpio),
+            ),
+            ("SELECT last_insert_rowid() AS id", ()),
+        ])
+        metrica_id = int(resultados[1][0]["id"]) if len(resultados) > 1 and resultados[1] else None
+    else:
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO metricas_uso (fecha_hora, evento, detalle) VALUES (?, ?, ?)",
+                (fecha_hora, evento_limpio, detalle_limpio),
+            )
+            conn.commit()
+            metrica_id = int(cur.lastrowid) if cur.lastrowid is not None else None
+        finally:
+            conn.close()
+
+    return {
+        "id": metrica_id,
+        "fecha_hora": fecha_hora,
+        "evento": evento_limpio,
+        "detalle": detalle_limpio,
+    }
+
+
+def _detectar_rubros_en_consulta(pregunta: str, items: Optional[List[dict]] = None) -> List[str]:
+    pregunta_norm = normalizar_texto(pregunta)
+    tokens = [
+        t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
+        if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
+    ]
+    rubros = []
+    vistos = set()
+    for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
+        if any(tok in sin_set for tok in tokens):
+            if rubro_nombre not in vistos:
+                vistos.add(rubro_nombre)
+                rubros.append(rubro_nombre)
+    if not rubros and items:
+        top_rubro = str(items[0].get("rubro") or "").strip()
+        if top_rubro:
+            rubros.append(top_rubro)
+    return rubros
+
+
+def _registrar_metrica_asistente(
+    pregunta: str,
+    bancos: Optional[List[str]] = None,
+    dia: Optional[str] = None,
+    monto: Optional[float] = None,
+    items: Optional[List[dict]] = None,
+    cached: bool = False,
+    fallback: bool = False,
+) -> None:
+    """Registra de forma anónima y best-effort cada uso del Asistente."""
+    try:
+        bancos_limpios = [b.strip() for b in (bancos or []) if b and b.strip()]
+        rubros = _detectar_rubros_en_consulta(pregunta, items=items)
+        detalle = json.dumps(
+            {
+                "consulta": pregunta.strip()[:200],
+                "bancos": bancos_limpios,
+                "rubros": rubros,
+                "dia": dia or "",
+                "con_monto": bool(monto and monto > 0),
+                "cached": cached,
+                "fallback": fallback,
+            },
+            ensure_ascii=False,
+        )
+        registrar_metrica_uso("consulta_asistente", detalle)
+    except Exception:
+        # El registro de métricas nunca debe interrumpir la respuesta al usuario.
+        pass
+
+
+def _normalizar_lista_valores(valor: Any) -> List[str]:
+    if valor is None:
+        return []
+    if isinstance(valor, list):
+        return [str(v).strip() for v in valor if str(v or "").strip()]
+    if isinstance(valor, str):
+        return [p.strip() for p in valor.split(",") if p.strip()]
+    return [str(valor).strip()] if str(valor).strip() else []
+
+
+def _sumar_contador_normalizado(
+    contador: Counter,
+    etiquetas: dict[str, str],
+    valor: str,
+) -> None:
+    limpio = re.sub(r"\s+", " ", str(valor or "")).strip()
+    if not limpio:
+        return
+    clave = normalizar_pregunta_cache(limpio)
+    if not clave:
+        return
+    contador[clave] += 1
+    if clave not in etiquetas:
+        etiquetas[clave] = limpio
+
+
+def obtener_resumen_metricas(dias: int = 7, limite_top: int = 10, limite_errores: int = 10) -> dict:
+    """
+    Devuelve resumen de bancos/rubros/consultas más usados en los últimos N días
+    y los últimos errores registrados en errores_app.
+    """
+    asegurar_tablas_monitoreo()
+    desde_art = (ahora_art() - timedelta(days=dias)).strftime("%Y-%m-%d %H:%M:%S")
+
+    sql_metricas = (
+        "SELECT id, fecha_hora, evento, detalle FROM metricas_uso "
+        "WHERE fecha_hora >= ? ORDER BY id DESC"
+    )
+    sql_errores = (
+        "SELECT id, fecha_hora, origen, mensaje, detalle FROM errores_app "
+        "ORDER BY id DESC LIMIT ?"
+    )
+
+    if usar_turso():
+        metricas_rows = turso_query(sql_metricas, (desde_art,))
+        errores_rows = turso_query(sql_errores, (limite_errores,))
+    else:
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            metricas_rows = [dict(r) for r in cur.execute(sql_metricas, (desde_art,)).fetchall()]
+            errores_rows = [dict(r) for r in cur.execute(sql_errores, (limite_errores,)).fetchall()]
+        finally:
+            conn.close()
+
+    eventos_por_tipo: Counter = Counter()
+    bancos_cnt: Counter = Counter()
+    bancos_lbl: dict[str, str] = {}
+    rubros_cnt: Counter = Counter()
+    rubros_lbl: dict[str, str] = {}
+    consultas_cnt: Counter = Counter()
+    consultas_lbl: dict[str, str] = {}
+
+    for row in metricas_rows:
+        evento = str(row.get("evento") or "").strip()
+        detalle_raw = str(row.get("detalle") or "").strip()
+        if evento:
+            eventos_por_tipo[evento] += 1
+
+        evento_norm = normalizar_texto(evento)
+        parsed: Optional[dict] = None
+        if detalle_raw.startswith("{"):
+            try:
+                obj = json.loads(detalle_raw)
+                if isinstance(obj, dict):
+                    parsed = obj
+            except ValueError:
+                parsed = None
+
+        if parsed is not None:
+            for k in ("bancos", "banco", "entidades", "entidad"):
+                for b in _normalizar_lista_valores(parsed.get(k)):
+                    _sumar_contador_normalizado(bancos_cnt, bancos_lbl, b)
+            for k in ("rubros", "rubro"):
+                for r in _normalizar_lista_valores(parsed.get(k)):
+                    _sumar_contador_normalizado(rubros_cnt, rubros_lbl, r)
+            consulta_txt = parsed.get("consulta") or parsed.get("pregunta")
+            if isinstance(consulta_txt, str) and consulta_txt.strip():
+                _sumar_contador_normalizado(consultas_cnt, consultas_lbl, consulta_txt)
+        elif detalle_raw:
+            if any(k in evento_norm for k in ("banco", "entidad")):
+                for b in _normalizar_lista_valores(detalle_raw):
+                    _sumar_contador_normalizado(bancos_cnt, bancos_lbl, b)
+            elif any(k in evento_norm for k in ("rubro", "categoria")):
+                for r in _normalizar_lista_valores(detalle_raw):
+                    _sumar_contador_normalizado(rubros_cnt, rubros_lbl, r)
+            elif any(k in evento_norm for k in ("consulta", "asistente", "busqueda")):
+                _sumar_contador_normalizado(consultas_cnt, consultas_lbl, detalle_raw)
+
+    return {
+        "ventana_dias": dias,
+        "desde_art": desde_art,
+        "generado_en": ahora_art_str(),
+        "total_eventos": len(metricas_rows),
+        "eventos_por_tipo": dict(eventos_por_tipo.most_common()),
+        "bancos_mas_usados": [
+            {"banco": bancos_lbl[k], "cantidad": cnt}
+            for k, cnt in bancos_cnt.most_common(limite_top)
+        ],
+        "rubros_mas_usados": [
+            {"rubro": rubros_lbl[k], "cantidad": cnt}
+            for k, cnt in rubros_cnt.most_common(limite_top)
+        ],
+        "consultas_mas_usadas": [
+            {"consulta": consultas_lbl[k], "cantidad": cnt}
+            for k, cnt in consultas_cnt.most_common(limite_top)
+        ],
+        "ultimos_errores": errores_rows,
+    }
 
 
 def asegurar_columnas_reportes() -> None:
@@ -1736,6 +2173,11 @@ def startup_asegurar_esquema():
         asegurar_columnas_reportes()
     except Exception:
         # Si Turso no responde durante el arranque, se reintentará al primer request.
+        pass
+    try:
+        asegurar_tablas_monitoreo()
+    except Exception:
+        # Si Turso no responde durante el arranque, se reintentará al primer uso.
         pass
 
 
@@ -2047,6 +2489,15 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
     respuesta_cacheada = _obtener_respuesta_cache_asistente(clave_cache)
     if respuesta_cacheada is not None:
         respuesta_cacheada["cached"] = True
+        filtros_cache = respuesta_cacheada.get("filtros_aplicados") or {}
+        _registrar_metrica_asistente(
+            pregunta=pregunta,
+            bancos=payload.bancos or filtros_cache.get("bancos"),
+            dia=filtros_cache.get("dia") or payload.dia,
+            monto=filtros_cache.get("monto") if filtros_cache.get("monto") is not None else payload.monto,
+            cached=True,
+            fallback=False,
+        )
         return respuesta_cacheada
 
     items, filtros = consultar_promos_para_asistente(
@@ -2101,7 +2552,85 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
     }
     if not fallback:
         _guardar_respuesta_cache_asistente(clave_cache, resultado)
+    _registrar_metrica_asistente(
+        pregunta=pregunta,
+        bancos=filtros["bancos"],
+        dia=filtros["dia"],
+        monto=filtros["monto"],
+        items=items,
+        cached=False,
+        fallback=fallback,
+    )
     return resultado
+
+
+@app.post("/errores/reportar")
+def reportar_error_app(payload: ErrorReporteIn):
+    mensaje = payload.mensaje.strip()
+    if not mensaje:
+        raise HTTPException(status_code=400, detail="El campo 'mensaje' no puede estar vacío.")
+
+    try:
+        registro = registrar_error_app(
+            origen=payload.origen,
+            mensaje=mensaje,
+            detalle=payload.detalle,
+        )
+    except (requests.RequestException, RuntimeError, ValueError, sqlite3.Error) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Error al guardar el reporte de error: {exc}",
+        )
+
+    telegram_notificado, omitida_antispam = enviar_alerta_telegram_error(
+        origen=registro["origen"],
+        mensaje=registro["mensaje"],
+        detalle=registro["detalle"],
+        fecha_hora=registro["fecha_hora"],
+        error_id=registro.get("id"),
+    )
+
+    return {
+        "ok": True,
+        "id": registro["id"],
+        "fecha_hora": registro["fecha_hora"],
+        "origen": registro["origen"],
+        "telegram_notificado": telegram_notificado,
+        "alerta_omitida_antispam": omitida_antispam,
+    }
+
+
+@app.post("/metricas/evento")
+def registrar_evento_metrica(payload: MetricaEventoIn):
+    evento = payload.evento.strip()
+    if not evento:
+        raise HTTPException(status_code=400, detail="El campo 'evento' no puede estar vacío.")
+
+    try:
+        registro = registrar_metrica_uso(evento=evento, detalle=payload.detalle)
+    except (requests.RequestException, RuntimeError, ValueError, sqlite3.Error) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Error al registrar la métrica de uso: {exc}",
+        )
+
+    return {
+        "ok": True,
+        "id": registro["id"],
+        "fecha_hora": registro["fecha_hora"],
+        "evento": registro["evento"],
+    }
+
+
+@app.get("/metricas/resumen")
+def consultar_resumen_metricas():
+    try:
+        return obtener_resumen_metricas(dias=7, limite_top=10, limite_errores=10)
+    except (requests.RequestException, RuntimeError, ValueError, sqlite3.Error) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Error al consultar el resumen de métricas: {exc}",
+        )
 
 
 @app.get("/app")
