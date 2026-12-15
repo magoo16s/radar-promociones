@@ -200,6 +200,42 @@ def fmt_pesos_ar(valor: float) -> str:
     return f"${int(round(valor)):,}".replace(",", ".")
 
 
+def fmt_pesos_ar_exacto(valor: float) -> str:
+    """Formatea pesos argentinos conservando centavos solo cuando son distintos de cero."""
+    redondeado = round(float(valor), 2)
+    if abs(redondeado - round(redondeado)) < 0.005:
+        return fmt_pesos_ar(redondeado)
+    entero, dec = f"{redondeado:,.2f}".split(".")
+    return f"${entero.replace(',', '.')},{dec}"
+
+
+def _parsear_numero_ar(texto_num: str) -> Optional[float]:
+    """Convierte importes escritos en formato argentino o estándar (ej. 110.000, 110.000,50, 150000)."""
+    s = str(texto_num or "").strip()
+    if not s:
+        return None
+    try:
+        if "." in s and "," in s:
+            if s.rfind(",") > s.rfind("."):
+                s = s.replace(".", "").replace(",", ".")
+            else:
+                s = s.replace(",", "")
+        elif "." in s:
+            partes = s.split(".")
+            if len(partes) > 2 or (len(partes) == 2 and len(partes[1]) == 3):
+                s = s.replace(".", "")
+        elif "," in s:
+            partes = s.split(",")
+            if len(partes) > 2 or (len(partes) == 2 and len(partes[1]) == 3):
+                s = s.replace(",", "")
+            else:
+                s = s.replace(",", ".")
+        val = float(s)
+        return round(val, 2) if val > 0 else None
+    except ValueError:
+        return None
+
+
 def detectar_dia_en_pregunta(pregunta_norm: str) -> Optional[str]:
     if re.search(r"\b(que dias?|cual dia|cuando conviene|cuando hay|toda la semana|todos los dias)\b", pregunta_norm):
         return ""
@@ -215,23 +251,444 @@ def detectar_dia_en_pregunta(pregunta_norm: str) -> Optional[str]:
 
 def detectar_monto_en_pregunta(pregunta: str) -> Optional[float]:
     texto = normalizar_texto(pregunta)
+
     m_mil = re.search(r"(?:\$\s*)?(\d+(?:[.,]\d+)?)\s*(mil|lucas?)\b", texto)
     if m_mil:
-        num = float(m_mil.group(1).replace(",", "."))
-        return round(num * 1000.0, 2)
+        num = _parsear_numero_ar(m_mil.group(1))
+        if num and num > 0:
+            return round(num * 1000.0, 2)
 
-    m_pesos = re.search(r"\$\s*(\d{1,3}(?:\.\d{3})+|\d{3,})", pregunta)
+    m_pesos = re.search(
+        r"\$\s*(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\s*%)",
+        pregunta,
+    )
     if not m_pesos:
-        m_pesos = re.search(r"\b(\d{1,3}(?:\.\d{3})+|\d{4,})\s*(?:pesos|ars)\b", texto)
+        m_pesos = re.search(
+            r"\b(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*(?:pesos|ars)\b",
+            texto,
+        )
     if m_pesos:
-        limpio = m_pesos.group(1).replace(".", "")
-        try:
-            val = float(limpio)
-            if val > 0:
-                return val
-        except ValueError:
-            return None
+        val = _parsear_numero_ar(m_pesos.group(1))
+        if val and val > 0:
+            return val
+
+    # Importes con separador de miles argentino sin signo $ (ej: 110.000 o 1.250.000)
+    m_miles = re.search(
+        r"(?<![a-zA-Z0-9])(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)(?!\s*%|[a-zA-Z0-9])",
+        pregunta,
+    )
+    if m_miles:
+        val = _parsear_numero_ar(m_miles.group(1))
+        if val and val > 0:
+            return val
+
+    # Importes numéricos sueltos de 4+ dígitos (ej: 150000, 110000), ignorando años (1900-2099)
+    for m_num in re.finditer(
+        r"(?<![a-zA-Z0-9])(\d{4,}(?:[.,]\d{1,2})?)(?!\s*%|[a-zA-Z0-9])",
+        pregunta,
+    ):
+        val = _parsear_numero_ar(m_num.group(1))
+        if val and val > 0 and not (1900 <= val <= 2099):
+            return val
+
     return None
+
+
+_COMERCIOS_GENERICOS_EXACTOS = {
+    "supermercados",
+    "restaurantes",
+    "cafeterias",
+    "farmacias",
+    "comercios",
+    "almacenes",
+    "carnicerias",
+    "ferias",
+    "librerias",
+    "shoppings",
+}
+_COMERCIOS_GENERICOS_SUBSTRINGS = ("adherid", "seleccionad", "todos", "locales")
+_TOKENS_GENERICOS_RUBRO = {
+    "super", "supermercado", "supermercados", "farmacia", "farmacias",
+    "perfumeria", "perfumerias", "restaurante", "restaurantes", "cafeteria",
+    "cafeterias", "combustible", "combustibles", "nafta", "carniceria",
+    "carnicerias", "feria", "ferias", "almacen", "almacenes", "shopping",
+    "shoppings", "libreria", "librerias", "electro", "electrodomesticos",
+    "hogar", "construccion", "deporte", "deportes", "calzado", "indumentaria",
+    "ropa", "cine", "cines", "barrio", "comercio", "comercios",
+}
+
+
+def _extraer_comercios_promo(comercio: str) -> Optional[set]:
+    """
+    Devuelve el conjunto normalizado de comercios específicos de una promo,
+    o None si la promo aplica de forma genérica dentro del rubro (o no especifica comercio).
+    """
+    limpio = re.sub(r"\([^)]*\)", "", str(comercio or "")).strip()
+    if not limpio:
+        return None
+
+    partes = [normalizar_texto(p) for p in limpio.split("/") if p and p.strip()]
+    if not partes:
+        return None
+
+    especificos = set()
+    for p in partes:
+        if p in _COMERCIOS_GENERICOS_EXACTOS or any(sub in p for sub in _COMERCIOS_GENERICOS_SUBSTRINGS):
+            return None
+        especificos.add(p)
+    return especificos or None
+
+
+def _interseccion_comercios(set_a: Optional[set], set_b: Optional[set]) -> Optional[set]:
+    """Calcula la intersección compatible entre dos conjuntos de comercios (None = genérico)."""
+    if set_a is None:
+        return set(set_b) if set_b is not None else None
+    if set_b is None:
+        return set(set_a)
+
+    comunes = set()
+    for a in set_a:
+        for b in set_b:
+            if a == b:
+                comunes.add(a)
+            elif re.search(rf"\b{re.escape(a)}\b", b):
+                comunes.add(a)
+            elif re.search(rf"\b{re.escape(b)}\b", a):
+                comunes.add(b)
+    return comunes
+
+
+def _formatear_etiqueta_entidad(entidad: str, segmento: str = "") -> str:
+    seg = str(segmento or "").strip()
+    if seg and normalizar_texto(seg) not in {"cartera general", "general", "todos"}:
+        return f"{entidad} ({seg})"
+    return entidad
+
+
+def formatear_division_optima_texto(division: dict, dia_ref: Optional[str] = None) -> str:
+    """Genera un resumen textual exacto y determinístico de la división óptima de pagos."""
+    if not division or division.get("cantidad_pagos", 0) == 0:
+        return ""
+
+    monto_total = division["monto_total"]
+    pagos = division["pagos"]
+    mejor_unica = division.get("mejor_promo_unica")
+    dia_txt = f" ({dia_ref})" if dia_ref else ""
+
+    lineas = [
+        f"Monto total de la compra{dia_txt}: {fmt_pesos_ar_exacto(monto_total)}",
+    ]
+
+    if mejor_unica:
+        ent_u = _formatear_etiqueta_entidad(mejor_unica["entidad"], mejor_unica.get("segmento", ""))
+        tope_u = (
+            fmt_pesos_ar_exacto(mejor_unica["tope_reintegro"])
+            if mejor_unica["tope_reintegro"] > 0
+            else "Sin tope fijo"
+        )
+        lineas.append(
+            f"- Pagando con 1 solo medio ({ent_u}, {mejor_unica['porcentaje']:g}% OFF, tope {tope_u}): "
+            f"ahorrás {fmt_pesos_ar_exacto(division['ahorro_un_solo_medio'])} "
+            f"y pagás {fmt_pesos_ar_exacto(division['neto_un_solo_medio'])}."
+        )
+
+    if division.get("conviene_dividir"):
+        lineas.append(
+            f"- Dividiendo el pago en {division['cantidad_pagos']} medios compatibles:"
+        )
+        for p in pagos:
+            ent_lbl = _formatear_etiqueta_entidad(p["entidad"], p.get("segmento", ""))
+            tope_lbl = (
+                fmt_pesos_ar_exacto(p["tope_reintegro"])
+                if p["tope_reintegro"] > 0
+                else "Sin tope fijo"
+            )
+            detalle_extra = []
+            if p.get("gasto_optimo"):
+                detalle_extra.append(f"gasto óptimo de tope: {fmt_pesos_ar_exacto(p['gasto_optimo'])}")
+            if p.get("excedente_sin_reintegro", 0) > 0:
+                detalle_extra.append(
+                    f"incluye {fmt_pesos_ar_exacto(p['excedente_sin_reintegro'])} por encima del tope sin reintegro adicional"
+                )
+            elif p.get("alcanza_tope"):
+                detalle_extra.append("exprime el tope al máximo")
+            else:
+                detalle_extra.append("no alcanza el tope")
+
+            pago_via = p.get("medio_pago") or ""
+            via_txt = f" [{pago_via}]" if pago_via and pago_via != "Según condiciones" else ""
+            nota_txt = f" ({'; '.join(detalle_extra)})" if detalle_extra else ""
+            lineas.append(
+                f"  Pago {p['orden']}: pagar {fmt_pesos_ar_exacto(p['monto_a_pagar'])} con {ent_lbl}{via_txt} "
+                f"({p['porcentaje']:g}% OFF, tope {tope_lbl}) -> reintegro {fmt_pesos_ar_exacto(p['reintegro'])}, "
+                f"neto {fmt_pesos_ar_exacto(p['neto_a_pagar'])}{nota_txt}."
+            )
+
+        lineas.append(
+            f"- Ahorro total dividiendo: {fmt_pesos_ar_exacto(division['ahorro_total_dividido'])} "
+            f"(neto total a pagar: {fmt_pesos_ar_exacto(division['neto_total_dividido'])})."
+        )
+        lineas.append(
+            f"- Dinero extra ahorrado por dividir el pago: {fmt_pesos_ar_exacto(division['ahorro_extra'])}."
+        )
+    else:
+        p0 = pagos[0]
+        ent_lbl = _formatear_etiqueta_entidad(p0["entidad"], p0.get("segmento", ""))
+        if p0.get("gasto_optimo") and monto_total <= p0["gasto_optimo"] + 0.01:
+            motivo = (
+                f"el monto no supera el gasto óptimo de {fmt_pesos_ar_exacto(p0['gasto_optimo'])} "
+                f"de la mejor promoción ({ent_lbl})"
+            )
+        else:
+            motivo = (
+                f"no hay otro medio compatible de distinta entidad que mejore el ahorro de {ent_lbl}"
+            )
+        lineas.append(
+            f"- No conviene dividir el pago: {motivo}. "
+            f"Conviene abonar todo con {ent_lbl} para ahorrar {fmt_pesos_ar_exacto(division['ahorro_un_solo_medio'])} "
+            f"(neto: {fmt_pesos_ar_exacto(division['neto_un_solo_medio'])})."
+        )
+
+    return "\n".join(lineas)
+
+
+def calcular_division_optima(monto: float, promos: list, max_pagos: int = 3) -> dict:
+    """
+    Calcula la división óptima de pagos (hasta max_pagos=3 medios de distinta entidad/billetera)
+    ordenando las promociones aplicables de mayor a menor porcentaje de descuento y exprimiendo
+    el tope de cada una (gasto_optimo = tope / (porcentaje / 100)).
+    Compara el ahorro total dividiendo vs pagar con 1 solo medio.
+    """
+    monto_total = round(float(monto or 0.0), 2)
+    vacio = {
+        "monto_total": max(monto_total, 0.0),
+        "conviene_dividir": False,
+        "cantidad_pagos": 0,
+        "pagos": [],
+        "ahorro_total_dividido": 0.0,
+        "neto_total_dividido": max(monto_total, 0.0),
+        "ahorro_un_solo_medio": 0.0,
+        "neto_un_solo_medio": max(monto_total, 0.0),
+        "mejor_promo_unica": None,
+        "ahorro_extra": 0.0,
+        "saldo_sin_descuento": max(monto_total, 0.0),
+        "comercios_compatibles": [],
+        "resumen_texto": "",
+    }
+    if monto_total <= 0 or not promos or max_pagos <= 0:
+        return vacio
+
+    candidatas = []
+    for p in promos:
+        if not isinstance(p, dict):
+            continue
+        porcentaje = float(p.get("porcentaje") or 0.0)
+        if porcentaje <= 0:
+            continue
+        tope_raw = p.get("tope_reintegro") if p.get("tope_reintegro") is not None else p.get("tope", 0.0)
+        tope = max(float(tope_raw or 0.0), 0.0)
+        sin_tope = tope <= 0.0
+        gasto_optimo = None if sin_tope else round(tope / (porcentaje / 100.0), 2)
+        ahorro_unico, neto_unico = calcular_ahorro(porcentaje, tope, monto_total)
+
+        entidad = str(p.get("entidad") or "Sin especificar").strip() or "Sin especificar"
+        comercio = str(p.get("comercio") or "").strip()
+        rubro = str(p.get("rubro") or "").strip()
+        medio_pago = str(p.get("rail_pago") or p.get("medio_pago") or "Según condiciones").strip()
+        segmento = str(p.get("segmento") or "").strip()
+        dias_semana = str(p.get("dias_semana") or "").strip()
+
+        candidatas.append({
+            "promo_id": p.get("id"),
+            "entidad": entidad,
+            "entidad_key": normalizar_texto(entidad),
+            "segmento": segmento,
+            "comercio": comercio,
+            "comercios_set": _extraer_comercios_promo(comercio),
+            "rubro": rubro,
+            "rubro_key": normalizar_texto(rubro),
+            "medio_pago": medio_pago,
+            "dias_semana": dias_semana,
+            "porcentaje": round(porcentaje, 2),
+            "tope": round(tope, 2),
+            "sin_tope": sin_tope,
+            "gasto_optimo": gasto_optimo,
+            "ahorro_unico": ahorro_unico,
+            "neto_unico": neto_unico,
+        })
+
+    if not candidatas:
+        return vacio
+
+    # Ordenar promociones aplicables de mayor a menor porcentaje de descuento
+    ordenadas = sorted(
+        candidatas,
+        key=lambda c: (c["porcentaje"], float("inf") if c["sin_tope"] else c["tope"], c["ahorro_unico"]),
+        reverse=True,
+    )
+
+    # Seleccionar hasta max_pagos promociones compatibles (distinta entidad/billetera y comercio/rubro compatible)
+    seleccionadas = []
+    entidades_usadas = set()
+    rubro_base = ""
+    comercios_comunes = None
+
+    for c in ordenadas:
+        if c["entidad_key"] in entidades_usadas:
+            continue
+        if seleccionadas:
+            if rubro_base and c["rubro_key"] and c["rubro_key"] != rubro_base:
+                continue
+            nueva_inter = _interseccion_comercios(comercios_comunes, c["comercios_set"])
+            if nueva_inter is not None and len(nueva_inter) == 0:
+                continue
+            comercios_comunes = nueva_inter
+        else:
+            rubro_base = c["rubro_key"]
+            comercios_comunes = set(c["comercios_set"]) if c["comercios_set"] is not None else None
+
+        entidades_usadas.add(c["entidad_key"])
+        seleccionadas.append(c)
+        if len(seleccionadas) >= max_pagos:
+            break
+
+    # Mejor opción pagando el 100% con 1 solo medio dentro del mismo rubro/ámbito compatible
+    candidatas_comparacion = [
+        c for c in candidatas
+        if not rubro_base or not c["rubro_key"] or c["rubro_key"] == rubro_base
+    ] or candidatas
+    mejor_unica_raw = max(
+        candidatas_comparacion,
+        key=lambda c: (c["ahorro_unico"], c["porcentaje"], float("inf") if c["sin_tope"] else c["tope"]),
+    )
+    ahorro_un_solo_medio = mejor_unica_raw["ahorro_unico"]
+    neto_un_solo_medio = mejor_unica_raw["neto_unico"]
+    mejor_promo_unica = {
+        "promo_id": mejor_unica_raw["promo_id"],
+        "entidad": mejor_unica_raw["entidad"],
+        "segmento": mejor_unica_raw["segmento"],
+        "comercio": mejor_unica_raw["comercio"],
+        "rubro": mejor_unica_raw["rubro"],
+        "medio_pago": mejor_unica_raw["medio_pago"],
+        "dias_semana": mejor_unica_raw["dias_semana"],
+        "porcentaje": mejor_unica_raw["porcentaje"],
+        "tope_reintegro": mejor_unica_raw["tope"],
+        "gasto_optimo": mejor_unica_raw["gasto_optimo"],
+        "reintegro": ahorro_un_solo_medio,
+        "neto_a_pagar": neto_un_solo_medio,
+    }
+
+    pagos = []
+    saldo_restante = monto_total
+    saldo_sin_descuento = 0.0
+
+    for idx, c in enumerate(seleccionadas):
+        if saldo_restante <= 0.01:
+            break
+
+        es_ultima = idx == len(seleccionadas) - 1
+        gasto_optimo = c["gasto_optimo"]
+
+        if gasto_optimo is None:
+            monto_pago = round(saldo_restante, 2)
+            excedente = 0.0
+        elif saldo_restante <= gasto_optimo + 0.01:
+            monto_pago = round(saldo_restante, 2)
+            excedente = 0.0
+        elif es_ultima:
+            monto_pago = round(saldo_restante, 2)
+            excedente = round(max(monto_pago - gasto_optimo, 0.0), 2)
+            saldo_sin_descuento = round(saldo_sin_descuento + excedente, 2)
+        else:
+            monto_pago = round(gasto_optimo, 2)
+            excedente = 0.0
+
+        reintegro, neto_parte = calcular_ahorro(c["porcentaje"], c["tope"], monto_pago)
+        alcanza_tope = bool(c["tope"] > 0 and reintegro >= c["tope"] - 0.01)
+
+        pagos.append({
+            "orden": len(pagos) + 1,
+            "promo_id": c["promo_id"],
+            "entidad": c["entidad"],
+            "segmento": c["segmento"],
+            "comercio": c["comercio"],
+            "rubro": c["rubro"],
+            "medio_pago": c["medio_pago"],
+            "dias_semana": c["dias_semana"],
+            "porcentaje": c["porcentaje"],
+            "tope_reintegro": c["tope"],
+            "gasto_optimo": gasto_optimo,
+            "monto_a_pagar": monto_pago,
+            "reintegro": reintegro,
+            "neto_a_pagar": neto_parte,
+            "alcanza_tope": alcanza_tope,
+            "excedente_sin_reintegro": excedente,
+        })
+        saldo_restante = round(saldo_restante - monto_pago, 2)
+
+    ahorro_total_dividido = round(sum(p["reintegro"] for p in pagos), 2)
+
+    if len(pagos) > 1 and ahorro_total_dividido > ahorro_un_solo_medio + 0.009:
+        conviene_dividir = True
+        ahorro_extra = round(ahorro_total_dividido - ahorro_un_solo_medio, 2)
+        neto_total_dividido = round(max(monto_total - ahorro_total_dividido, 0.0), 2)
+    else:
+        conviene_dividir = False
+        ahorro_extra = 0.0
+        # Si un solo pago logra igual o mayor ahorro, devolver directamente la mejor opción única
+        gasto_opt_u = mejor_unica_raw["gasto_optimo"]
+        excedente_u = (
+            round(max(monto_total - gasto_opt_u, 0.0), 2)
+            if gasto_opt_u is not None and monto_total > gasto_opt_u
+            else 0.0
+        )
+        alcanza_tope_u = bool(
+            mejor_unica_raw["tope"] > 0 and ahorro_un_solo_medio >= mejor_unica_raw["tope"] - 0.01
+        )
+        pagos = [{
+            "orden": 1,
+            "promo_id": mejor_unica_raw["promo_id"],
+            "entidad": mejor_unica_raw["entidad"],
+            "segmento": mejor_unica_raw["segmento"],
+            "comercio": mejor_unica_raw["comercio"],
+            "rubro": mejor_unica_raw["rubro"],
+            "medio_pago": mejor_unica_raw["medio_pago"],
+            "dias_semana": mejor_unica_raw["dias_semana"],
+            "porcentaje": mejor_unica_raw["porcentaje"],
+            "tope_reintegro": mejor_unica_raw["tope"],
+            "gasto_optimo": gasto_opt_u,
+            "monto_a_pagar": monto_total,
+            "reintegro": ahorro_un_solo_medio,
+            "neto_a_pagar": neto_un_solo_medio,
+            "alcanza_tope": alcanza_tope_u,
+            "excedente_sin_reintegro": excedente_u,
+        }]
+        ahorro_total_dividido = ahorro_un_solo_medio
+        neto_total_dividido = neto_un_solo_medio
+        saldo_sin_descuento = excedente_u
+        comercios_comunes = (
+            set(mejor_unica_raw["comercios_set"])
+            if mejor_unica_raw["comercios_set"] is not None
+            else None
+        )
+
+    resultado = {
+        "monto_total": monto_total,
+        "conviene_dividir": conviene_dividir,
+        "cantidad_pagos": len(pagos),
+        "pagos": pagos,
+        "ahorro_total_dividido": ahorro_total_dividido,
+        "neto_total_dividido": neto_total_dividido,
+        "ahorro_un_solo_medio": ahorro_un_solo_medio,
+        "neto_un_solo_medio": neto_un_solo_medio,
+        "mejor_promo_unica": mejor_promo_unica,
+        "ahorro_extra": ahorro_extra,
+        "saldo_sin_descuento": saldo_sin_descuento,
+        "comercios_compatibles": sorted(c.title() for c in comercios_comunes) if comercios_comunes else [],
+        "resumen_texto": "",
+    }
+    resultado["resumen_texto"] = formatear_division_optima_texto(resultado)
+    return resultado
 
 
 def consultar_promos_para_asistente(
@@ -363,12 +820,76 @@ def consultar_promos_para_asistente(
             ids_incluidos.add(item["id"])
             items_finales.append(item)
 
+    division_optima = None
+    if monto_efectivo is not None and monto_efectivo > 0:
+        puntuadas_dia = [(sc, it) for sc, it in puntuadas if it.get("aplica_dia_referencia")]
+
+        tokens_entidades = set()
+        for ent_key in URLS_OFICIALES_ENTIDAD:
+            tokens_entidades.update(re.findall(r"[a-z0-9]+", ent_key))
+        for it in filtradas:
+            tokens_entidades.update(re.findall(r"[a-z0-9]+", normalizar_texto(it.get("entidad", ""))))
+
+        tokens_comercio = [
+            t for t in tokens
+            if t not in _TOKENS_GENERICOS_RUBRO and t not in tokens_entidades
+        ]
+
+        con_comercio_dia = []
+        if tokens_comercio:
+            for _, it in puntuadas_dia:
+                com_n = normalizar_texto(it.get("comercio", ""))
+                if any(tok in com_n for tok in tokens_comercio):
+                    con_comercio_dia.append(it)
+
+        if con_comercio_dia:
+            promos_para_division = con_comercio_dia
+        elif rubros_objetivo:
+            por_rubro_dia = [
+                it for _, it in puntuadas_dia
+                if normalizar_texto(it.get("rubro", "")) in rubros_objetivo
+            ]
+            promos_para_division = por_rubro_dia if por_rubro_dia else [it for _, it in puntuadas_dia]
+        else:
+            con_match_dia = [it for sc, it in puntuadas_dia if sc > 0]
+            promos_para_division = con_match_dia if con_match_dia else [it for _, it in puntuadas_dia]
+
+        if not promos_para_division and tokens_comercio:
+            promos_para_division = [
+                it for it in filtradas
+                if _coincide_dia_promo(str(it.get("dias_semana") or ""), dia_referencia) > 0
+                and any(tok in normalizar_texto(it.get("comercio", "")) for tok in tokens_comercio)
+            ]
+
+        division_optima = calcular_division_optima(monto_efectivo, promos_para_division)
+        division_optima["dia_aplicado"] = dia_referencia
+        if division_optima["cantidad_pagos"] > 0:
+            division_optima["resumen_texto"] = formatear_division_optima_texto(
+                division_optima, dia_ref=dia_referencia
+            )
+
+        ids_division = {
+            p["promo_id"]
+            for p in division_optima.get("pagos", [])
+            if p.get("promo_id") is not None
+        }
+        mejor_u = division_optima.get("mejor_promo_unica")
+        if mejor_u and mejor_u.get("promo_id") is not None:
+            ids_division.add(mejor_u["promo_id"])
+        if ids_division:
+            por_id = {it["id"]: it for it in filtradas if "id" in it}
+            for pid in ids_division:
+                if pid not in ids_incluidos and pid in por_id:
+                    ids_incluidos.add(pid)
+                    items_finales.append(por_id[pid])
+
     return items_finales, {
         "bancos": bancos_limpios,
         "dia": dia_referencia,
         "dia_hoy": dia_hoy,
         "monto": monto_efectivo,
         "total_disponibles": len(filtradas),
+        "division_optima": division_optima,
     }
 
 
@@ -378,7 +899,7 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
     dia_hoy = filtros.get("dia_hoy") or dia_ref
     monto = filtros["monto"]
     monto_txt = (
-        fmt_pesos_ar(monto)
+        fmt_pesos_ar_exacto(monto)
         if monto and monto > 0
         else "No especificado (no asumir ni inventar un monto de compra)"
     )
@@ -420,7 +941,7 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
         ]
         if tope > 0 and porcentaje > 0:
             gasto_max_tope = round(tope / (porcentaje / 100.0), 2)
-            partes.append(f"Gasto máx. para aprovechar el tope: {fmt_pesos_ar(gasto_max_tope)}")
+            partes.append(f"Gasto máx. para aprovechar el tope: {fmt_pesos_ar_exacto(gasto_max_tope)}")
         programa = (p.get("programa_loyalty") or "").strip()
         if programa and programa != "Descuento Directo":
             partes.append(f"Programa: {programa}")
@@ -439,12 +960,27 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
             else:
                 nota_tope = "sin tope fijo"
             partes.append(
-                f"Cálculo para {fmt_pesos_ar(monto)}: ahorrás {fmt_pesos_ar(p['ahorro_simulado'])}, "
-                f"pagás {fmt_pesos_ar(p['neto_simulado'])} ({nota_tope})"
+                f"Cálculo para {fmt_pesos_ar_exacto(monto)}: ahorrás {fmt_pesos_ar_exacto(p['ahorro_simulado'])}, "
+                f"pagás {fmt_pesos_ar_exacto(p['neto_simulado'])} ({nota_tope})"
             )
         lineas.append("- " + " | ".join(partes))
 
-    return encabezado + "\n".join(lineas)
+    bloque_division = ""
+    division = filtros.get("division_optima")
+    if division and monto and monto > 0:
+        if division.get("cantidad_pagos", 0) > 0 and division.get("resumen_texto"):
+            bloque_division = (
+                "\n\nCALCULO EXACTO DE DIVISION OPTIMA DE PAGOS PARA EL DIA DE REFERENCIA "
+                "(RESULTADO VERIFICADO EN PYTHON — USAR ESTOS NUMEROS EXACTOS SIN RECALCULAR NI INVENTAR CUENTAS):\n"
+                + division["resumen_texto"]
+            )
+        else:
+            bloque_division = (
+                f"\n\nCALCULO EXACTO DE DIVISION OPTIMA DE PAGOS PARA EL DIA DE REFERENCIA ({dia_ref}):\n"
+                f"No hay promociones vigentes compatibles para {dia_ref} con los filtros aplicados."
+            )
+
+    return encabezado + "\n".join(lineas) + bloque_division
 
 
 SYSTEM_PROMPT_ASISTENTE = (
@@ -460,9 +996,11 @@ SYSTEM_PROMPT_ASISTENTE = (
     "Si NO indicó un monto, compará por porcentaje de descuento, tope de reintegro y gasto máximo para aprovechar el tope.\n"
     "4. Si el día de referencia ya es el mejor día de la semana, confirmalo y destacá por qué conviene aprovecharlo.\n"
     "5. Si no hay promociones que coincidan con lo pedido, decilo con total honestidad y sugerí agregar más bancos en 'Mis Bancos'.\n"
-    "6. Manejo del monto de compra:\n"
+    "6. Manejo del monto de compra y división óptima de pagos:\n"
     "   - Si el usuario NO especifica un monto (ni en el campo de monto ni en el texto de su pregunta), mostrá todas las promociones relevantes indicando el porcentaje de descuento, el tope de reintegro y el gasto máximo para aprovechar el tope (si tiene tope fijo). JAMÁS inventes ni asumas un monto de compra (como $25.000 u otro importe de ejemplo).\n"
-    "   - Solo calculá el ahorro exacto en pesos y el neto a pagar si el usuario indica un monto explícitamente: ahorro = min(monto * porcentaje / 100, tope) cuando hay tope > 0; neto = monto - ahorro. Mostrá los importes en pesos argentinos (ej. $7.500) e indicá solo si realmente alcanza el tope.\n"
+    "   - Cuando figure el bloque CALCULO EXACTO DE DIVISION OPTIMA DE PAGOS PARA EL DIA DE REFERENCIA, usá EXCLUSIVAMENTE esos importes, reintegros, totales y ahorro extra exactos: JAMÁS recalcules ni inventes cifras distintas.\n"
+    "   - Si ese bloque indica que conviene dividir el pago, detallá exactamente cuánto pagar con cada tarjeta/billetera, qué reintegro genera cada parte, cuánto ahorrás en total dividiendo versus pagando con 1 solo medio y cuánto dinero extra ahorrás dividiendo.\n"
+    "   - Si indica que no conviene dividir, explicá brevemente por qué usando esos números exactos.\n"
     "7. Mencioná de forma breve el día de vigencia, cómo pagar (por ejemplo QR MODO o tarjeta) y exclusiones críticas si corresponden.\n"
     "8. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
 )
@@ -496,7 +1034,7 @@ def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt,
                     temperature=0.2,
-                    max_output_tokens=700,
+                    max_output_tokens=900,
                 ),
             )
             texto = (resp.text or "").strip()
@@ -531,7 +1069,7 @@ def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]
             client = anthropic.Anthropic(api_key=api_key)
             resp = client.messages.create(
                 model=model_name,
-                max_tokens=700,
+                max_tokens=900,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}],
             )
@@ -1238,6 +1776,32 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
     return {"total": len(combos), "items": combos[:10]}
 
 
+def _asegurar_division_en_respuesta(respuesta: str, division_optima: Optional[dict]) -> str:
+    """
+    Garantiza que, cuando conviene dividir el pago, la respuesta textual incluya
+    los números exactos calculados en Python (sin depender de que la IA no los omita).
+    """
+    if not division_optima or not division_optima.get("conviene_dividir"):
+        return respuesta
+    resumen = (division_optima.get("resumen_texto") or "").strip()
+    if not resumen:
+        return respuesta
+
+    ahorro_div = division_optima["ahorro_total_dividido"]
+    ahorro_extra = division_optima["ahorro_extra"]
+    contiene_total = (
+        fmt_pesos_ar_exacto(ahorro_div) in respuesta
+        or fmt_pesos_ar(ahorro_div) in respuesta
+    )
+    contiene_extra = (
+        fmt_pesos_ar_exacto(ahorro_extra) in respuesta
+        or fmt_pesos_ar(ahorro_extra) in respuesta
+    )
+    if contiene_total and contiene_extra:
+        return respuesta
+    return f"{respuesta}\n\nDesglose exacto de división óptima de pagos:\n{resumen}"
+
+
 @app.post("/asistente")
 def consultar_asistente(payload: AsistenteIn):
     pregunta = payload.pregunta.strip()
@@ -1250,10 +1814,12 @@ def consultar_asistente(payload: AsistenteIn):
         dia=payload.dia,
         monto=payload.monto,
     )
+    division_optima = filtros.get("division_optima")
     contexto = armar_contexto_promos(items, filtros)
     user_prompt = f"{contexto}\n\nPREGUNTA DEL USUARIO:\n{pregunta}"
 
     respuesta, provider = llamar_proveedor_ia(SYSTEM_PROMPT_ASISTENTE, user_prompt)
+    respuesta = _asegurar_division_en_respuesta(respuesta, division_optima)
     return {
         "respuesta": respuesta,
         "provider": provider,
@@ -1263,6 +1829,7 @@ def consultar_asistente(payload: AsistenteIn):
             "dia": filtros["dia"],
             "monto": filtros["monto"],
         },
+        "division_optima": division_optima,
     }
 
 
