@@ -1,3 +1,4 @@
+import argparse
 import base64
 import calendar
 import json
@@ -43,6 +44,11 @@ FEEDS_OFICIALES = [
 ]
 
 BILLETERAS = {"modo", "mercado pago", "cuenta dni", "personal pay", "uala", "naranja x", "buepp"}
+ENTIDADES_MEDIODIA = {"modo", "mercado pago", "cuenta dni"}
+PATRON_COMBUSTIBLES_MEDIODIA = re.compile(
+    r"\b(?:combustibles?|estacion(?:es)? de servicio|nafta|ypf|shell|axion(?:\s+energy)?|puma(?:\s+energy)?|gulf|dapsa|refinor)\b",
+    flags=re.I,
+)
 
 DIAS_MAP = {
     "monday": "Lunes", "lunes": "Lunes",
@@ -669,6 +675,36 @@ def enviar_notificacion_telegram(mensaje: str) -> bool:
         return False
 
 
+def _es_texto_combustible(texto: str) -> bool:
+    return bool(PATRON_COMBUSTIBLES_MEDIODIA.search(normalizar_clave(texto)))
+
+
+def _es_feed_mediodia(feed: dict) -> bool:
+    """Devuelve True si el feed corresponde a billeteras objetivo o combustibles/estaciones de servicio."""
+    entidad = normalizar_clave(str(feed.get("entidad") or ""))
+    if entidad in ENTIDADES_MEDIODIA:
+        return True
+    rubro = normalizar_clave(str(feed.get("rubro") or ""))
+    if rubro == "combustibles":
+        return True
+    texto_feed = " ".join(
+        str(feed.get(k) or "") for k in ("entidad", "nombre", "url", "rubro")
+    )
+    return _es_texto_combustible(texto_feed)
+
+
+def _es_promo_mediodia(promo: dict) -> bool:
+    """Devuelve True si una promo corresponde a billeteras objetivo o combustibles/estaciones de servicio."""
+    entidad = normalizar_clave(str(promo.get("entidad") or ""))
+    if entidad in ENTIDADES_MEDIODIA:
+        return True
+    rubro = normalizar_clave(str(promo.get("rubro") or ""))
+    if rubro == "combustibles":
+        return True
+    comercio = str(promo.get("comercio") or "")
+    return _es_texto_combustible(comercio)
+
+
 def _formatear_mensaje_telegram(
     ahora_str: str,
     total_activas: Optional[int],
@@ -677,20 +713,24 @@ def _formatear_mensaje_telegram(
     actualizadas: int = 0,
     insertadas: int = 0,
     error_critico: Optional[str] = None,
+    mediodia: bool = False,
 ) -> str:
+    prefijo = "[Corrida Mediodía] " if mediodia else ""
     if error_critico:
-        titulo = "🚨 ERROR CRÍTICO - Actualización Promos Turso"
+        titulo = f"🚨 {prefijo}ERROR CRÍTICO - Actualización Promos Turso"
     elif fuentes_protegidas or estado_cache.startswith("Falló"):
-        titulo = "⚠️ Actualización Promos Turso (con advertencias)"
+        titulo = f"⚠️ {prefijo}Actualización Promos Turso (con advertencias)"
     else:
-        titulo = "✅ Actualización Promos Turso completada"
+        titulo = f"✅ {prefijo}Actualización Promos Turso completada"
 
     total_str = str(total_activas) if total_activas is not None else "No disponible"
     lineas = [
         titulo,
         f"🕒 Fecha: {ahora_str} ART",
-        f"📊 Promos activas en Turso: {total_str}",
     ]
+    if mediodia:
+        lineas.append("🎯 Alcance: Billeteras virtuales (MODO, Mercado Pago, Cuenta DNI) y Combustibles")
+    lineas.append(f"📊 Promos activas en Turso: {total_str}")
     if not error_critico:
         lineas.append(f"🔄 Cambios aplicados: {actualizadas} actualizadas · {insertadas} nuevas")
     lineas.append(f"🧹 Caché Render: {estado_cache}")
@@ -713,13 +753,20 @@ def ejecutar_actualizacion_turso(
     turso_url: str,
     turso_token: str,
     cache_clear_url: str = RENDER_CACHE_CLEAR_URL_DEFAULT,
+    mediodia: bool = False,
 ) -> dict:
     pipeline_url = _turso_pipeline_url(turso_url)
     hoy = datetime.now(TZ_AR)
     hoy_iso = hoy.strftime("%Y-%m-%d")
     ahora_str = hoy.strftime("%d/%m/%Y %H:%M")
 
-    print(f"[{ahora_str} ART] Iniciando actualización diaria en Turso ({pipeline_url})...")
+    modo_label = "[Corrida Mediodía] " if mediodia else ""
+    print(f"[{ahora_str} ART] {modo_label}Iniciando actualización en Turso ({pipeline_url})...")
+
+    feeds_activos = [f for f in FEEDS_OFICIALES if _es_feed_mediodia(f)] if mediodia else list(FEEDS_OFICIALES)
+    if mediodia:
+        nombres_feeds = ", ".join(f["nombre"] for f in feeds_activos) or "ninguno"
+        print(f"[INFO] Modo --mediodia activo · Feeds seleccionados ({len(feeds_activos)}/{len(FEEDS_OFICIALES)}): {nombres_feeds}")
 
     total_vigentes_conocido: Optional[int] = None
     fuentes_protegidas: List[str] = []
@@ -784,7 +831,7 @@ def ejecutar_actualizacion_turso(
         candidatas: List[dict] = []
         logs: List[str] = []
 
-        # 3a. Fuente MODO (Flight stream)
+        # 3a. Fuente MODO (Flight stream — aplica en corrida completa y en --mediodia)
         error_modo = ""
         promos_modo: List[dict] = []
         fuente_modo = ""
@@ -805,8 +852,16 @@ def ejecutar_actualizacion_turso(
             error_scraping=error_modo,
         )
         if modo_valido:
-            candidatas.extend(promos_modo_vigentes)
-            logs.append(f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo_vigentes)} detectadas")
+            if mediodia:
+                promos_modo_aplicables = [p for p in promos_modo_vigentes if _es_promo_mediodia(p)]
+                candidatas.extend(promos_modo_aplicables)
+                logs.append(
+                    f"MODO Sync ({fuente_modo or 'sin respuesta'}): "
+                    f"{len(promos_modo_aplicables)}/{len(promos_modo_vigentes)} seleccionadas (mediodía)"
+                )
+            else:
+                candidatas.extend(promos_modo_vigentes)
+                logs.append(f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo_vigentes)} detectadas")
         else:
             assert adv_modo is not None
             fuentes_protegidas.append(adv_modo)
@@ -817,7 +872,7 @@ def ejecutar_actualizacion_turso(
         ok_count = 0
         gemini_extraidas = 0
 
-        for feed in FEEDS_OFICIALES:
+        for feed in feeds_activos:
             prev_entidad = conteos_por_entidad.get(normalizar_clave(feed["entidad"]), 0)
             ok, msg, texto_limpio = consultar_portal_oficial(feed)
             if ok:
@@ -842,9 +897,12 @@ def ejecutar_actualizacion_turso(
                     error_scraping=error_gemini,
                 )
                 if fuente_valida:
-                    gemini_extraidas += len(extraidas)
-                    candidatas.extend(extraidas)
-                    msg = f"{msg} · Gemini: {len(extraidas)} promos"
+                    extraidas_aplicables = (
+                        [p for p in extraidas if _es_promo_mediodia(p)] if mediodia else extraidas
+                    )
+                    gemini_extraidas += len(extraidas_aplicables)
+                    candidatas.extend(extraidas_aplicables)
+                    msg = f"{msg} · Gemini: {len(extraidas_aplicables)} promos"
                 else:
                     assert adv_feed is not None
                     fuentes_protegidas.append(adv_feed)
@@ -1011,6 +1069,7 @@ def ejecutar_actualizacion_turso(
         total_vigentes_conocido = total_vigentes
 
         detalle_log = " | ".join(logs)
+        origen_log = "GitHub Actions (Turso · Mediodía)" if mediodia else "GitHub Actions (Turso)"
         turso_execute_pipeline(
             pipeline_url,
             turso_token,
@@ -1019,21 +1078,21 @@ def ejecutar_actualizacion_turso(
                 (
                     "INSERT INTO metadata_actualizacion (fecha_hora, fuentes_ok, fuentes_total, detalle_log) "
                     "VALUES (?, ?, ?, ?)",
-                    (ahora_str, ok_count, len(FEEDS_OFICIALES), detalle_log),
+                    (ahora_str, ok_count, len(feeds_activos), detalle_log),
                 ),
                 (
                     "INSERT INTO log_actualizaciones (fecha_hora, origen, fuentes_ok, promos_activas, promos_dadas_baja, detalle) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
-                    (ahora_str, "GitHub Actions (Turso)", ok_count, total_vigentes, total_vencidas, detalle_log),
+                    (ahora_str, origen_log, ok_count, total_vigentes, total_vencidas, detalle_log),
                 ),
                 ("COMMIT", ()),
             ],
         )
 
         print(
-            f"[OK] Turso actualizado ({ahora_str} ART) · "
+            f"[OK] {modo_label}Turso actualizado ({ahora_str} ART) · "
             f"Actualizadas: {actualizadas} | Nuevas: {insertadas} | Alertas: {alertas_actualizadas} | "
-            f"Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | Portales OK: {ok_count}/{len(FEEDS_OFICIALES)} | "
+            f"Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | Portales OK: {ok_count}/{len(feeds_activos)} | "
             f"Fuentes protegidas: {len(fuentes_protegidas)}"
         )
 
@@ -1053,37 +1112,56 @@ def ejecutar_actualizacion_turso(
             estado_cache=estado_cache,
             actualizadas=actualizadas,
             insertadas=insertadas,
+            mediodia=mediodia,
         )
         telegram_ok = enviar_notificacion_telegram(mensaje_telegram)
 
         return {
             "fecha_hora": ahora_str,
+            "mediodia": mediodia,
             "actualizadas": actualizadas,
             "insertadas": insertadas,
             "alertas_actualizadas": alertas_actualizadas,
             "gemini_extraidas": gemini_extraidas,
             "total_vigentes": total_vigentes,
             "fuentes_ok": ok_count,
-            "fuentes_total": len(FEEDS_OFICIALES),
+            "fuentes_total": len(feeds_activos),
             "fuentes_protegidas": fuentes_protegidas,
             "cache_cleared": cache_ok,
             "telegram_enviado": telegram_ok,
         }
     except Exception as exc:
         error_msg = f"{type(exc).__name__}: {exc}"
-        print(f"[ERROR] Excepción crítica durante actualización en Turso: {error_msg}", file=sys.stderr)
+        print(f"[ERROR] {modo_label}Excepción crítica durante actualización en Turso: {error_msg}", file=sys.stderr)
         mensaje_error = _formatear_mensaje_telegram(
             ahora_str=ahora_str,
             total_activas=total_vigentes_conocido,
             fuentes_protegidas=fuentes_protegidas,
             estado_cache=estado_cache,
             error_critico=error_msg,
+            mediodia=mediodia,
         )
         enviar_notificacion_telegram(mensaje_error)
         raise
 
 
-def main() -> int:
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Actualiza promociones bancarias y de billeteras en Turso."
+    )
+    parser.add_argument(
+        "--mediodia",
+        action="store_true",
+        help=(
+            "Filtra la corrida para procesar únicamente fuentes y entidades vinculadas a "
+            "billeteras virtuales (MODO, Mercado Pago, Cuenta DNI) y combustibles/estaciones de servicio."
+        ),
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = parse_args(argv)
     turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
     turso_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
     cache_clear_url = os.getenv("RENDER_CACHE_CLEAR_URL", RENDER_CACHE_CLEAR_URL_DEFAULT).strip()
@@ -1102,6 +1180,7 @@ def main() -> int:
                 fuentes_protegidas=[],
                 estado_cache="No ejecutado",
                 error_critico="Faltan variables de entorno TURSO_DATABASE_URL / TURSO_AUTH_TOKEN",
+                mediodia=args.mediodia,
             )
         )
         return 1
@@ -1110,6 +1189,7 @@ def main() -> int:
         turso_url=turso_url,
         turso_token=turso_token,
         cache_clear_url=cache_clear_url,
+        mediodia=args.mediodia,
     )
     return 0
 

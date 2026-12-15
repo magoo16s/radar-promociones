@@ -2,8 +2,10 @@ name: Actualizar Promociones en Turso
 
 on:
   schedule:
-    # Todos los días a las 07:00 UTC (04:00 AM hora Argentina, UTC-3)
+    # Todos los días a las 07:00 UTC (04:00 AM hora Argentina, UTC-3) — corrida completa
     - cron: '0 7 * * *'
+    # Todos los días a las 15:30 UTC (12:30 PM hora Argentina, UTC-3) — corrida mediodía (billeteras y combustibles)
+    - cron: '30 15 * * *'
   workflow_dispatch:
 
 jobs:
@@ -31,4 +33,4 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python actualizar_promos_turso.py
+        run: ${{ github.event.schedule == '30 15 * * *' && 'python actualizar_promos_turso.py --mediodia' || 'python actualizar_promos_turso.py' }}
