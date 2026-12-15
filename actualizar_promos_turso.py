@@ -1,0 +1,848 @@
+import base64
+import calendar
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import requests
+
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
+
+TZ_AR = timezone(timedelta(hours=-3))
+TURSO_TIMEOUT_SECONDS = 25.0
+HTTP_TIMEOUT_SECONDS = 15.0
+RENDER_CACHE_CLEAR_URL_DEFAULT = "https://radar-promociones.onrender.com/cache/clear"
+BATCH_SIZE = 80
+
+HEADERS_HTTP = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
+    "Accept-Language": "es-AR,es;q=0.9",
+}
+
+FEEDS_OFICIALES = [
+    {"entidad": "MODO", "tipo_entidad": "Billetera", "nombre": "MODO Catálogo Web", "url": "https://www.modo.com.ar/promos"},
+    {"entidad": "Banco Macro", "tipo_entidad": "Banco", "nombre": "Banco Macro Beneficios", "url": "https://www.macro.com.ar/beneficios"},
+    {"entidad": "Banco Galicia", "tipo_entidad": "Banco", "nombre": "Banco Galicia Beneficios", "url": "https://www.galicia.ar/personas/beneficios"},
+    {"entidad": "Banco Santander", "tipo_entidad": "Banco", "nombre": "Banco Santander Beneficios", "url": "https://www.santander.com.ar/banco/online/personas/beneficios"},
+    {"entidad": "Cuenta DNI", "tipo_entidad": "Billetera", "nombre": "Cuenta DNI / Banco Provincia", "url": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios"},
+    {"entidad": "Banco Ciudad", "tipo_entidad": "Banco", "nombre": "Banco Ciudad Beneficios", "url": "https://www.bancociudad.com.ar/beneficios/"},
+    {"entidad": "Banco Nación", "tipo_entidad": "Banco", "nombre": "Banco Nación Beneficios", "url": "https://www.bna.com.ar/Personas/Beneficios"},
+]
+
+BILLETERAS = {"modo", "mercado pago", "cuenta dni", "personal pay", "uala", "naranja x", "buepp"}
+
+DIAS_MAP = {
+    "monday": "Lunes", "lunes": "Lunes",
+    "tuesday": "Martes", "martes": "Martes",
+    "wednesday": "Miércoles", "miercoles": "Miércoles", "miércoles": "Miércoles",
+    "thursday": "Jueves", "jueves": "Jueves",
+    "friday": "Viernes", "viernes": "Viernes",
+    "saturday": "Sábado", "sabado": "Sábado", "sábado": "Sábado",
+    "sunday": "Domingo", "domingo": "Domingo",
+}
+
+RUBROS_VALIDOS = {
+    "Supermercados",
+    "Combustibles",
+    "Gastronomía",
+    "Farmacias y Perfumerías",
+    "Carnicerías y Granjas",
+    "Indumentaria y Shoppings",
+    "Deportes y Calzado",
+    "Cines, Librerías y Ocio",
+    "Electro y Tecnología",
+    "Hogar y Construcción",
+    "Comercios de Barrio",
+    "Ferias y Mercados",
+    "Otros",
+}
+
+ALIAS_COMERCIOS = {
+    "changomas": "ChangoMás",
+    "chango mas": "ChangoMás",
+    "dia": "Supermercados Día",
+    "supermercado dia": "Supermercados Día",
+    "carrefour": "Carrefour",
+    "coto": "Coto",
+    "jumbo": "Jumbo",
+    "disco": "Disco",
+    "vea": "Vea",
+    "ypf": "YPF",
+    "shell": "Shell",
+    "axion": "Axion Energy",
+}
+
+
+# ---------------------------------------------------------------------------
+# Cliente HTTP para Turso (/v2/pipeline)
+# ---------------------------------------------------------------------------
+
+def _turso_pipeline_url(raw_url: str) -> str:
+    url = raw_url.strip().rstrip("/")
+    if url.startswith("libsql://"):
+        url = "https://" + url[len("libsql://"):]
+    elif url.startswith("wss://"):
+        url = "https://" + url[len("wss://"):]
+    elif url.startswith("ws://"):
+        url = "http://" + url[len("ws://"):]
+    if not url.endswith("/v2/pipeline"):
+        url = f"{url}/v2/pipeline"
+    return url
+
+
+def _turso_encode_arg(value: Any) -> dict:
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, bool):
+        return {"type": "integer", "value": "1" if value else "0"}
+    if isinstance(value, int):
+        return {"type": "integer", "value": str(value)}
+    if isinstance(value, float):
+        return {"type": "float", "value": value}
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"type": "blob", "base64": base64.b64encode(bytes(value)).decode("ascii")}
+    return {"type": "text", "value": str(value)}
+
+
+def _turso_decode_value(cell: dict) -> Any:
+    tipo = cell.get("type")
+    if tipo == "null":
+        return None
+    if tipo == "integer":
+        return int(cell["value"])
+    if tipo == "float":
+        return float(cell["value"])
+    if tipo == "text":
+        return str(cell["value"])
+    if tipo == "blob":
+        return base64.b64decode(cell.get("base64", ""))
+    return cell.get("value")
+
+
+def turso_execute_pipeline(
+    pipeline_url: str,
+    auth_token: str,
+    statements: Sequence[Tuple[str, Sequence[Any]]],
+    timeout: float = TURSO_TIMEOUT_SECONDS,
+) -> List[List[dict]]:
+    requests_body: List[dict] = []
+    for sql, params in statements:
+        stmt: dict = {"sql": sql}
+        if params:
+            stmt["args"] = [_turso_encode_arg(v) for v in params]
+        requests_body.append({"type": "execute", "stmt": stmt})
+    requests_body.append({"type": "close"})
+
+    resp = requests.post(
+        pipeline_url,
+        headers={
+            "Authorization": f"Bearer {auth_token}",
+            "Content-Type": "application/json",
+        },
+        json={"requests": requests_body},
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    body = resp.json()
+
+    resultados: List[List[dict]] = []
+    for idx, entry in enumerate(body.get("results", [])):
+        if entry.get("type") == "error":
+            err = entry.get("error") or {}
+            code = err.get("code") or "TURSO_ERROR"
+            msg = err.get("message") or "Error desconocido en Turso"
+            sql_preview = statements[idx][0][:120] if idx < len(statements) else ""
+            raise RuntimeError(f"Error en sentencia #{idx + 1} ({code}): {msg} | SQL: {sql_preview}")
+        response = entry.get("response") or {}
+        if response.get("type") == "execute":
+            res = response.get("result") or {}
+            cols = [c["name"] for c in res.get("cols", [])]
+            rows = [
+                {col: _turso_decode_value(cell) for col, cell in zip(cols, row)}
+                for row in res.get("rows", [])
+            ]
+            resultados.append(rows)
+    return resultados
+
+
+def turso_query(pipeline_url: str, auth_token: str, sql: str, params: Sequence[Any] = ()) -> List[dict]:
+    res = turso_execute_pipeline(pipeline_url, auth_token, [(sql, params)])
+    return res[0] if res else []
+
+
+# ---------------------------------------------------------------------------
+# Normalización y utilidades
+# ---------------------------------------------------------------------------
+
+def normalizar_clave(texto: str) -> str:
+    if not texto:
+        return ""
+    sin_tildes = "".join(
+        c for c in unicodedata.normalize("NFKD", str(texto))
+        if not unicodedata.combining(c)
+    )
+    return " ".join(sin_tildes.lower().split())
+
+
+def limpiar_comercio(nombre: str) -> str:
+    clave = normalizar_clave(nombre)
+    if clave in ALIAS_COMERCIOS:
+        return ALIAS_COMERCIOS[clave]
+    limpio = " ".join(str(nombre or "").split())
+    return limpio.title() if limpio.islower() or limpio.isupper() else limpio
+
+
+def inferir_tipo_entidad(entidad: str) -> str:
+    return "Billetera" if normalizar_clave(entidad) in BILLETERAS else "Banco"
+
+
+def normalizar_dias(raw_dias: Any) -> str:
+    if not raw_dias:
+        return "Todos los días"
+    if isinstance(raw_dias, list):
+        tokens = [str(x).strip().lower() for x in raw_dias]
+    else:
+        tokens = re.split(r"[,;/|\s]+", str(raw_dias).lower())
+    orden = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+    encontrados = {DIAS_MAP[t] for t in tokens if t in DIAS_MAP}
+    if len(encontrados) == 7 or not encontrados:
+        return "Todos los días"
+    return ", ".join(d for d in orden if d in encontrados)
+
+
+def normalizar_rubro(rubro: str) -> str:
+    limpio = " ".join(str(rubro or "").split())
+    if limpio in RUBROS_VALIDOS:
+        return limpio
+    clave = normalizar_clave(limpio)
+    for r in RUBROS_VALIDOS:
+        if normalizar_clave(r) == clave:
+            return r
+    return "Otros"
+
+
+def calcular_alerta_vencimiento(hoy: datetime, vig_detalle: str, freq_tope: str) -> str:
+    ultimo_dia_mes = calendar.monthrange(hoy.year, hoy.month)[1]
+    dias_restantes_mes = ultimo_dia_mes - hoy.day
+    txt = f"{vig_detalle} {freq_tope}".lower()
+
+    match_fecha = re.search(r"(\d{1,2})/(\d{1,2})", txt)
+    if match_fecha:
+        d, m = int(match_fecha.group(1)), int(match_fecha.group(2))
+        if m == hoy.month:
+            if d == hoy.day:
+                return "Vence hoy"
+            if 0 < (d - hoy.day) <= 3:
+                return f"Vence en {d - hoy.day} días"
+
+    if dias_restantes_mes == 0 and ("mes" in txt or "mensual" in txt):
+        return "Último día del mes"
+    if dias_restantes_mes <= 4 and ("mes" in txt or "mensual" in txt):
+        return "Últimos días del mes"
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Scraping de fuentes oficiales (MODO Flight stream + portales bancarios)
+# ---------------------------------------------------------------------------
+
+def obtener_promos_modo() -> Tuple[List[dict], str]:
+    """Extrae promociones vigentes desde el stream Next.js Flight de MODO."""
+    urls_modo = [
+        "https://promoshub.modo.com.ar/promos",
+        "https://www.modo.com.ar/promos",
+    ]
+    html = ""
+    fuente_usada = ""
+    for url in urls_modo:
+        try:
+            resp = requests.get(url, headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
+            if resp.status_code == 200:
+                html = resp.text
+                fuente_usada = url
+                break
+        except Exception:
+            continue
+
+    if not html:
+        return [], ""
+
+    raw_chunks = re.findall(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)', html, flags=re.S)
+    textos_decodificados = []
+    for rc in raw_chunks:
+        try:
+            textos_decodificados.append(json.loads(f'"{rc}"'))
+        except Exception:
+            textos_decodificados.append(rc)
+
+    texto = "\n".join(textos_decodificados)
+    normalizadas: List[dict] = []
+    vistas = set()
+
+    patrones = [
+        r'(\d{1,2})\s*%\s*(?:de\s+reintegro|de\s+descuento|off)?\s*[·\-–|]?\s*([A-Za-zÁÉÍÓÚáéíóúñÑ0-9 .&/+-]{2,45}?)(?:\s*[·|]\s*vigente\s+hasta\s+(\d{4}-\d{2}-\d{2})|["\]}])',
+        r'(\d{1,2})\s*%\s+en\s+([A-Za-zÁÉÍÓÚáéíóúñÑ0-9 .&/+-]{2,40}?)(?:["\]},]|$)',
+    ]
+
+    mapa_bancos = [
+        ("macro", "Banco Macro"),
+        ("galicia", "Banco Galicia"),
+        ("bbva", "BBVA"),
+        ("santander", "Banco Santander"),
+        ("bna", "Banco Nación"),
+        ("nacion", "Banco Nación"),
+        ("nación", "Banco Nación"),
+        ("ciudad", "Banco Ciudad"),
+        ("icbc", "ICBC"),
+        ("provincia", "Banco Provincia"),
+        ("supervielle", "Banco Supervielle"),
+        ("patagonia", "Banco Patagonia"),
+    ]
+
+    for pat in patrones:
+        for m in re.finditer(pat, texto, flags=re.I):
+            pct_val = int(m.group(1))
+            if pct_val <= 0 or pct_val > 80:
+                continue
+
+            comercio = re.sub(r"^(?:de\s+reintegro|de\s+descuento|en)\s+", "", m.group(2).strip(), flags=re.I)
+            comercio = re.sub(r"\s+", " ", comercio).strip(" .·-|\"'}")
+            if not comercio or len(comercio) < 2 or len(comercio) > 45:
+                continue
+            if any(
+                bad in comercio.lower()
+                for bad in ("http", "children", "href", "class", "script", "schema.org", "qr ", "nfc", "celular", "en el local", "app modo")
+            ):
+                continue
+
+            fecha_fin = m.group(3) if (m.lastindex and m.lastindex >= 3 and m.group(3)) else "2027-01-31"
+            inicio_ctx = max(0, m.start() - 120)
+            ctx = texto[inicio_ctx : m.end() + 80]
+
+            entidad = "MODO"
+            for kw, nom_banco in mapa_bancos:
+                if re.search(rf"\b{re.escape(kw)}\b", ctx, flags=re.I):
+                    entidad = nom_banco
+                    break
+
+            comercio_limpio = limpiar_comercio(comercio)
+            clave = (entidad.lower(), comercio_limpio.lower(), pct_val, fecha_fin)
+            if clave in vistas:
+                continue
+            vistas.add(clave)
+
+            normalizadas.append({
+                "entidad": entidad,
+                "tipo_entidad": inferir_tipo_entidad(entidad),
+                "segmento": "Cartera General",
+                "rubro": "Supermercados",
+                "comercio": comercio_limpio,
+                "porcentaje": pct_val,
+                "tope_reintegro": 0,
+                "frecuencia_tope": "Por banco / campaña",
+                "dias_semana": normalizar_dias(ctx),
+                "medio_pago": "QR MODO",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "Sincronizado automáticamente desde MODO",
+                "fuente": "API Pública MODO",
+                "fecha_fin": fecha_fin,
+                "url_fuente": "https://www.modo.com.ar/promos",
+                "exclusiones_criticas": "Verificar comercios adheridos, topes y vigencias en app MODO",
+                "solo_actualizar_si_no_es_modo": True,
+            })
+
+    return normalizadas, fuente_usada
+
+
+def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
+    """Consulta un portal oficial, cuenta señales y extrae texto relevante para análisis."""
+    try:
+        resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
+        if resp.status_code != 200:
+            return False, f"HTTP {resp.status_code}", ""
+
+        raw = resp.text
+        promos_detectadas = len(
+            re.findall(r"(?:reintegro|descuento|cuotas sin inter[eé]s|\b(?:15|20|25|30|35|40|50)%)", raw, flags=re.I)
+        )
+
+        bloques: List[str] = []
+        if BeautifulSoup is not None:
+            soup = BeautifulSoup(raw, "html.parser")
+            for tag in soup(["script", "style", "nav", "footer", "header", "noscript"]):
+                tag.decompose()
+            for el in soup.find_all(["article", "section", "div", "li", "p"]):
+                txt = re.sub(r"\s+", " ", el.get_text(" ", strip=True))
+                if 45 <= len(txt) <= 450 and ("%" in txt or "tope" in txt.lower() or "reintegro" in txt.lower()):
+                    if txt not in bloques:
+                        bloques.append(txt)
+        else:
+            sin_tags = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw, flags=re.S | re.I)
+            sin_tags = re.sub(r"<[^>]+>", "\n", sin_tags)
+            for linea in sin_tags.splitlines():
+                txt = re.sub(r"\s+", " ", linea).strip()
+                if 45 <= len(txt) <= 450 and ("%" in txt or "tope" in txt.lower() or "reintegro" in txt.lower()):
+                    if txt not in bloques:
+                        bloques.append(txt)
+        texto_limpio = "\n".join(bloques[:28])
+        return True, f"HTTP {resp.status_code} · {promos_detectadas} reglas activas", texto_limpio
+    except Exception as exc:
+        return False, f"Sin acceso directo ({type(exc).__name__})", ""
+
+
+def parsear_promos_con_gemini(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str, hoy_iso: str) -> List[dict]:
+    """Extrae promociones estructuradas usando Gemini si GEMINI_API_KEY está configurada."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or not texto_web.strip():
+        return []
+
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        return []
+
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    prompt = f"""Sos analista de beneficios bancarios en Argentina (fecha actual: {hoy_iso}).
+Extraé únicamente promociones reales y vigentes encontradas explícitamente en el texto de {entidad}.
+Devolvé EXCLUSIVAMENTE un JSON válido (lista de objetos, o [] si no hay promos claras con porcentaje y comercio).
+No inventes comercios, porcentajes ni topes que no figuren en el texto.
+
+Campos de cada objeto:
+- "segmento": string (ej. "Cartera General", "Selecta", "Jubilados y Pensionados", "Billetera Virtual")
+- "rubro": string (uno de: Supermercados, Combustibles, Gastronomía, Farmacias y Perfumerías, Carnicerías y Granjas, Indumentaria y Shoppings, Deportes y Calzado, Cines, Librerías y Ocio, Electro y Tecnología, Hogar y Construcción, Comercios de Barrio, Ferias y Mercados, Otros)
+- "comercio": string
+- "dias_semana": string (ej. "Miércoles", "Lunes, Martes" o "Todos los días")
+- "porcentaje": int (entre 1 y 100)
+- "tope_reintegro": int (en pesos argentinos, 0 si no figura)
+- "frecuencia_tope": string ("Por mes", "Por semana", "Por transacción" o "Por día")
+- "medio_pago": string
+- "cuotas_sin_interes": int (0 si no aplica)
+- "vigencia_detalle": string
+- "fecha_fin": string en formato YYYY-MM-DD (o "" si no figura)
+
+Texto extraído:
+{texto_web[:5500]}"""
+
+    try:
+        client = genai.Client(api_key=api_key)
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.1,
+                max_output_tokens=1600,
+                response_mime_type="application/json",
+            ),
+        )
+        raw = (resp.text or "").strip().replace("```json", "").replace("```", "").strip()
+        if not raw:
+            return []
+        data = json.loads(raw)
+        if not isinstance(data, list):
+            return []
+    except Exception as exc:
+        print(f"[WARN] Gemini no pudo parsear {entidad}: {exc}")
+        return []
+
+    validas: List[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        comercio = limpiar_comercio(str(item.get("comercio") or ""))
+        try:
+            porcentaje = int(round(float(item.get("porcentaje") or 0)))
+            tope = max(0, int(round(float(item.get("tope_reintegro") or 0))))
+            cuotas = max(0, int(round(float(item.get("cuotas_sin_interes") or 0))))
+        except (TypeError, ValueError):
+            continue
+
+        if not comercio or len(comercio) < 2 or porcentaje <= 0 or porcentaje > 80:
+            continue
+
+        fecha_fin = str(item.get("fecha_fin") or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha_fin):
+            fecha_fin = "2026-12-31"
+        if fecha_fin < hoy_iso:
+            continue
+
+        validas.append({
+            "entidad": entidad,
+            "tipo_entidad": tipo_entidad,
+            "segmento": str(item.get("segmento") or "Cartera General").strip() or "Cartera General",
+            "rubro": normalizar_rubro(str(item.get("rubro") or "Otros")),
+            "comercio": comercio,
+            "porcentaje": porcentaje,
+            "tope_reintegro": tope,
+            "frecuencia_tope": str(item.get("frecuencia_tope") or "Por mes").strip() or "Por mes",
+            "dias_semana": normalizar_dias(item.get("dias_semana")),
+            "medio_pago": str(item.get("medio_pago") or "QR MODO / Tarjeta").strip() or "QR MODO / Tarjeta",
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": str(item.get("vigencia_detalle") or "Vigente según portal oficial").strip(),
+            "fuente": "Actualización Automática Gemini",
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_fuente,
+            "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            "solo_actualizar_si_no_es_modo": False,
+        })
+    return validas
+
+
+# ---------------------------------------------------------------------------
+# Sincronización y mantenimiento directo en Turso
+# ---------------------------------------------------------------------------
+
+def _ejecutar_en_lotes(
+    pipeline_url: str,
+    auth_token: str,
+    stmts: Sequence[Tuple[str, Sequence[Any]]],
+) -> None:
+    if not stmts:
+        return
+    for inicio in range(0, len(stmts), BATCH_SIZE):
+        lote = list(stmts[inicio : inicio + BATCH_SIZE])
+        transaccion: List[Tuple[str, Sequence[Any]]] = [("BEGIN", ())] + lote + [("COMMIT", ())]
+        turso_execute_pipeline(pipeline_url, auth_token, transaccion)
+
+
+def _buscar_promo_existente(existentes: List[dict], entidad: str, comercio: str) -> Optional[dict]:
+    ent_n = normalizar_clave(entidad)
+    com_base = normalizar_clave(comercio.split("/")[0])
+    if not com_base:
+        return None
+
+    for row in existentes:
+        if int(row.get("activa") or 0) != 1:
+            continue
+        row_ent = normalizar_clave(row.get("entidad", ""))
+        row_com = normalizar_clave(row.get("comercio", ""))
+        if ent_n in row_ent and com_base in row_com:
+            return row
+    return None
+
+
+def limpiar_cache_render(cache_clear_url: str) -> bool:
+    """Dispara POST /cache/clear en Render (con reintentos por posible cold start)."""
+    intentos = 3
+    for intento in range(1, intentos + 1):
+        try:
+            resp = requests.post(cache_clear_url, timeout=45.0)
+            if 200 <= resp.status_code < 300:
+                print(f"[OK] Caché de Render limpiado: POST {cache_clear_url} -> HTTP {resp.status_code} ({resp.text.strip()})")
+                return True
+            print(f"[WARN] Intento {intento}/{intentos} en {cache_clear_url}: HTTP {resp.status_code} ({resp.text[:200]})")
+        except requests.RequestException as exc:
+            print(f"[WARN] Intento {intento}/{intentos} fallido al limpiar caché en Render: {exc}")
+
+        if intento < intentos:
+            time.sleep(5)
+
+    print("[WARN] No se pudo limpiar el caché de Render tras los reintentos (expirará por TTL de 10 min).")
+    return False
+
+
+def ejecutar_actualizacion_turso(
+    turso_url: str,
+    turso_token: str,
+    cache_clear_url: str = RENDER_CACHE_CLEAR_URL_DEFAULT,
+) -> dict:
+    pipeline_url = _turso_pipeline_url(turso_url)
+    hoy = datetime.now(TZ_AR)
+    hoy_iso = hoy.strftime("%Y-%m-%d")
+    ahora_str = hoy.strftime("%d/%m/%Y %H:%M")
+
+    print(f"[{ahora_str} ART] Iniciando actualización diaria en Turso ({pipeline_url})...")
+
+    # 1. Asegurar tablas de auditoría/log en Turso
+    turso_execute_pipeline(
+        pipeline_url,
+        turso_token,
+        [
+            (
+                """
+                CREATE TABLE IF NOT EXISTS metadata_actualizacion (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fecha_hora TEXT NOT NULL,
+                    fuentes_ok INTEGER NOT NULL,
+                    fuentes_total INTEGER NOT NULL,
+                    detalle_log TEXT
+                )
+                """,
+                (),
+            ),
+            (
+                """
+                CREATE TABLE IF NOT EXISTS log_actualizaciones (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fecha_hora TEXT,
+                    origen TEXT,
+                    fuentes_ok INTEGER,
+                    promos_activas INTEGER,
+                    promos_dadas_baja INTEGER,
+                    detalle TEXT
+                )
+                """,
+                (),
+            ),
+        ],
+    )
+
+    # 2. Leer promociones actuales desde Turso
+    existentes = turso_query(
+        pipeline_url,
+        turso_token,
+        "SELECT id, entidad, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
+        "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa "
+        "FROM promociones",
+    )
+    print(f"Promociones cargadas desde Turso: {len(existentes)}")
+
+    # 3. Recolectar novedades desde MODO y los portales oficiales (+ Gemini si hay API key)
+    promos_modo, fuente_modo = obtener_promos_modo()
+    candidatas: List[dict] = list(promos_modo)
+
+    ok_count = 0
+    gemini_extraidas = 0
+    logs = [f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo)} detectadas"]
+
+    for feed in FEEDS_OFICIALES:
+        ok, msg, texto_limpio = consultar_portal_oficial(feed)
+        if ok:
+            ok_count += 1
+            extraidas = parsear_promos_con_gemini(
+                entidad=feed["entidad"],
+                tipo_entidad=feed["tipo_entidad"],
+                url_fuente=feed["url"],
+                texto_web=texto_limpio,
+                hoy_iso=hoy_iso,
+            )
+            gemini_extraidas += len(extraidas)
+            candidatas.extend(extraidas)
+            if extraidas:
+                msg = f"{msg} · Gemini: {len(extraidas)} promos"
+        logs.append(f"{feed['nombre']}: {msg}")
+
+    # 4. Armar operaciones de upsert en Turso
+    write_stmts: List[Tuple[str, Sequence[Any]]] = []
+    actualizadas = 0
+    insertadas = 0
+    ids_actualizados = set()
+    claves_insertadas = set()
+
+    for pm in candidatas:
+        if pm["fecha_fin"] < hoy_iso:
+            continue
+
+        existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
+        if existente:
+            pid = existente["id"]
+            if pid in ids_actualizados:
+                continue
+            ids_actualizados.add(pid)
+            write_stmts.append((
+                """
+                UPDATE promociones
+                SET porcentaje = ?,
+                    tope_reintegro = CASE WHEN ? > 0 THEN ? ELSE tope_reintegro END,
+                    dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
+                    fecha_fin = ?,
+                    ultima_actualizacion = ?,
+                    estado_auditoria = 'Verificada',
+                    activa = 1
+                WHERE id = ?
+                """,
+                (
+                    int(pm["porcentaje"]),
+                    int(pm["tope_reintegro"]),
+                    int(pm["tope_reintegro"]),
+                    pm["dias_semana"],
+                    pm["dias_semana"],
+                    pm["fecha_fin"],
+                    hoy_iso,
+                    pid,
+                ),
+            ))
+            actualizadas += 1
+        else:
+            if pm.get("solo_actualizar_si_no_es_modo") and pm["entidad"].upper() != "MODO":
+                continue
+
+            clave_ins = (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
+            if clave_ins in claves_insertadas:
+                continue
+            claves_insertadas.add(clave_ins)
+
+            es_modo = pm["entidad"].upper() == "MODO"
+            estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Condicional"
+            detalle_acum = (
+                "Acumula con promociones bancarias vigentes pagando con QR MODO"
+                if es_modo
+                else ""
+            )
+            rail_pago = (
+                "QR MODO desde app bancaria o app MODO (no usar QR Mercado Pago)"
+                if es_modo
+                else pm["medio_pago"]
+            )
+
+            write_stmts.append((
+                """
+                INSERT INTO promociones (
+                    entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
+                    porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
+                    cuotas_sin_interes, vigencia_detalle, fuente, activa,
+                    ultima_actualizacion, zona_geografica, estado_acumulable,
+                    detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
+                    demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, 1,
+                    ?, 'Todo el país', ?,
+                    ?, 'Presencial y tienda online oficial', ?, ?,
+                    'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0
+                )
+                """,
+                (
+                    pm["entidad"],
+                    pm["tipo_entidad"],
+                    pm["segmento"],
+                    pm["rubro"],
+                    pm["comercio"],
+                    pm["dias_semana"],
+                    int(pm["porcentaje"]),
+                    int(pm["tope_reintegro"]),
+                    pm["frecuencia_tope"],
+                    pm["medio_pago"],
+                    int(pm.get("cuotas_sin_interes") or 0),
+                    pm["vigencia_detalle"],
+                    pm["fuente"],
+                    hoy_iso,
+                    estado_acum,
+                    detalle_acum,
+                    rail_pago,
+                    pm["exclusiones_criticas"],
+                    pm["url_fuente"],
+                    pm["fecha_fin"],
+                ),
+            ))
+            insertadas += 1
+
+    # 5. Caducidad automática, auditoría comunitaria y alertas de vencimiento
+    write_stmts.append((
+        "UPDATE promociones SET estado_auditoria = 'Vencida' "
+        "WHERE fecha_fin != '' AND fecha_fin < ? AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+        (hoy_iso,),
+    ))
+    write_stmts.append((
+        "UPDATE promociones SET estado_auditoria = 'En revisión' "
+        "WHERE COALESCE(reportes_count, 0) >= 2 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+        (),
+    ))
+
+    alertas_actualizadas = 0
+    for row in existentes:
+        nueva_alerta = calcular_alerta_vencimiento(
+            hoy,
+            str(row.get("vigencia_detalle") or ""),
+            str(row.get("frecuencia_tope") or ""),
+        )
+        if nueva_alerta != str(row.get("alerta_vencimiento") or ""):
+            write_stmts.append((
+                "UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?",
+                (nueva_alerta, row["id"]),
+            ))
+            alertas_actualizadas += 1
+
+    _ejecutar_en_lotes(pipeline_url, turso_token, write_stmts)
+
+    # 6. Conteos finales y registro de auditoría en Turso
+    conteos = turso_execute_pipeline(
+        pipeline_url,
+        turso_token,
+        [
+            ("SELECT COUNT(*) AS total FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'", ()),
+            ("SELECT COUNT(*) AS total FROM promociones WHERE COALESCE(estado_auditoria, 'Verificada') = 'Vencida'", ()),
+        ],
+    )
+    total_vigentes = conteos[0][0]["total"] if conteos and conteos[0] else 0
+    total_vencidas = conteos[1][0]["total"] if len(conteos) > 1 and conteos[1] else 0
+
+    detalle_log = " | ".join(logs)
+    turso_execute_pipeline(
+        pipeline_url,
+        turso_token,
+        [
+            ("BEGIN", ()),
+            (
+                "INSERT INTO metadata_actualizacion (fecha_hora, fuentes_ok, fuentes_total, detalle_log) "
+                "VALUES (?, ?, ?, ?)",
+                (ahora_str, ok_count, len(FEEDS_OFICIALES), detalle_log),
+            ),
+            (
+                "INSERT INTO log_actualizaciones (fecha_hora, origen, fuentes_ok, promos_activas, promos_dadas_baja, detalle) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (ahora_str, "GitHub Actions (Turso)", ok_count, total_vigentes, total_vencidas, detalle_log),
+            ),
+            ("COMMIT", ()),
+        ],
+    )
+
+    print(
+        f"[OK] Turso actualizado ({ahora_str} ART) · "
+        f"Actualizadas: {actualizadas} | Nuevas: {insertadas} | Alertas: {alertas_actualizadas} | "
+        f"Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | Portales OK: {ok_count}/{len(FEEDS_OFICIALES)}"
+    )
+
+    # 7. Limpiar caché en memoria de Render al instante
+    cache_ok = False
+    if cache_clear_url:
+        cache_ok = limpiar_cache_render(cache_clear_url)
+
+    return {
+        "fecha_hora": ahora_str,
+        "actualizadas": actualizadas,
+        "insertadas": insertadas,
+        "alertas_actualizadas": alertas_actualizadas,
+        "gemini_extraidas": gemini_extraidas,
+        "total_vigentes": total_vigentes,
+        "fuentes_ok": ok_count,
+        "fuentes_total": len(FEEDS_OFICIALES),
+        "cache_cleared": cache_ok,
+    }
+
+
+def main() -> int:
+    turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
+    turso_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
+    cache_clear_url = os.getenv("RENDER_CACHE_CLEAR_URL", RENDER_CACHE_CLEAR_URL_DEFAULT).strip()
+
+    if not turso_url or not turso_token:
+        print(
+            "Faltan variables de entorno requeridas: TURSO_DATABASE_URL y TURSO_AUTH_TOKEN.\n"
+            "Configuralas como secrets en GitHub Actions o exportalas localmente."
+        )
+        return 1
+
+    ejecutar_actualizacion_turso(
+        turso_url=turso_url,
+        turso_token=turso_token,
+        cache_clear_url=cache_clear_url,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
