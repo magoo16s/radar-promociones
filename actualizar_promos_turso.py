@@ -21,6 +21,7 @@ TURSO_TIMEOUT_SECONDS = 25.0
 HTTP_TIMEOUT_SECONDS = 15.0
 RENDER_CACHE_CLEAR_URL_DEFAULT = "https://radar-promociones.onrender.com/cache/clear"
 BATCH_SIZE = 80
+UMBRAL_CAIDA_MAXIMA = 0.50  # Abortar fuente si cae más del 50% respecto a Turso
 
 HEADERS_HTTP = {
     "User-Agent": (
@@ -553,6 +554,161 @@ def limpiar_cache_render(cache_clear_url: str) -> bool:
     return False
 
 
+# ---------------------------------------------------------------------------
+# Validaciones de integridad y notificaciones por Telegram
+# ---------------------------------------------------------------------------
+
+def consultar_conteos_vigentes_turso(
+    pipeline_url: str,
+    auth_token: str,
+) -> Tuple[Dict[str, int], Dict[str, int], int]:
+    """Consulta en Turso cuántas promociones vigentes tiene cada entidad y cada fuente."""
+    resultados = turso_execute_pipeline(
+        pipeline_url,
+        auth_token,
+        [
+            (
+                "SELECT entidad, COUNT(*) AS total "
+                "FROM promociones "
+                "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida' "
+                "GROUP BY entidad",
+                (),
+            ),
+            (
+                "SELECT fuente, COUNT(*) AS total "
+                "FROM promociones "
+                "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida' "
+                "GROUP BY fuente",
+                (),
+            ),
+            (
+                "SELECT COUNT(*) AS total "
+                "FROM promociones "
+                "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+                (),
+            ),
+        ],
+    )
+
+    por_entidad: Dict[str, int] = {}
+    for row in (resultados[0] if len(resultados) > 0 else []):
+        clave = normalizar_clave(str(row.get("entidad") or ""))
+        if clave:
+            por_entidad[clave] = por_entidad.get(clave, 0) + int(row.get("total") or 0)
+
+    por_fuente: Dict[str, int] = {}
+    for row in (resultados[1] if len(resultados) > 1 else []):
+        clave = normalizar_clave(str(row.get("fuente") or ""))
+        if clave:
+            por_fuente[clave] = por_fuente.get(clave, 0) + int(row.get("total") or 0)
+
+    total_vigentes = int(resultados[2][0]["total"]) if len(resultados) > 2 and resultados[2] else sum(por_entidad.values())
+    return por_entidad, por_fuente, total_vigentes
+
+
+def validar_integridad_fuente(
+    nombre_fuente: str,
+    cantidad_nueva: int,
+    cantidad_actual_turso: int,
+    error_scraping: str = "",
+) -> Tuple[bool, Optional[str]]:
+    """
+    Valida que el scraping de una fuente no devuelva 0 registros ni caiga más de un 50%
+    respecto a las promociones vigentes guardadas en Turso para esa fuente/entidad.
+    """
+    if error_scraping:
+        return (
+            False,
+            f"{nombre_fuente}: error en scraping ({error_scraping}) — "
+            f"escritura abortada (se conservan {cantidad_actual_turso} vigentes en Turso)",
+        )
+
+    if cantidad_nueva <= 0:
+        return (
+            False,
+            f"{nombre_fuente}: devolvió 0 registros "
+            f"(Turso tiene {cantidad_actual_turso} vigentes) — escritura abortada",
+        )
+
+    if cantidad_actual_turso > 0:
+        caida_ratio = (cantidad_actual_turso - cantidad_nueva) / cantidad_actual_turso
+        if caida_ratio > UMBRAL_CAIDA_MAXIMA:
+            caida_pct = caida_ratio * 100.0
+            return (
+                False,
+                f"{nombre_fuente}: caída anormal del {caida_pct:.1f}% "
+                f"({cantidad_nueva} vs {cantidad_actual_turso} vigentes en Turso) — escritura abortada",
+            )
+
+    return True, None
+
+
+def enviar_notificacion_telegram(mensaje: str) -> bool:
+    """Envía un mensaje por la API de Telegram si TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID están configurados."""
+    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not bot_token or not chat_id:
+        print("[INFO] Telegram no configurado (faltan TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID); se omite notificación.")
+        return False
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    texto_seguro = mensaje[:4000]
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "text": texto_seguro},
+            timeout=HTTP_TIMEOUT_SECONDS,
+        )
+        if 200 <= resp.status_code < 300:
+            print("[OK] Notificación enviada por Telegram.")
+            return True
+        print(f"[WARN] Telegram respondió HTTP {resp.status_code}: {resp.text[:200]}")
+        return False
+    except requests.RequestException as exc:
+        print(f"[WARN] No se pudo enviar notificación por Telegram: {exc}")
+        return False
+
+
+def _formatear_mensaje_telegram(
+    ahora_str: str,
+    total_activas: Optional[int],
+    fuentes_protegidas: Sequence[str],
+    estado_cache: str,
+    actualizadas: int = 0,
+    insertadas: int = 0,
+    error_critico: Optional[str] = None,
+) -> str:
+    if error_critico:
+        titulo = "🚨 ERROR CRÍTICO - Actualización Promos Turso"
+    elif fuentes_protegidas or estado_cache.startswith("Falló"):
+        titulo = "⚠️ Actualización Promos Turso (con advertencias)"
+    else:
+        titulo = "✅ Actualización Promos Turso completada"
+
+    total_str = str(total_activas) if total_activas is not None else "No disponible"
+    lineas = [
+        titulo,
+        f"🕒 Fecha: {ahora_str} ART",
+        f"📊 Promos activas en Turso: {total_str}",
+    ]
+    if not error_critico:
+        lineas.append(f"🔄 Cambios aplicados: {actualizadas} actualizadas · {insertadas} nuevas")
+    lineas.append(f"🧹 Caché Render: {estado_cache}")
+
+    if error_critico:
+        lineas.append(f"❌ Excepción crítica: {error_critico}")
+
+    if fuentes_protegidas:
+        lineas.append("")
+        lineas.append(f"🛡️ Fuentes protegidas / advertencias ({len(fuentes_protegidas)}):")
+        for adv in fuentes_protegidas:
+            lineas.append(f"• {adv}")
+    else:
+        lineas.append("🛡️ Fuentes protegidas: Ninguna (integridad OK)")
+
+    return "\n".join(lineas)
+
+
 def ejecutar_actualizacion_turso(
     turso_url: str,
     turso_token: str,
@@ -565,263 +721,366 @@ def ejecutar_actualizacion_turso(
 
     print(f"[{ahora_str} ART] Iniciando actualización diaria en Turso ({pipeline_url})...")
 
-    # 1. Asegurar tablas de auditoría/log en Turso
-    turso_execute_pipeline(
-        pipeline_url,
-        turso_token,
-        [
-            (
-                """
-                CREATE TABLE IF NOT EXISTS metadata_actualizacion (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    fecha_hora TEXT NOT NULL,
-                    fuentes_ok INTEGER NOT NULL,
-                    fuentes_total INTEGER NOT NULL,
-                    detalle_log TEXT
-                )
-                """,
-                (),
-            ),
-            (
-                """
-                CREATE TABLE IF NOT EXISTS log_actualizaciones (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    fecha_hora TEXT,
-                    origen TEXT,
-                    fuentes_ok INTEGER,
-                    promos_activas INTEGER,
-                    promos_dadas_baja INTEGER,
-                    detalle TEXT
-                )
-                """,
-                (),
-            ),
-        ],
-    )
+    total_vigentes_conocido: Optional[int] = None
+    fuentes_protegidas: List[str] = []
+    estado_cache = "No ejecutado"
 
-    # 2. Leer promociones actuales desde Turso
-    existentes = turso_query(
-        pipeline_url,
-        turso_token,
-        "SELECT id, entidad, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
-        "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa "
-        "FROM promociones",
-    )
-    print(f"Promociones cargadas desde Turso: {len(existentes)}")
-
-    # 3. Recolectar novedades desde MODO y los portales oficiales (+ Gemini si hay API key)
-    promos_modo, fuente_modo = obtener_promos_modo()
-    candidatas: List[dict] = list(promos_modo)
-
-    ok_count = 0
-    gemini_extraidas = 0
-    logs = [f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo)} detectadas"]
-
-    for feed in FEEDS_OFICIALES:
-        ok, msg, texto_limpio = consultar_portal_oficial(feed)
-        if ok:
-            ok_count += 1
-            extraidas = parsear_promos_con_gemini(
-                entidad=feed["entidad"],
-                tipo_entidad=feed["tipo_entidad"],
-                url_fuente=feed["url"],
-                texto_web=texto_limpio,
-                hoy_iso=hoy_iso,
-            )
-            gemini_extraidas += len(extraidas)
-            candidatas.extend(extraidas)
-            if extraidas:
-                msg = f"{msg} · Gemini: {len(extraidas)} promos"
-        logs.append(f"{feed['nombre']}: {msg}")
-
-    # 4. Armar operaciones de upsert en Turso
-    write_stmts: List[Tuple[str, Sequence[Any]]] = []
-    actualizadas = 0
-    insertadas = 0
-    ids_actualizados = set()
-    claves_insertadas = set()
-
-    for pm in candidatas:
-        if pm["fecha_fin"] < hoy_iso:
-            continue
-
-        existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
-        if existente:
-            pid = existente["id"]
-            if pid in ids_actualizados:
-                continue
-            ids_actualizados.add(pid)
-            write_stmts.append((
-                """
-                UPDATE promociones
-                SET porcentaje = ?,
-                    tope_reintegro = CASE WHEN ? > 0 THEN ? ELSE tope_reintegro END,
-                    dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
-                    fecha_fin = ?,
-                    ultima_actualizacion = ?,
-                    estado_auditoria = 'Verificada',
-                    activa = 1
-                WHERE id = ?
-                """,
+    try:
+        # 1. Asegurar tablas de auditoría/log en Turso
+        turso_execute_pipeline(
+            pipeline_url,
+            turso_token,
+            [
                 (
-                    int(pm["porcentaje"]),
-                    int(pm["tope_reintegro"]),
-                    int(pm["tope_reintegro"]),
-                    pm["dias_semana"],
-                    pm["dias_semana"],
-                    pm["fecha_fin"],
-                    hoy_iso,
-                    pid,
+                    """
+                    CREATE TABLE IF NOT EXISTS metadata_actualizacion (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        fecha_hora TEXT NOT NULL,
+                        fuentes_ok INTEGER NOT NULL,
+                        fuentes_total INTEGER NOT NULL,
+                        detalle_log TEXT
+                    )
+                    """,
+                    (),
                 ),
-            ))
-            actualizadas += 1
-        else:
-            if pm.get("solo_actualizar_si_no_es_modo") and pm["entidad"].upper() != "MODO":
-                continue
-
-            clave_ins = (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
-            if clave_ins in claves_insertadas:
-                continue
-            claves_insertadas.add(clave_ins)
-
-            es_modo = pm["entidad"].upper() == "MODO"
-            estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Condicional"
-            detalle_acum = (
-                "Acumula con promociones bancarias vigentes pagando con QR MODO"
-                if es_modo
-                else ""
-            )
-            rail_pago = (
-                "QR MODO desde app bancaria o app MODO (no usar QR Mercado Pago)"
-                if es_modo
-                else pm["medio_pago"]
-            )
-
-            write_stmts.append((
-                """
-                INSERT INTO promociones (
-                    entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
-                    porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
-                    cuotas_sin_interes, vigencia_detalle, fuente, activa,
-                    ultima_actualizacion, zona_geografica, estado_acumulable,
-                    detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
-                    demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count
-                ) VALUES (
-                    ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, 1,
-                    ?, 'Todo el país', ?,
-                    ?, 'Presencial y tienda online oficial', ?, ?,
-                    'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0
-                )
-                """,
                 (
-                    pm["entidad"],
-                    pm["tipo_entidad"],
-                    pm["segmento"],
-                    pm["rubro"],
-                    pm["comercio"],
-                    pm["dias_semana"],
-                    int(pm["porcentaje"]),
-                    int(pm["tope_reintegro"]),
-                    pm["frecuencia_tope"],
-                    pm["medio_pago"],
-                    int(pm.get("cuotas_sin_interes") or 0),
-                    pm["vigencia_detalle"],
-                    pm["fuente"],
-                    hoy_iso,
-                    estado_acum,
-                    detalle_acum,
-                    rail_pago,
-                    pm["exclusiones_criticas"],
-                    pm["url_fuente"],
-                    pm["fecha_fin"],
+                    """
+                    CREATE TABLE IF NOT EXISTS log_actualizaciones (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        fecha_hora TEXT,
+                        origen TEXT,
+                        fuentes_ok INTEGER,
+                        promos_activas INTEGER,
+                        promos_dadas_baja INTEGER,
+                        detalle TEXT
+                    )
+                    """,
+                    (),
                 ),
-            ))
-            insertadas += 1
-
-    # 5. Caducidad automática, auditoría comunitaria y alertas de vencimiento
-    write_stmts.append((
-        "UPDATE promociones SET estado_auditoria = 'Vencida' "
-        "WHERE fecha_fin != '' AND fecha_fin < ? AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
-        (hoy_iso,),
-    ))
-    write_stmts.append((
-        "UPDATE promociones SET estado_auditoria = 'En revisión' "
-        "WHERE COALESCE(reportes_count, 0) >= 2 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
-        (),
-    ))
-
-    alertas_actualizadas = 0
-    for row in existentes:
-        nueva_alerta = calcular_alerta_vencimiento(
-            hoy,
-            str(row.get("vigencia_detalle") or ""),
-            str(row.get("frecuencia_tope") or ""),
+            ],
         )
-        if nueva_alerta != str(row.get("alerta_vencimiento") or ""):
-            write_stmts.append((
-                "UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?",
-                (nueva_alerta, row["id"]),
-            ))
-            alertas_actualizadas += 1
 
-    _ejecutar_en_lotes(pipeline_url, turso_token, write_stmts)
+        # 2. Consultar conteos vigentes actuales por entidad/fuente y cargar promociones de Turso
+        conteos_por_entidad, conteos_por_fuente, total_vigentes_previo = consultar_conteos_vigentes_turso(
+            pipeline_url,
+            turso_token,
+        )
+        total_vigentes_conocido = total_vigentes_previo
+        print(
+            f"Promociones vigentes actuales en Turso: {total_vigentes_previo} "
+            f"({len(conteos_por_entidad)} entidades, {len(conteos_por_fuente)} fuentes)"
+        )
 
-    # 6. Conteos finales y registro de auditoría en Turso
-    conteos = turso_execute_pipeline(
-        pipeline_url,
-        turso_token,
-        [
-            ("SELECT COUNT(*) AS total FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'", ()),
-            ("SELECT COUNT(*) AS total FROM promociones WHERE COALESCE(estado_auditoria, 'Verificada') = 'Vencida'", ()),
-        ],
-    )
-    total_vigentes = conteos[0][0]["total"] if conteos and conteos[0] else 0
-    total_vencidas = conteos[1][0]["total"] if len(conteos) > 1 and conteos[1] else 0
+        existentes = turso_query(
+            pipeline_url,
+            turso_token,
+            "SELECT id, entidad, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
+            "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa "
+            "FROM promociones",
+        )
+        print(f"Promociones cargadas desde Turso: {len(existentes)}")
 
-    detalle_log = " | ".join(logs)
-    turso_execute_pipeline(
-        pipeline_url,
-        turso_token,
-        [
-            ("BEGIN", ()),
-            (
-                "INSERT INTO metadata_actualizacion (fecha_hora, fuentes_ok, fuentes_total, detalle_log) "
-                "VALUES (?, ?, ?, ?)",
-                (ahora_str, ok_count, len(FEEDS_OFICIALES), detalle_log),
-            ),
-            (
-                "INSERT INTO log_actualizaciones (fecha_hora, origen, fuentes_ok, promos_activas, promos_dadas_baja, detalle) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (ahora_str, "GitHub Actions (Turso)", ok_count, total_vigentes, total_vencidas, detalle_log),
-            ),
-            ("COMMIT", ()),
-        ],
-    )
+        # 3. Recolectar novedades desde MODO y portales oficiales con validación de integridad
+        candidatas: List[dict] = []
+        logs: List[str] = []
 
-    print(
-        f"[OK] Turso actualizado ({ahora_str} ART) · "
-        f"Actualizadas: {actualizadas} | Nuevas: {insertadas} | Alertas: {alertas_actualizadas} | "
-        f"Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | Portales OK: {ok_count}/{len(FEEDS_OFICIALES)}"
-    )
+        # 3a. Fuente MODO (Flight stream)
+        error_modo = ""
+        promos_modo: List[dict] = []
+        fuente_modo = ""
+        try:
+            promos_modo, fuente_modo = obtener_promos_modo()
+        except Exception as exc:
+            error_modo = f"{type(exc).__name__}: {exc}"
 
-    # 7. Limpiar caché en memoria de Render al instante
-    cache_ok = False
-    if cache_clear_url:
-        cache_ok = limpiar_cache_render(cache_clear_url)
+        promos_modo_vigentes = [p for p in promos_modo if p.get("fecha_fin", "") >= hoy_iso]
+        prev_modo = (
+            conteos_por_fuente.get(normalizar_clave("API Pública MODO"), 0)
+            or conteos_por_entidad.get(normalizar_clave("MODO"), 0)
+        )
+        modo_valido, adv_modo = validar_integridad_fuente(
+            nombre_fuente="MODO Sync (API Pública MODO)",
+            cantidad_nueva=len(promos_modo_vigentes),
+            cantidad_actual_turso=prev_modo,
+            error_scraping=error_modo,
+        )
+        if modo_valido:
+            candidatas.extend(promos_modo_vigentes)
+            logs.append(f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo_vigentes)} detectadas")
+        else:
+            assert adv_modo is not None
+            fuentes_protegidas.append(adv_modo)
+            print(f"[WARN] {adv_modo}")
+            logs.append(f"MODO Sync ({fuente_modo or 'sin respuesta'}): PROTEGIDA ({adv_modo})")
 
-    return {
-        "fecha_hora": ahora_str,
-        "actualizadas": actualizadas,
-        "insertadas": insertadas,
-        "alertas_actualizadas": alertas_actualizadas,
-        "gemini_extraidas": gemini_extraidas,
-        "total_vigentes": total_vigentes,
-        "fuentes_ok": ok_count,
-        "fuentes_total": len(FEEDS_OFICIALES),
-        "cache_cleared": cache_ok,
-    }
+        # 3b. Portales oficiales (+ Gemini si hay API key)
+        ok_count = 0
+        gemini_extraidas = 0
+
+        for feed in FEEDS_OFICIALES:
+            prev_entidad = conteos_por_entidad.get(normalizar_clave(feed["entidad"]), 0)
+            ok, msg, texto_limpio = consultar_portal_oficial(feed)
+            if ok:
+                ok_count += 1
+                error_gemini = ""
+                extraidas: List[dict] = []
+                try:
+                    extraidas = parsear_promos_con_gemini(
+                        entidad=feed["entidad"],
+                        tipo_entidad=feed["tipo_entidad"],
+                        url_fuente=feed["url"],
+                        texto_web=texto_limpio,
+                        hoy_iso=hoy_iso,
+                    )
+                except Exception as exc:
+                    error_gemini = f"{type(exc).__name__}: {exc}"
+
+                fuente_valida, adv_feed = validar_integridad_fuente(
+                    nombre_fuente=feed["nombre"],
+                    cantidad_nueva=len(extraidas),
+                    cantidad_actual_turso=prev_entidad,
+                    error_scraping=error_gemini,
+                )
+                if fuente_valida:
+                    gemini_extraidas += len(extraidas)
+                    candidatas.extend(extraidas)
+                    msg = f"{msg} · Gemini: {len(extraidas)} promos"
+                else:
+                    assert adv_feed is not None
+                    fuentes_protegidas.append(adv_feed)
+                    print(f"[WARN] {adv_feed}")
+                    msg = f"{msg} · PROTEGIDA ({adv_feed})"
+            else:
+                _, adv_feed = validar_integridad_fuente(
+                    nombre_fuente=feed["nombre"],
+                    cantidad_nueva=0,
+                    cantidad_actual_turso=prev_entidad,
+                    error_scraping=msg,
+                )
+                if adv_feed:
+                    fuentes_protegidas.append(adv_feed)
+                    print(f"[WARN] {adv_feed}")
+                msg = f"{msg} · PROTEGIDA"
+            logs.append(f"{feed['nombre']}: {msg}")
+
+        # 4. Armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)
+        write_stmts: List[Tuple[str, Sequence[Any]]] = []
+        actualizadas = 0
+        insertadas = 0
+        ids_actualizados = set()
+        claves_insertadas = set()
+
+        for pm in candidatas:
+            if pm["fecha_fin"] < hoy_iso:
+                continue
+
+            existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
+            if existente:
+                pid = existente["id"]
+                if pid in ids_actualizados:
+                    continue
+                ids_actualizados.add(pid)
+                write_stmts.append((
+                    """
+                    UPDATE promociones
+                    SET porcentaje = ?,
+                        tope_reintegro = CASE WHEN ? > 0 THEN ? ELSE tope_reintegro END,
+                        dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
+                        fecha_fin = ?,
+                        ultima_actualizacion = ?,
+                        estado_auditoria = 'Verificada',
+                        activa = 1
+                    WHERE id = ?
+                    """,
+                    (
+                        int(pm["porcentaje"]),
+                        int(pm["tope_reintegro"]),
+                        int(pm["tope_reintegro"]),
+                        pm["dias_semana"],
+                        pm["dias_semana"],
+                        pm["fecha_fin"],
+                        hoy_iso,
+                        pid,
+                    ),
+                ))
+                actualizadas += 1
+            else:
+                if pm.get("solo_actualizar_si_no_es_modo") and pm["entidad"].upper() != "MODO":
+                    continue
+
+                clave_ins = (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
+                if clave_ins in claves_insertadas:
+                    continue
+                claves_insertadas.add(clave_ins)
+
+                es_modo = pm["entidad"].upper() == "MODO"
+                estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Condicional"
+                detalle_acum = (
+                    "Acumula con promociones bancarias vigentes pagando con QR MODO"
+                    if es_modo
+                    else ""
+                )
+                rail_pago = (
+                    "QR MODO desde app bancaria o app MODO (no usar QR Mercado Pago)"
+                    if es_modo
+                    else pm["medio_pago"]
+                )
+
+                write_stmts.append((
+                    """
+                    INSERT INTO promociones (
+                        entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
+                        porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
+                        cuotas_sin_interes, vigencia_detalle, fuente, activa,
+                        ultima_actualizacion, zona_geografica, estado_acumulable,
+                        detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
+                        demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count
+                    ) VALUES (
+                        ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?,
+                        ?, ?, ?, 1,
+                        ?, 'Todo el país', ?,
+                        ?, 'Presencial y tienda online oficial', ?, ?,
+                        'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0
+                    )
+                    """,
+                    (
+                        pm["entidad"],
+                        pm["tipo_entidad"],
+                        pm["segmento"],
+                        pm["rubro"],
+                        pm["comercio"],
+                        pm["dias_semana"],
+                        int(pm["porcentaje"]),
+                        int(pm["tope_reintegro"]),
+                        pm["frecuencia_tope"],
+                        pm["medio_pago"],
+                        int(pm.get("cuotas_sin_interes") or 0),
+                        pm["vigencia_detalle"],
+                        pm["fuente"],
+                        hoy_iso,
+                        estado_acum,
+                        detalle_acum,
+                        rail_pago,
+                        pm["exclusiones_criticas"],
+                        pm["url_fuente"],
+                        pm["fecha_fin"],
+                    ),
+                ))
+                insertadas += 1
+
+        # 5. Caducidad automática, auditoría comunitaria y alertas de vencimiento
+        write_stmts.append((
+            "UPDATE promociones SET estado_auditoria = 'Vencida' "
+            "WHERE fecha_fin != '' AND fecha_fin < ? AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+            (hoy_iso,),
+        ))
+        write_stmts.append((
+            "UPDATE promociones SET estado_auditoria = 'En revisión' "
+            "WHERE COALESCE(reportes_count, 0) >= 2 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+            (),
+        ))
+
+        alertas_actualizadas = 0
+        for row in existentes:
+            nueva_alerta = calcular_alerta_vencimiento(
+                hoy,
+                str(row.get("vigencia_detalle") or ""),
+                str(row.get("frecuencia_tope") or ""),
+            )
+            if nueva_alerta != str(row.get("alerta_vencimiento") or ""):
+                write_stmts.append((
+                    "UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?",
+                    (nueva_alerta, row["id"]),
+                ))
+                alertas_actualizadas += 1
+
+        _ejecutar_en_lotes(pipeline_url, turso_token, write_stmts)
+
+        # 6. Conteos finales y registro de auditoría en Turso
+        conteos = turso_execute_pipeline(
+            pipeline_url,
+            turso_token,
+            [
+                ("SELECT COUNT(*) AS total FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'", ()),
+                ("SELECT COUNT(*) AS total FROM promociones WHERE COALESCE(estado_auditoria, 'Verificada') = 'Vencida'", ()),
+            ],
+        )
+        total_vigentes = conteos[0][0]["total"] if conteos and conteos[0] else 0
+        total_vencidas = conteos[1][0]["total"] if len(conteos) > 1 and conteos[1] else 0
+        total_vigentes_conocido = total_vigentes
+
+        detalle_log = " | ".join(logs)
+        turso_execute_pipeline(
+            pipeline_url,
+            turso_token,
+            [
+                ("BEGIN", ()),
+                (
+                    "INSERT INTO metadata_actualizacion (fecha_hora, fuentes_ok, fuentes_total, detalle_log) "
+                    "VALUES (?, ?, ?, ?)",
+                    (ahora_str, ok_count, len(FEEDS_OFICIALES), detalle_log),
+                ),
+                (
+                    "INSERT INTO log_actualizaciones (fecha_hora, origen, fuentes_ok, promos_activas, promos_dadas_baja, detalle) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (ahora_str, "GitHub Actions (Turso)", ok_count, total_vigentes, total_vencidas, detalle_log),
+                ),
+                ("COMMIT", ()),
+            ],
+        )
+
+        print(
+            f"[OK] Turso actualizado ({ahora_str} ART) · "
+            f"Actualizadas: {actualizadas} | Nuevas: {insertadas} | Alertas: {alertas_actualizadas} | "
+            f"Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | Portales OK: {ok_count}/{len(FEEDS_OFICIALES)} | "
+            f"Fuentes protegidas: {len(fuentes_protegidas)}"
+        )
+
+        # 7. Limpiar caché en memoria de Render al instante
+        cache_ok = False
+        if cache_clear_url:
+            cache_ok = limpiar_cache_render(cache_clear_url)
+            estado_cache = "OK (caché refrescado)" if cache_ok else "Falló (expirará por TTL)"
+        else:
+            estado_cache = "Omitido (URL no configurada)"
+
+        # 8. Enviar resumen por Telegram
+        mensaje_telegram = _formatear_mensaje_telegram(
+            ahora_str=ahora_str,
+            total_activas=total_vigentes,
+            fuentes_protegidas=fuentes_protegidas,
+            estado_cache=estado_cache,
+            actualizadas=actualizadas,
+            insertadas=insertadas,
+        )
+        telegram_ok = enviar_notificacion_telegram(mensaje_telegram)
+
+        return {
+            "fecha_hora": ahora_str,
+            "actualizadas": actualizadas,
+            "insertadas": insertadas,
+            "alertas_actualizadas": alertas_actualizadas,
+            "gemini_extraidas": gemini_extraidas,
+            "total_vigentes": total_vigentes,
+            "fuentes_ok": ok_count,
+            "fuentes_total": len(FEEDS_OFICIALES),
+            "fuentes_protegidas": fuentes_protegidas,
+            "cache_cleared": cache_ok,
+            "telegram_enviado": telegram_ok,
+        }
+    except Exception as exc:
+        error_msg = f"{type(exc).__name__}: {exc}"
+        print(f"[ERROR] Excepción crítica durante actualización en Turso: {error_msg}", file=sys.stderr)
+        mensaje_error = _formatear_mensaje_telegram(
+            ahora_str=ahora_str,
+            total_activas=total_vigentes_conocido,
+            fuentes_protegidas=fuentes_protegidas,
+            estado_cache=estado_cache,
+            error_critico=error_msg,
+        )
+        enviar_notificacion_telegram(mensaje_error)
+        raise
 
 
 def main() -> int:
@@ -830,9 +1089,20 @@ def main() -> int:
     cache_clear_url = os.getenv("RENDER_CACHE_CLEAR_URL", RENDER_CACHE_CLEAR_URL_DEFAULT).strip()
 
     if not turso_url or not turso_token:
-        print(
+        msg = (
             "Faltan variables de entorno requeridas: TURSO_DATABASE_URL y TURSO_AUTH_TOKEN.\n"
             "Configuralas como secrets en GitHub Actions o exportalas localmente."
+        )
+        print(msg)
+        ahora_str = datetime.now(TZ_AR).strftime("%d/%m/%Y %H:%M")
+        enviar_notificacion_telegram(
+            _formatear_mensaje_telegram(
+                ahora_str=ahora_str,
+                total_activas=None,
+                fuentes_protegidas=[],
+                estado_cache="No ejecutado",
+                error_critico="Faltan variables de entorno TURSO_DATABASE_URL / TURSO_AUTH_TOKEN",
+            )
         )
         return 1
 
