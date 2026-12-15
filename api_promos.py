@@ -1,3 +1,4 @@
+import base64
 import os
 import sqlite3
 import re
@@ -5,7 +6,8 @@ import threading
 import time
 import unicodedata
 from datetime import datetime
-from typing import Optional, List
+from typing import Any, Optional, List, Sequence, Tuple
+import requests
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -482,10 +484,123 @@ def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]
         detail=f"AI_PROVIDER inválido ('{provider}'). Valores soportados: 'gemini' o 'anthropic'.",
     )
 
+SQL_PROMOS_VIGENTES = (
+    "SELECT * FROM promociones "
+    "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
+)
+TURSO_TIMEOUT_SECONDS = 15.0
+
+
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _turso_config() -> Tuple[str, str]:
+    url = os.getenv("TURSO_DATABASE_URL", "").strip()
+    token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
+    return url, token
+
+
+def usar_turso() -> bool:
+    url, token = _turso_config()
+    return bool(url and token)
+
+
+def _turso_pipeline_url(raw_url: str) -> str:
+    url = raw_url.strip().rstrip("/")
+    if url.startswith("libsql://"):
+        url = "https://" + url[len("libsql://"):]
+    elif url.startswith("wss://"):
+        url = "https://" + url[len("wss://"):]
+    elif url.startswith("ws://"):
+        url = "http://" + url[len("ws://"):]
+    if not url.endswith("/v2/pipeline"):
+        url = f"{url}/v2/pipeline"
+    return url
+
+
+def _turso_encode_arg(value: Any) -> dict:
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, bool):
+        return {"type": "integer", "value": "1" if value else "0"}
+    if isinstance(value, int):
+        return {"type": "integer", "value": str(value)}
+    if isinstance(value, float):
+        return {"type": "float", "value": value}
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"type": "blob", "base64": base64.b64encode(bytes(value)).decode("ascii")}
+    return {"type": "text", "value": str(value)}
+
+
+def _turso_decode_value(cell: dict) -> Any:
+    tipo = cell.get("type")
+    if tipo == "null":
+        return None
+    if tipo == "integer":
+        return int(cell["value"])
+    if tipo == "float":
+        return float(cell["value"])
+    if tipo == "text":
+        return str(cell["value"])
+    if tipo == "blob":
+        return base64.b64decode(cell.get("base64", ""))
+    return cell.get("value")
+
+
+def turso_execute_pipeline(
+    statements: Sequence[Tuple[str, Sequence[Any]]],
+    timeout: float = TURSO_TIMEOUT_SECONDS,
+) -> List[List[dict]]:
+    raw_url, token = _turso_config()
+    if not raw_url or not token:
+        raise RuntimeError("TURSO_DATABASE_URL y TURSO_AUTH_TOKEN no están configuradas.")
+
+    pipeline_url = _turso_pipeline_url(raw_url)
+    requests_body: List[dict] = []
+    for sql, params in statements:
+        stmt: dict = {"sql": sql}
+        if params:
+            stmt["args"] = [_turso_encode_arg(v) for v in params]
+        requests_body.append({"type": "execute", "stmt": stmt})
+    requests_body.append({"type": "close"})
+
+    resp = requests.post(
+        pipeline_url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        json={"requests": requests_body},
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    body = resp.json()
+
+    resultados: List[List[dict]] = []
+    for entry in body.get("results", []):
+        if entry.get("type") == "error":
+            err = entry.get("error") or {}
+            code = err.get("code") or "TURSO_ERROR"
+            msg = err.get("message") or "Error desconocido en Turso"
+            raise RuntimeError(f"{code}: {msg}")
+        response = entry.get("response") or {}
+        if response.get("type") == "execute":
+            res = response.get("result") or {}
+            cols = [c["name"] for c in res.get("cols", [])]
+            rows = [
+                {col: _turso_decode_value(cell) for col, cell in zip(cols, row)}
+                for row in res.get("rows", [])
+            ]
+            resultados.append(rows)
+    return resultados
+
+
+def turso_query(sql: str, params: Sequence[Any] = ()) -> List[dict]:
+    resultados = turso_execute_pipeline([(sql, params)])
+    return resultados[0] if resultados else []
 
 
 CACHE_TTL_SECONDS = 600  # 10 minutos
@@ -503,15 +618,22 @@ def get_promos_vigentes() -> List[dict]:
         if _promos_cache["data"] is not None and ahora < _promos_cache["expires_at"]:
             return _promos_cache["data"]
 
-        conn = get_db()
-        try:
-            cur = conn.cursor()
-            rows = cur.execute(
-                "SELECT * FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
-            ).fetchall()
-            data = [dict(r) for r in rows]
-        finally:
-            conn.close()
+        if usar_turso():
+            try:
+                data = turso_query(SQL_PROMOS_VIGENTES)
+            except (requests.RequestException, RuntimeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Error al consultar promociones en Turso: {exc}",
+                )
+        else:
+            conn = get_db()
+            try:
+                cur = conn.cursor()
+                rows = cur.execute(SQL_PROMOS_VIGENTES).fetchall()
+                data = [dict(r) for r in rows]
+            finally:
+                conn.close()
 
         _promos_cache["data"] = data
         _promos_cache["expires_at"] = time.monotonic() + CACHE_TTL_SECONDS
@@ -594,31 +716,74 @@ def reportar_promocion(promo_id: int, payload: ReporteIn):
     if payload.motivo not in motivos_validos:
         raise HTTPException(status_code=400, detail=f"Motivo inválido. Usar uno de: {sorted(motivos_validos)}")
 
-    conn = get_db()
-    cur = conn.cursor()
-    existe = cur.execute("SELECT id, reportes_count FROM promociones WHERE id = ?", (promo_id,)).fetchone()
-    if not existe:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Promoción no encontrada")
-
     ahora = datetime.now().strftime("%d/%m/%Y %H:%M")
-    cur.execute(
-        "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
-        (promo_id, payload.motivo, ahora),
-    )
-    cur.execute(
-        "UPDATE promociones SET reportes_count = COALESCE(reportes_count, 0) + 1 WHERE id = ?",
-        (promo_id,),
-    )
-    cur.execute(
-        "UPDATE promociones SET estado_auditoria = 'En revisión' WHERE id = ? AND COALESCE(reportes_count, 0) >= 2",
-        (promo_id,),
-    )
-    conn.commit()
-    nuevo_estado = cur.execute(
-        "SELECT reportes_count, estado_auditoria FROM promociones WHERE id = ?", (promo_id,)
-    ).fetchone()
-    conn.close()
+
+    if usar_turso():
+        try:
+            existe = turso_query(
+                "SELECT id, reportes_count FROM promociones WHERE id = ?",
+                (promo_id,),
+            )
+            if not existe:
+                raise HTTPException(status_code=404, detail="Promoción no encontrada")
+
+            resultados = turso_execute_pipeline([
+                ("BEGIN", ()),
+                (
+                    "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
+                    (promo_id, payload.motivo, ahora),
+                ),
+                (
+                    "UPDATE promociones SET reportes_count = COALESCE(reportes_count, 0) + 1 WHERE id = ?",
+                    (promo_id,),
+                ),
+                (
+                    "UPDATE promociones SET estado_auditoria = 'En revisión' WHERE id = ? AND COALESCE(reportes_count, 0) >= 2",
+                    (promo_id,),
+                ),
+                (
+                    "SELECT reportes_count, estado_auditoria FROM promociones WHERE id = ?",
+                    (promo_id,),
+                ),
+                ("COMMIT", ()),
+            ])
+            nuevo_estado = resultados[4][0]
+        except HTTPException:
+            raise
+        except (requests.RequestException, RuntimeError, ValueError, IndexError) as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Error al registrar el reporte en Turso: {exc}",
+            )
+    else:
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            existe = cur.execute("SELECT id, reportes_count FROM promociones WHERE id = ?", (promo_id,)).fetchone()
+            if not existe:
+                raise HTTPException(status_code=404, detail="Promoción no encontrada")
+
+            cur.execute(
+                "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
+                (promo_id, payload.motivo, ahora),
+            )
+            cur.execute(
+                "UPDATE promociones SET reportes_count = COALESCE(reportes_count, 0) + 1 WHERE id = ?",
+                (promo_id,),
+            )
+            cur.execute(
+                "UPDATE promociones SET estado_auditoria = 'En revisión' WHERE id = ? AND COALESCE(reportes_count, 0) >= 2",
+                (promo_id,),
+            )
+            conn.commit()
+            nuevo_estado = dict(
+                cur.execute(
+                    "SELECT reportes_count, estado_auditoria FROM promociones WHERE id = ?", (promo_id,)
+                ).fetchone()
+            )
+        finally:
+            conn.close()
+
     clear_promos_cache()
 
     return {
