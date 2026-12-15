@@ -590,6 +590,306 @@
       background: var(--border-subtle);
     }
 
+    /* Quick Actions (Estoy en la caja + Mejores oportunidades) */
+    .quick-actions-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .quick-action-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 40px;
+      padding: 0 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: var(--shadow-xs);
+      transition: all 0.15s;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .quick-action-btn:hover {
+      border-color: var(--brand);
+      color: var(--brand);
+    }
+
+    .quick-action-btn.caja-btn {
+      border-color: #bfdbfe;
+      background: #eff6ff;
+      color: #0369a1;
+    }
+
+    .quick-action-btn.caja-btn.active {
+      background: linear-gradient(135deg, #0f2c59, #0284c7);
+      border-color: #0f2c59;
+      color: #ffffff;
+    }
+
+    .quick-action-btn.opp-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    /* Modo Caja Panel */
+    .caja-panel {
+      display: none;
+      margin-bottom: 12px;
+    }
+
+    .caja-banner {
+      background: linear-gradient(135deg, #0f2c59, #0284c7);
+      color: #ffffff;
+      padding: 13px 15px;
+      border-radius: var(--radius-lg);
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .caja-banner-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 800;
+      margin-bottom: 4px;
+    }
+
+    .caja-banner-sub {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: rgba(255, 255, 255, 0.92);
+    }
+
+    .caja-search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .caja-card {
+      background: var(--surface);
+      border: 1.5px solid #bae6fd;
+      border-left: 5px solid #0284c7;
+      border-radius: var(--radius-lg);
+      padding: 15px;
+      margin-bottom: 10px;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .caja-step {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .caja-step strong {
+      color: var(--text);
+    }
+
+    /* Mejores oportunidades del día */
+    .opp-section {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 13px;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .opp-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .opp-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .opp-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text);
+    }
+
+    .opp-day-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--emerald);
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald-border);
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .opp-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .opp-card {
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      cursor: pointer;
+      text-align: left;
+      font-family: inherit;
+      width: 100%;
+      transition: border-color 0.15s, background 0.15s, transform 0.15s;
+    }
+
+    .opp-card:hover {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+
+    .opp-kicker {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--brand);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+
+    .opp-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .opp-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .opp-meta {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.35;
+    }
+
+    /* Promo Badges & Complete Details */
+    .pct-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .cuotas-pill {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--brand-soft);
+      color: var(--brand);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .promo-badges-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 9px;
+    }
+
+    .acum-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    .acum-pill.si {
+      background: var(--emerald-soft);
+      color: var(--emerald);
+      border: 1px solid var(--emerald-border);
+    }
+
+    .acum-pill.no {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+
+    .acum-pill.cond {
+      background: var(--amber-soft);
+      color: var(--amber);
+      border: 1px solid #fde68a;
+    }
+
+    .tope-optimo-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+
+    .detail-box {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 9px 10px;
+      margin-bottom: 9px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .detail-box strong {
+      color: var(--text);
+    }
+
     /* Wallet (Mis Bancos) View */
     .wallet-header {
       display: flex;
@@ -1286,6 +1586,10 @@
         grid-column: 1 / -1;
       }
 
+      .opp-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
       .bank-grid {
         grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
         gap: 10px;
@@ -1381,6 +1685,46 @@
 
         <div class="days-row" id="filaDias"></div>
       </div>
+
+      <div class="quick-actions-row" id="quickActionsRow">
+        <button type="button" class="quick-action-btn caja-btn" id="btnModoCaja">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+          <span id="btnModoCajaTxt">Estoy en la caja</span>
+        </button>
+        <button type="button" class="quick-action-btn opp-btn active" id="btnOportunidades">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+          </svg>
+          <span>Mejores oportunidades del día</span>
+        </button>
+      </div>
+
+      <div class="caja-panel" id="modoCajaPanel">
+        <div class="caja-banner">
+          <div class="caja-banner-title">
+            <span id="cajaBannerTitulo">Modo Caja</span>
+            <button type="button" class="text-btn" id="btnSalirCajaBanner" style="color:#ffffff; text-decoration:underline;">Salir</button>
+          </div>
+          <p class="caja-banner-sub">Escribí el local donde estás parado y te muestro la mejor tarjeta para pasar ahora.</p>
+        </div>
+        <div class="caja-search-wrap">
+          <span class="search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </span>
+          <input id="inputLocalCaja" class="search-input" type="text" placeholder="¿Dónde estás pagando ahora? Ej: Coto, Carrefour, YPF, Farmacity..." autocomplete="off" />
+          <button type="button" class="clear-btn" id="btnLimpiarLocalCaja" aria-label="Limpiar local">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="opp-section" id="oportunidadesWrap"></div>
 
       <div class="wallet-bar">
         <div class="wallet-bar-left">
@@ -1583,6 +1927,10 @@
       promos: [],
       combos: [],
       cargando: false,
+      modoCaja: false,
+      diaPrevioCaja: null,
+      localCaja: "",
+      mostrarOportunidades: true,
       mensajesChat: [],
       enviandoChat: false,
       escuchandoVoz: false
@@ -1629,6 +1977,32 @@
 
     function fmtPesos(n) {
       return Math.round(Number(n) || 0).toLocaleString("es-AR");
+    }
+
+    function fmtFechaValidez(iso) {
+      if (!iso) return "";
+      const s = String(iso).trim();
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+      return s;
+    }
+
+    function getGastoMaxTope(item) {
+      const pct = Number(item.porcentaje) || 0;
+      const tope = Number(item.tope_reintegro) || 0;
+      if (pct > 0 && tope > 0) return Math.round((tope * 100) / pct);
+      return null;
+    }
+
+    function getClaseAcumulable(estado) {
+      const txt = String(estado || "").trim().toLowerCase();
+      if (txt.startsWith("acumulable")) return "si";
+      if (txt.startsWith("no acumulable")) return "no";
+      return "cond";
+    }
+
+    function getDiaHoy() {
+      return DIAS[new Date().getDay()];
     }
 
     function calcularAhorro(item, monto) {
@@ -1711,6 +2085,11 @@
       btnTodos.className = "day-pill" + (state.dia === "" ? " active" : "");
       btnTodos.textContent = "Todos";
       btnTodos.onclick = () => {
+        if (state.modoCaja) {
+          state.modoCaja = false;
+          state.diaPrevioCaja = null;
+          actualizarControlesModoCaja();
+        }
         state.dia = "";
         renderDias();
         actualizarContextoAsistente();
@@ -1723,6 +2102,11 @@
         btn.className = "day-pill" + (state.dia === d ? " active" : "");
         btn.textContent = d;
         btn.onclick = () => {
+          if (state.modoCaja && d !== getDiaHoy()) {
+            state.modoCaja = false;
+            state.diaPrevioCaja = null;
+            actualizarControlesModoCaja();
+          }
           state.dia = state.dia === d ? "" : d;
           renderDias();
           actualizarContextoAsistente();
@@ -1800,6 +2184,139 @@
       btn.querySelector("span").textContent = abierto ? "Ocultar" : "Detalles";
     }
 
+    function abrirPromoDesdeOportunidad(promoId) {
+      const card = document.querySelector(`article.card[data-promo-id="${promoId}"]`);
+      if (!card) return;
+      card.classList.add("open");
+      const toggleSpan = card.querySelector(".details-toggle span");
+      if (toggleSpan) toggleSpan.textContent = "Ocultar";
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    function actualizarControlesModoCaja() {
+      const quickRow = document.getElementById("quickActionsRow");
+      const btnCaja = document.getElementById("btnModoCaja");
+      const btnCajaTxt = document.getElementById("btnModoCajaTxt");
+      const btnOpp = document.getElementById("btnOportunidades");
+      const cajaPanel = document.getElementById("modoCajaPanel");
+      const cajaTitulo = document.getElementById("cajaBannerTitulo");
+      const oppWrap = document.getElementById("oportunidadesWrap");
+
+      const esPromos = state.vista === "promos";
+      if (quickRow) quickRow.style.display = esPromos ? "grid" : "none";
+      if (btnCaja) btnCaja.classList.toggle("active", state.modoCaja);
+      if (btnCajaTxt) btnCajaTxt.textContent = state.modoCaja ? "Salir de Modo Caja" : "Estoy en la caja";
+      if (btnOpp) {
+        btnOpp.classList.toggle("active", state.mostrarOportunidades && !state.modoCaja);
+        btnOpp.style.opacity = state.modoCaja ? "0.5" : "1";
+      }
+      if (cajaPanel) cajaPanel.style.display = (esPromos && state.modoCaja) ? "block" : "none";
+      if (cajaTitulo) cajaTitulo.textContent = `Modo Caja · Hoy (${getDiaHoy()})`;
+      if (oppWrap && (!esPromos || state.modoCaja || !state.mostrarOportunidades)) {
+        oppWrap.style.display = "none";
+      }
+    }
+
+    function toggleModoCaja() {
+      const diaHoy = getDiaHoy();
+      if (!state.modoCaja) {
+        state.diaPrevioCaja = state.dia;
+        state.modoCaja = true;
+        state.dia = diaHoy;
+        renderDias();
+        actualizarContextoAsistente();
+        actualizarControlesModoCaja();
+        cargarDatos();
+        setTimeout(() => {
+          const el = document.getElementById("inputLocalCaja");
+          if (el) el.focus();
+        }, 120);
+      } else {
+        state.modoCaja = false;
+        state.localCaja = "";
+        const elLocal = document.getElementById("inputLocalCaja");
+        const btnLimpiarLocal = document.getElementById("btnLimpiarLocalCaja");
+        if (elLocal) elLocal.value = "";
+        if (btnLimpiarLocal) btnLimpiarLocal.style.display = "none";
+        if (state.diaPrevioCaja !== null) {
+          state.dia = state.diaPrevioCaja;
+          state.diaPrevioCaja = null;
+        }
+        renderDias();
+        actualizarContextoAsistente();
+        actualizarControlesModoCaja();
+        cargarDatos();
+      }
+    }
+
+    function renderOportunidades(items) {
+      const oppWrap = document.getElementById("oportunidadesWrap");
+      if (!oppWrap) return;
+
+      if (state.vista !== "promos" || state.modoCaja || !state.mostrarOportunidades || !items || items.length === 0) {
+        oppWrap.style.display = "none";
+        oppWrap.innerHTML = "";
+        return;
+      }
+
+      const diaHoy = getDiaHoy();
+      const diaHoyNorm = normalizar(diaHoy);
+      const deHoy = items.filter(p => normalizar(p.dias_semana).includes(diaHoyNorm));
+      const base = deHoy.length > 0 ? deHoy : items;
+      const top3 = [...base].sort((a, b) => {
+        if (state.monto && state.monto > 0) {
+          const diffA = calcularAhorro(b, state.monto) - calcularAhorro(a, state.monto);
+          if (diffA !== 0) return diffA;
+        }
+        const diffP = (b.porcentaje || 0) - (a.porcentaje || 0);
+        if (diffP !== 0) return diffP;
+        return (b.tope_reintegro || 0) - (a.tope_reintegro || 0);
+      }).slice(0, 3);
+
+      const etiquetaDia = deHoy.length > 0 ? `Hoy · ${diaHoy}` : (state.dia || "Toda la semana");
+
+      oppWrap.style.display = "block";
+      oppWrap.innerHTML = `
+        <div class="opp-header">
+          <div class="opp-title-wrap">
+            <h3 class="opp-title">Mejores oportunidades del día</h3>
+            <span class="opp-day-tag">${escaparHtml(etiquetaDia)}</span>
+          </div>
+          <button type="button" class="text-btn" id="btnOcultarOpp">Ocultar</button>
+        </div>
+        <div class="opp-grid">
+          ${top3.map(r => {
+            const comShort = String(r.comercio || "").split("/")[0].trim();
+            const topeT = r.tope_reintegro && r.tope_reintegro > 0 ? `Tope $${fmtPesos(r.tope_reintegro)}` : "Sin tope fijo";
+            const gastoMax = getGastoMaxTope(r);
+            const ahorro = calcularAhorro(r, state.monto);
+            const extraTxt = (state.monto && state.monto > 0 && ahorro > 0)
+              ? `Ahorrás $${fmtPesos(ahorro)}`
+              : (gastoMax ? `Tope hasta $${fmtPesos(gastoMax)}` : (r.medio_pago || "Según bases"));
+            return `
+              <button type="button" class="opp-card" onclick="abrirPromoDesdeOportunidad(${r.id})">
+                <div class="opp-kicker">Destacado · ${escaparHtml(r.rubro || "General")}</div>
+                <div class="opp-row">
+                  <span class="opp-name">${escaparHtml(r.entidad)} · ${escaparHtml(comShort)}</span>
+                  <span class="pct-pill">${r.porcentaje}% OFF</span>
+                </div>
+                <div class="opp-meta">${topeT} · ${escaparHtml(extraTxt)}</div>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+
+      const btnOcultarOpp = document.getElementById("btnOcultarOpp");
+      if (btnOcultarOpp) {
+        btnOcultarOpp.onclick = () => {
+          state.mostrarOportunidades = false;
+          actualizarControlesModoCaja();
+          oppWrap.style.display = "none";
+        };
+      }
+    }
+
     function renderLista() {
       const listaEl = document.getElementById("lista");
       const subEl = document.getElementById("subtitulo");
@@ -1812,6 +2329,105 @@
       }
 
       if (state.vista === "promos") {
+        actualizarControlesModoCaja();
+
+        if (state.modoCaja) {
+          const diaHoy = getDiaHoy();
+          const diaHoyNorm = normalizar(diaHoy);
+          const qCaja = normalizar(state.localCaja || state.busqueda);
+
+          let itemsCaja = state.promos.filter(p => {
+            const aplicaHoy = !p.dias_semana || normalizar(p.dias_semana).includes(diaHoyNorm) || normalizar(p.dias_semana).includes("todos");
+            if (!aplicaHoy) return false;
+            if (!qCaja) return true;
+            return (
+              normalizar(p.comercio).includes(qCaja) ||
+              normalizar(p.rubro).includes(qCaja) ||
+              normalizar(p.entidad).includes(qCaja)
+            );
+          });
+
+          itemsCaja = [...itemsCaja].sort((a, b) => {
+            if (state.monto && state.monto > 0) {
+              const diffA = calcularAhorro(b, state.monto) - calcularAhorro(a, state.monto);
+              if (diffA !== 0) return diffA;
+            }
+            const diffP = (b.porcentaje || 0) - (a.porcentaje || 0);
+            if (diffP !== 0) return diffP;
+            return (b.tope_reintegro || 0) - (a.tope_reintegro || 0);
+          });
+
+          subEl.textContent = `Modo Caja · ${itemsCaja.length} opciones hoy (${diaHoy})`;
+
+          if (itemsCaja.length === 0) {
+            listaEl.innerHTML = `
+              <div class="state-box">
+                <div class="state-icon">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                  </svg>
+                </div>
+                <h3 class="state-title">Sin promociones hoy en ese local</h3>
+                <p class="state-text">${qCaja ? `No hay promociones vigentes hoy ${escaparHtml(diaHoy)} para "${escaparHtml((state.localCaja || state.busqueda).trim())}" con tus filtros actuales.` : `No hay promociones vigentes hoy ${escaparHtml(diaHoy)} para tus bancos seleccionados.`}</p>
+              </div>
+            `;
+            return;
+          }
+
+          listaEl.innerHTML = itemsCaja.slice(0, 8).map(r => {
+            const est = getEstilo(r.entidad);
+            const ahorro = calcularAhorro(r, state.monto);
+            const neto = typeof r.monto_neto === "number" ? r.monto_neto : Math.max((state.monto || 0) - ahorro, 0);
+            const topeTxt = r.tope_reintegro && r.tope_reintegro > 0 ? `Tope $${fmtPesos(r.tope_reintegro)}` : "Sin tope fijo";
+            const gastoMax = getGastoMaxTope(r);
+            const canal = r.canal_valido || "Presencial";
+            const appInstruccion = String(r.medio_pago || "").toLowerCase().includes("modo")
+              ? "Abrí la app MODO o la app de tu banco y escaneá con QR MODO."
+              : `Pagá directo con ${r.medio_pago || "el medio habilitado"} (evitá billeteras de terceros).`;
+            const comoPagar = r.rail_pago || appInstruccion;
+            const fechaFinTxt = fmtFechaValidez(r.fecha_fin);
+            const validezTxt = [r.vigencia_detalle, fechaFinTxt ? `Válido hasta ${fechaFinTxt}` : ""].filter(Boolean).join(" · ");
+            const exclTxt = r.exclusiones_criticas || "Revisar exclusiones en legales.";
+            const demoraTxt = r.demora_acreditacion ? ` · ${r.demora_acreditacion}` : "";
+            const acumTxt = r.estado_acumulable || "Según condiciones";
+            const acumDet = r.detalle_acumulable ? ` — ${r.detalle_acumulable}` : "";
+            const legales = r.url_fuente && r.url_fuente.trim() ? r.url_fuente.trim() : "https://www.modo.com.ar/promos";
+
+            return `
+              <article class="caja-card">
+                <div class="card-header">
+                  <div class="card-identity">
+                    <span class="entity-badge" style="background:${est.bg};color:${est.color}">${est.sigla}</span>
+                    <div class="card-titles">
+                      <h3 class="card-comercio">${escaparHtml(r.entidad)} · ${escaparHtml(r.comercio)}</h3>
+                      <p class="card-entidad">${escaparHtml(r.rubro || "General")}${gastoMax ? ` · Tope hasta $${fmtPesos(gastoMax)}` : ""}</p>
+                    </div>
+                  </div>
+                  <span class="pct-pill">${r.porcentaje}% OFF · ${topeTxt}</span>
+                </div>
+
+                ${state.monto && state.monto > 0 && ahorro > 0 ? `
+                  <div class="savings-strip">
+                    <div class="savings-main">
+                      <span class="savings-label">Te vuelven</span>
+                      <span class="savings-amount">$${fmtPesos(ahorro)}</span>
+                    </div>
+                    <span class="savings-neto">Pagás neto <strong>$${fmtPesos(neto)}</strong></span>
+                  </div>
+                ` : ""}
+
+                <div class="caja-step"><strong>1. Cómo pagar (${escaparHtml(canal)}):</strong> ${escaparHtml(comoPagar)}</div>
+                <div class="caja-step"><strong>2. Letra chica y vigencia:</strong> ${escaparHtml(exclTxt)}${escaparHtml(demoraTxt)}${validezTxt ? ` · ${escaparHtml(validezTxt)}` : ""}</div>
+                <div class="caja-step">
+                  <strong>3. Acumulabilidad:</strong> ${escaparHtml(acumTxt)}${escaparHtml(acumDet)}
+                  · <a class="action-link" href="${escaparHtml(legales)}" target="_blank" rel="noopener noreferrer">Ver términos y condiciones</a>
+                </div>
+              </article>
+            `;
+          }).join("");
+          return;
+        }
+
         let items = state.promos.filter(p => {
           if (!q) return true;
           return normalizar(p.comercio).includes(q) || normalizar(p.rubro).includes(q) || normalizar(p.entidad).includes(q);
@@ -1826,6 +2442,8 @@
           if (diffPct !== 0) return diffPct;
           return (b.tope_reintegro || 0) - (a.tope_reintegro || 0);
         });
+
+        renderOportunidades(items);
 
         const diaTxt = state.dia ? state.dia : "Todos los días";
         subEl.textContent = `${items.length} beneficios · ${diaTxt}`;
@@ -1848,26 +2466,44 @@
         listaEl.innerHTML = items.map(item => {
           const est = getEstilo(item.entidad);
           const ahorro = calcularAhorro(item, state.monto);
-          const neto = typeof item.monto_neto === "number" ? item.monto_neto : Math.max(state.monto - ahorro, 0);
+          const neto = typeof item.monto_neto === "number" ? item.monto_neto : Math.max((state.monto || 0) - ahorro, 0);
           const topeTxt = item.tope_reintegro && item.tope_reintegro > 0 ? `Tope $${fmtPesos(item.tope_reintegro)}` : "Sin tope fijo";
           const freqTxt = item.frecuencia_tope ? ` · ${item.frecuencia_tope}` : "";
+          const gastoMax = getGastoMaxTope(item);
           const medio = item.rail_pago || item.medio_pago || "Según condiciones";
           const legales = item.url_fuente && item.url_fuente.trim() ? item.url_fuente.trim() : "https://www.modo.com.ar/promos";
+          const segmento = item.segmento && item.segmento !== "Cartera General" ? ` · ${item.segmento}` : "";
+          const cuotas = Number(item.cuotas_sin_interes) || 0;
+          const acumEstado = item.estado_acumulable || "";
+          const acumClase = getClaseAcumulable(acumEstado);
+          const fechaFinTxt = fmtFechaValidez(item.fecha_fin);
+          const programa = item.programa_loyalty && item.programa_loyalty !== "Descuento Directo" ? item.programa_loyalty : "";
+          const enRevision = String(item.estado_auditoria || "") === "En revisión";
 
           return `
-            <article class="card">
+            <article class="card" data-promo-id="${item.id}">
               <div class="card-header">
                 <div class="card-identity">
                   <span class="entity-badge" style="background:${est.bg};color:${est.color}">${est.sigla}</span>
                   <div class="card-titles">
                     <h3 class="card-comercio">${escaparHtml(item.comercio)}</h3>
-                    <p class="card-entidad">${escaparHtml(item.entidad)} · ${escaparHtml(item.rubro || "General")}</p>
+                    <p class="card-entidad">${escaparHtml(item.entidad)} · ${escaparHtml(item.rubro || "General")}${escaparHtml(segmento)}</p>
                   </div>
                 </div>
-                <span class="pct-pill">${item.porcentaje}% OFF</span>
+                <div class="pct-stack">
+                  <span class="pct-pill">${item.porcentaje}% OFF</span>
+                  ${cuotas > 0 ? `<span class="cuotas-pill">Hasta ${cuotas} cuotas s/i</span>` : ""}
+                </div>
               </div>
 
-              ${state.monto > 0 && ahorro > 0 ? `
+              <div class="promo-badges-row">
+                ${acumEstado ? `<span class="acum-pill ${acumClase}">${escaparHtml(acumEstado)}</span>` : ""}
+                ${gastoMax ? `<span class="tope-optimo-pill">Aprovechás el tope hasta $${fmtPesos(gastoMax)}</span>` : ""}
+                ${programa ? `<span class="tope-optimo-pill">${escaparHtml(programa)}</span>` : ""}
+                ${enRevision ? `<span class="acum-pill no">En revisión por reportes</span>` : ""}
+              </div>
+
+              ${state.monto && state.monto > 0 && ahorro > 0 ? `
                 <div class="savings-strip">
                   <div class="savings-main">
                     <span class="savings-label">Ahorrás</span>
@@ -1887,6 +2523,12 @@
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
                     ${escaparHtml(item.dias_semana || "Todos los días")}
                   </span>
+                  ${fechaFinTxt ? `
+                    <span class="meta-item">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                      Hasta ${escaparHtml(fechaFinTxt)}
+                    </span>
+                  ` : ""}
                 </div>
                 <button class="details-toggle" onclick="toggleDetalles(this)">
                   <span>Detalles</span>
@@ -1899,17 +2541,38 @@
               <div class="card-details">
                 <div class="detail-line">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
-                  <div><strong>Cómo pagar:</strong> ${escaparHtml(medio)}</div>
+                  <div>
+                    <strong>Cómo pagar:</strong> ${escaparHtml(medio)}
+                    ${item.canal_valido ? `<br/><strong>Canal válido:</strong> ${escaparHtml(item.canal_valido)}` : ""}
+                    ${item.demora_acreditacion ? `<br/><strong>Acreditación:</strong> ${escaparHtml(item.demora_acreditacion)}` : ""}
+                  </div>
                 </div>
+
+                ${(acumEstado || item.detalle_acumulable) ? `
+                  <div class="detail-box">
+                    <strong>Acumulabilidad:</strong> ${escaparHtml(acumEstado || "Según bases")}
+                    ${item.detalle_acumulable ? `<div style="margin-top:3px;">${escaparHtml(item.detalle_acumulable)}</div>` : ""}
+                  </div>
+                ` : ""}
+
+                <div class="detail-box">
+                  <strong>Validez y condiciones:</strong>
+                  ${item.vigencia_detalle ? ` ${escaparHtml(item.vigencia_detalle)}` : ` ${escaparHtml(item.dias_semana || "Todos los días")}`}
+                  ${fechaFinTxt ? ` · <strong>Válido hasta:</strong> ${escaparHtml(fechaFinTxt)}` : ""}
+                  ${item.alerta_vencimiento ? ` · ${escaparHtml(item.alerta_vencimiento)}` : ""}
+                  ${item.zona_geografica ? `<div style="margin-top:3px;"><strong>Alcance:</strong> ${escaparHtml(item.zona_geografica)}${item.segmento ? ` · <strong>Segmento:</strong> ${escaparHtml(item.segmento)}` : ""}</div>` : ""}
+                </div>
+
                 ${item.exclusiones_criticas ? `
                   <div class="detail-warn">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
-                    <span>${escaparHtml(item.exclusiones_criticas)}</span>
+                    <span><strong>Términos y exclusiones:</strong> ${escaparHtml(item.exclusiones_criticas)}</span>
                   </div>
                 ` : ""}
+
                 <div class="detail-actions">
                   <a class="action-link" href="${escaparHtml(legales)}" target="_blank" rel="noopener noreferrer">
-                    <span>Ver legales oficiales</span>
+                    <span>Ver términos y condiciones oficiales</span>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
                   </a>
                   <button class="action-report" onclick="reportarPromo(${item.id}, '${escaparHtml(item.entidad)}', '${escaparHtml(item.comercio)}')">
@@ -1922,6 +2585,7 @@
           `;
         }).join("");
       } else if (state.vista === "combos") {
+        actualizarControlesModoCaja();
         const items = state.combos.filter(c => {
           const okTexto = !q || normalizar(c.comercio).includes(q) || normalizar(c.rubro).includes(q) || normalizar(c.entidad_1).includes(q) || normalizar(c.entidad_2).includes(q);
           if (!okTexto) return false;
@@ -2292,6 +2956,7 @@
         vistaAsistente.style.display = "none";
         vistaExplorar.style.display = "block";
         filaSimulador.style.display = nuevaVista === "promos" ? "grid" : "none";
+        actualizarControlesModoCaja();
         if (anterior !== nuevaVista || state.promos.length === 0) {
           cargarDatos();
         } else {
@@ -2323,6 +2988,40 @@
     document.getElementById("navAsistente").onclick = () => cambiarVista("asistente");
     document.getElementById("btnEditarBancos").onclick = () => cambiarVista("bancos");
     document.getElementById("ctxChipBancos").onclick = () => cambiarVista("bancos");
+    document.getElementById("btnModoCaja").onclick = () => toggleModoCaja();
+    document.getElementById("btnSalirCajaBanner").onclick = () => {
+      if (state.modoCaja) toggleModoCaja();
+    };
+    document.getElementById("btnOportunidades").onclick = () => {
+      if (state.modoCaja) {
+        toggleModoCaja();
+        state.mostrarOportunidades = true;
+        return;
+      }
+      state.mostrarOportunidades = !state.mostrarOportunidades;
+      actualizarControlesModoCaja();
+      renderLista();
+    };
+
+    const inputLocalCaja = document.getElementById("inputLocalCaja");
+    const btnLimpiarLocalCaja = document.getElementById("btnLimpiarLocalCaja");
+    if (inputLocalCaja) {
+      inputLocalCaja.oninput = (e) => {
+        state.localCaja = e.target.value;
+        if (btnLimpiarLocalCaja) {
+          btnLimpiarLocalCaja.style.display = state.localCaja ? "inline-flex" : "none";
+        }
+        renderLista();
+      };
+    }
+    if (btnLimpiarLocalCaja) {
+      btnLimpiarLocalCaja.onclick = () => {
+        state.localCaja = "";
+        if (inputLocalCaja) inputLocalCaja.value = "";
+        btnLimpiarLocalCaja.style.display = "none";
+        renderLista();
+      };
+    }
 
     const dnavPromos = document.getElementById("dnavPromos");
     const dnavCombos = document.getElementById("dnavCombos");
@@ -2392,6 +3091,7 @@
     // Init
     actualizarBadgeBancos();
     actualizarContextoAsistente();
+    actualizarControlesModoCaja();
     renderDias();
     renderChat();
     cargarDatos();
