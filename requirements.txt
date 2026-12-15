@@ -2,6 +2,8 @@ streamlit
 pandas
 requests
 anthropic
+google-genai
 beautifulsoup4
 fastapi
 uvicorn
+

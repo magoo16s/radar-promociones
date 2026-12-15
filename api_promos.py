@@ -1,12 +1,14 @@
+import os
 import sqlite3
 import re
+import unicodedata
 from datetime import datetime
 from typing import Optional, List
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 DB_PATH = "promos_bancarias.db"
 
@@ -26,6 +28,408 @@ app.add_middleware(
 
 class ReporteIn(BaseModel):
     motivo: str
+
+
+class AsistenteIn(BaseModel):
+    pregunta: str = Field(..., min_length=1, description="Consulta del usuario sobre promociones")
+    bancos: Optional[List[str]] = Field(default=None, description="Entidades seleccionadas por el usuario")
+    dia: Optional[str] = Field(default=None, description="Día de la semana opcional, ej: Miércoles")
+    monto: Optional[float] = Field(default=None, ge=0, description="Monto estimado de compra en pesos")
+
+
+DIAS_SEMANA_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+DIAS_MAP = {
+    "lunes": "Lunes",
+    "martes": "Martes",
+    "miercoles": "Miércoles",
+    "jueves": "Jueves",
+    "viernes": "Viernes",
+    "sabado": "Sábado",
+    "domingo": "Domingo",
+}
+
+STOPWORDS_ES = {
+    "que", "cual", "cuales", "como", "donde", "para", "con", "sin", "por",
+    "una", "uno", "unos", "unas", "los", "las", "del", "hay", "tengo",
+    "conviene", "mejor", "mejores", "descuento", "descuentos", "promo",
+    "promos", "promocion", "promociones", "beneficio", "beneficios",
+    "ahorro", "ahorrar", "pagar", "pago", "compra", "comprar", "pesos",
+    "hoy", "manana", "dia", "dias", "semana", "este", "esta", "estos",
+    "estas", "mis", "bancos", "banco", "tarjeta", "tarjetas", "usando",
+    "usar", "quiero", "necesito", "gastar", "gasto", "monto", "calculame",
+    "calcular", "cuanto", "sale", "queda", "seria", "hacer", "ir", "puedo",
+    "tienen", "tiene", "mas", "menos", "algo", "algun", "alguna", "algunos",
+    "sobre", "entre", "todos", "todas", "todo", "toda", "ahora", "estoy",
+    "voy", "aprox", "pesos", "plata", "tope", "reintegro", "billetera",
+}
+
+SINONIMOS_RUBRO = {
+    "Supermercados": {
+        "super", "supermercado", "supermercados", "chango", "changomas", "coto",
+        "carrefour", "jumbo", "disco", "vea", "dia", "compras", "mercaderia",
+    },
+    "Combustibles": {
+        "nafta", "combustible", "combustibles", "ypf", "shell", "axion", "puma",
+        "estacion", "cargar", "tanque", "diesel", "infinia", "vpower", "quantium",
+    },
+    "Gastronomía": {
+        "gastronomia", "comer", "restaurante", "restaurantes", "resto", "bar",
+        "bares", "cafe", "cafeteria", "cafeterias", "cena", "almuerzo",
+        "merienda", "desayuno", "delivery", "pedidosya", "rappi", "helado",
+        "heladeria", "pizza", "hamburguesa", "mcdonalds", "burger", "starbucks",
+    },
+    "Farmacias y Perfumerías": {
+        "farmacia", "farmacias", "perfumeria", "perfumerias", "farmacity",
+        "remedios", "medicamentos", "perfume", "cosmetica", "farma",
+    },
+    "Carnicerías y Granjas": {
+        "carne", "carniceria", "carnicerias", "asado", "pollo", "granja",
+        "granjas", "pescaderia", "pescaderias",
+    },
+    "Indumentaria y Shoppings": {
+        "ropa", "indumentaria", "shopping", "shoppings", "campera", "jean",
+        "zara", "abasto", "unicenter", "palermo", "dot", "alcorta", "remera",
+    },
+    "Deportes y Calzado": {
+        "deporte", "deportes", "zapatillas", "calzado", "gimnasio", "nike",
+        "adidas", "dexter", "sportline",
+    },
+    "Cines, Librerías y Ocio": {
+        "cine", "cines", "pelicula", "entradas", "libro", "libros", "libreria",
+        "librerias", "teatro", "ocio", "hoyts", "cinemark", "yenny",
+    },
+    "Electro y Tecnología": {
+        "electro", "electrodomesticos", "tecnologia", "celular", "celulares",
+        "notebook", "tele", "televisor", "heladera", "lavarropas", "fravega",
+        "megatone", "cetrogar", "musimundo",
+    },
+    "Hogar y Construcción": {
+        "hogar", "construccion", "ferreteria", "pintura", "pintureria",
+        "muebles", "colchon", "easy", "sodimac", "arredo", "decoracion",
+    },
+    "Comercios de Barrio": {
+        "barrio", "almacen", "almacenes", "verduleria", "verdulerias",
+        "panaderia", "panaderias", "dietetica", "dieteticas", "kiosco",
+    },
+    "Ferias y Mercados": {
+        "feria", "ferias", "mercado", "mercados",
+    },
+}
+
+
+def normalizar_texto(texto: str) -> str:
+    s = unicodedata.normalize("NFKD", str(texto or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    return s.lower().strip()
+
+
+def fmt_pesos_ar(valor: float) -> str:
+    return f"${int(round(valor)):,}".replace(",", ".")
+
+
+def detectar_dia_en_pregunta(pregunta_norm: str) -> Optional[str]:
+    if re.search(r"\b(que dias?|cual dia|cuando conviene|cuando hay|toda la semana|todos los dias)\b", pregunta_norm):
+        return ""
+    for clave, nombre in DIAS_MAP.items():
+        if re.search(rf"\b{clave}\b", pregunta_norm):
+            return nombre
+    if re.search(r"\bhoy\b", pregunta_norm):
+        return DIAS_SEMANA_ES[datetime.now().weekday()]
+    if re.search(r"\bmanana\b", pregunta_norm):
+        return DIAS_SEMANA_ES[(datetime.now().weekday() + 1) % 7]
+    return None
+
+
+def detectar_monto_en_pregunta(pregunta: str) -> Optional[float]:
+    texto = normalizar_texto(pregunta)
+    m_mil = re.search(r"(?:\$\s*)?(\d+(?:[.,]\d+)?)\s*(mil|lucas?)\b", texto)
+    if m_mil:
+        num = float(m_mil.group(1).replace(",", "."))
+        return round(num * 1000.0, 2)
+
+    m_pesos = re.search(r"\$\s*(\d{1,3}(?:\.\d{3})+|\d{3,})", pregunta)
+    if not m_pesos:
+        m_pesos = re.search(r"\b(\d{1,3}(?:\.\d{3})+|\d{4,})\s*(?:pesos|ars)\b", texto)
+    if m_pesos:
+        limpio = m_pesos.group(1).replace(".", "")
+        try:
+            val = float(limpio)
+            if val > 0:
+                return val
+        except ValueError:
+            return None
+    return None
+
+
+def consultar_promos_para_asistente(
+    pregunta: str,
+    bancos: Optional[List[str]] = None,
+    dia: Optional[str] = None,
+    monto: Optional[float] = None,
+    max_items: int = 24,
+):
+    pregunta_norm = normalizar_texto(pregunta)
+    dia_pregunta = detectar_dia_en_pregunta(pregunta_norm)
+
+    if dia_pregunta is not None:
+        dia_efectivo = dia_pregunta
+    elif dia and normalizar_texto(dia) not in {"todos", "todos los dias"}:
+        dia_efectivo = dia.strip()
+    else:
+        dia_efectivo = ""
+
+    monto_pregunta = detectar_monto_en_pregunta(pregunta)
+    monto_efectivo = monto_pregunta if monto_pregunta is not None else float(monto or 0.0)
+
+    bancos_limpios = [b.strip() for b in (bancos or []) if b and b.strip()]
+    bancos_norm = {normalizar_texto(b) for b in bancos_limpios}
+
+    conn = get_db()
+    cur = conn.cursor()
+    rows = cur.execute(
+        "SELECT * FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
+    ).fetchall()
+    conn.close()
+
+    filtradas = []
+    for r in rows:
+        item = dict(r)
+        if bancos_norm and normalizar_texto(item.get("entidad", "")) not in bancos_norm:
+            continue
+        if dia_efectivo:
+            if not re.search(rf"\b{re.escape(normalizar_texto(dia_efectivo))}\b", normalizar_texto(item.get("dias_semana", ""))):
+                continue
+
+        ahorro, neto = calcular_ahorro(
+            float(item.get("porcentaje") or 0),
+            float(item.get("tope_reintegro") or 0),
+            monto_efectivo,
+        )
+        item["ahorro_simulado"] = ahorro
+        item["neto_simulado"] = neto
+        filtradas.append(item)
+
+    tokens = [
+        t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
+        if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
+    ]
+    rubros_objetivo = set()
+    for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
+        if any(tok in sin_set for tok in tokens):
+            rubros_objetivo.add(normalizar_texto(rubro_nombre))
+
+    puntuadas = []
+    for item in filtradas:
+        score = 0
+        comercio_n = normalizar_texto(item.get("comercio", ""))
+        rubro_n = normalizar_texto(item.get("rubro", ""))
+        entidad_n = normalizar_texto(item.get("entidad", ""))
+        extras_n = normalizar_texto(
+            " ".join([
+                str(item.get("medio_pago") or ""),
+                str(item.get("rail_pago") or ""),
+                str(item.get("segmento") or ""),
+                str(item.get("vigencia_detalle") or ""),
+                str(item.get("programa_loyalty") or ""),
+            ])
+        )
+
+        if rubro_n in rubros_objetivo:
+            score += 4
+        for tok in tokens:
+            if tok in comercio_n:
+                score += 5
+            elif tok in entidad_n:
+                score += 4
+            elif tok in rubro_n:
+                score += 3
+            elif tok in extras_n:
+                score += 2
+        puntuadas.append((score, item))
+
+    con_match = [par for par in puntuadas if par[0] > 0]
+    seleccion = con_match if con_match else puntuadas
+
+    if monto_efectivo > 0:
+        seleccion.sort(
+            key=lambda x: (x[0], x[1]["ahorro_simulado"], x[1]["porcentaje"], x[1]["tope_reintegro"]),
+            reverse=True,
+        )
+    else:
+        seleccion.sort(
+            key=lambda x: (x[0], x[1]["porcentaje"], x[1]["tope_reintegro"]),
+            reverse=True,
+        )
+
+    items_finales = [item for _, item in seleccion[:max_items]]
+    return items_finales, {
+        "bancos": bancos_limpios,
+        "dia": dia_efectivo or None,
+        "monto": monto_efectivo if monto_efectivo > 0 else None,
+        "total_disponibles": len(filtradas),
+    }
+
+
+def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
+    bancos_txt = ", ".join(filtros["bancos"]) if filtros["bancos"] else "Todos los bancos y billeteras"
+    dia_txt = filtros["dia"] or "Todos los días"
+    monto = filtros["monto"]
+    monto_txt = fmt_pesos_ar(monto) if monto else "No especificado"
+
+    encabezado = (
+        f"CONTEXTO DEL USUARIO:\n"
+        f"- Bancos/billeteras filtrados: {bancos_txt}\n"
+        f"- Día considerado: {dia_txt}\n"
+        f"- Monto de compra de referencia: {monto_txt}\n"
+        f"- Total de promos vigentes que cumplen los filtros: {filtros['total_disponibles']} "
+        f"(mostrando {len(items)} más relevantes)\n\n"
+    )
+
+    if not items:
+        return (
+            encabezado
+            + "PROMOCIONES DISPONIBLES:\n"
+            + "(Ninguna promoción activa en la base coincide con los filtros indicados.)"
+        )
+
+    lineas = ["PROMOCIONES DISPONIBLES (única fuente válida):"]
+    for p in items:
+        seg = p.get("segmento") or ""
+        ent_label = f"{p['entidad']} ({seg})" if seg and seg != "Cartera General" else p["entidad"]
+        tope = float(p.get("tope_reintegro") or 0)
+        tope_txt = f"{fmt_pesos_ar(tope)} ({p.get('frecuencia_tope') or 'según bases'})" if tope > 0 else "Sin tope fijo"
+        pago = p.get("rail_pago") or p.get("medio_pago") or "Según condiciones"
+        partes = [
+            f"{ent_label}",
+            f"Rubro: {p['rubro']}",
+            f"Comercio: {p['comercio']}",
+            f"{p['porcentaje']}% OFF",
+            f"Tope: {tope_txt}",
+            f"Días: {p['dias_semana']}",
+            f"Pago: {pago}",
+        ]
+        if p.get("cuotas_sin_interes") and int(p["cuotas_sin_interes"]) > 0:
+            partes.append(f"Cuotas: {int(p['cuotas_sin_interes'])} s/i")
+        if p.get("estado_acumulable"):
+            partes.append(f"Acumulabilidad: {p['estado_acumulable']}")
+        if p.get("exclusiones_criticas"):
+            partes.append(f"Exclusiones: {p['exclusiones_criticas']}")
+        if monto and monto > 0:
+            bruto = monto * (float(p.get("porcentaje") or 0) / 100.0)
+            if tope > 0 and bruto >= tope:
+                nota_tope = "alcanza el tope"
+            elif tope > 0:
+                nota_tope = "no alcanza el tope"
+            else:
+                nota_tope = "sin tope fijo"
+            partes.append(
+                f"Cálculo para {fmt_pesos_ar(monto)}: ahorrás {fmt_pesos_ar(p['ahorro_simulado'])}, "
+                f"pagás {fmt_pesos_ar(p['neto_simulado'])} ({nota_tope})"
+            )
+        lineas.append("- " + " | ".join(partes))
+
+    return encabezado + "\n".join(lineas)
+
+
+SYSTEM_PROMPT_ASISTENTE = (
+    "Sos el asistente virtual de Radar de Promociones, una aplicación argentina de descuentos bancarios y billeteras.\n"
+    "Respondé siempre en español rioplatense claro, cercano y profesional (usá voseo: podés, pagás, ahorrás, tenés).\n\n"
+    "Reglas obligatorias:\n"
+    "1. Usá EXCLUSIVAMENTE las promociones listadas en PROMOCIONES DISPONIBLES. "
+    "Jamás inventes bancos, comercios, porcentajes, topes, cuotas ni días que no estén explícitamente en esa lista.\n"
+    "2. Si la lista está vacía o ninguna promo coincide con lo que pide el usuario, decilo con total honestidad "
+    "y sugerí revisar otro día o agregar más bancos en 'Mis Bancos'.\n"
+    "3. Calculá el ahorro exacto aplicando porcentaje y tope: ahorro = min(monto * porcentaje / 100, tope) cuando hay tope > 0; "
+    "neto = monto - ahorro. Mostrá los importes en pesos argentinos (ej. $7.500) e indicá cuando la compra alcanza el tope.\n"
+    "4. Mencioná de forma breve cómo pagar (por ejemplo QR MODO o tarjeta) y exclusiones críticas si corresponden.\n"
+    "5. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
+)
+
+
+def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]:
+    provider = os.getenv("AI_PROVIDER", "gemini").strip().lower() or "gemini"
+
+    if provider == "gemini":
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(
+                status_code=503,
+                detail="Falta configurar GEMINI_API_KEY en el servidor para usar el proveedor gemini.",
+            )
+        try:
+            from google import genai
+            from google.genai import types
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="Falta instalar el paquete 'google-genai' para usar el proveedor gemini.",
+            )
+
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+        try:
+            client = genai.Client(api_key=api_key)
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_prompt,
+                    temperature=0.2,
+                    max_output_tokens=700,
+                ),
+            )
+            texto = (resp.text or "").strip()
+            if not texto:
+                raise RuntimeError("Respuesta vacía del modelo Gemini.")
+            return texto, "gemini"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"No se pudo obtener respuesta de Gemini: {exc}",
+            )
+
+    if provider == "anthropic":
+        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+        if not api_key:
+            raise HTTPException(
+                status_code=503,
+                detail="Falta configurar ANTHROPIC_API_KEY en el servidor para usar el proveedor anthropic.",
+            )
+        try:
+            import anthropic
+        except ImportError:
+            raise HTTPException(
+                status_code=500,
+                detail="Falta instalar el paquete 'anthropic' para usar el proveedor anthropic.",
+            )
+
+        model_name = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip() or "claude-haiku-4-5-20251001"
+        try:
+            client = anthropic.Anthropic(api_key=api_key)
+            resp = client.messages.create(
+                model=model_name,
+                max_tokens=700,
+                system=system_prompt,
+                messages=[{"role": "user", "content": user_prompt}],
+            )
+            partes = [b.text for b in resp.content if getattr(b, "type", None) == "text" and getattr(b, "text", None)]
+            texto = "\n".join(partes).strip()
+            if not texto:
+                raise RuntimeError("Respuesta vacía del modelo Anthropic.")
+            return texto, "anthropic"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"No se pudo obtener respuesta de Anthropic: {exc}",
+            )
+
+    raise HTTPException(
+        status_code=500,
+        detail=f"AI_PROVIDER inválido ('{provider}'). Valores soportados: 'gemini' o 'anthropic'.",
+    )
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
@@ -198,6 +602,35 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
             })
 
     return {"total": len(combos), "items": combos[:10]}
+
+
+@app.post("/asistente")
+def consultar_asistente(payload: AsistenteIn):
+    pregunta = payload.pregunta.strip()
+    if not pregunta:
+        raise HTTPException(status_code=400, detail="La pregunta no puede estar vacía.")
+
+    items, filtros = consultar_promos_para_asistente(
+        pregunta=pregunta,
+        bancos=payload.bancos,
+        dia=payload.dia,
+        monto=payload.monto,
+    )
+    contexto = armar_contexto_promos(items, filtros)
+    user_prompt = f"{contexto}\n\nPREGUNTA DEL USUARIO:\n{pregunta}"
+
+    respuesta, provider = llamar_proveedor_ia(SYSTEM_PROMPT_ASISTENTE, user_prompt)
+    return {
+        "respuesta": respuesta,
+        "provider": provider,
+        "promos_consultadas": len(items),
+        "filtros_aplicados": {
+            "bancos": filtros["bancos"],
+            "dia": filtros["dia"],
+            "monto": filtros["monto"],
+        },
+    }
+
 
 @app.get("/app")
 def servir_pwa():
