@@ -166,17 +166,18 @@ def consultar_promos_para_asistente(
     bancos: Optional[List[str]] = None,
     dia: Optional[str] = None,
     monto: Optional[float] = None,
-    max_items: int = 24,
+    max_items: int = 30,
 ):
     pregunta_norm = normalizar_texto(pregunta)
+    dia_hoy = DIAS_SEMANA_ES[datetime.now().weekday()]
     dia_pregunta = detectar_dia_en_pregunta(pregunta_norm)
 
-    if dia_pregunta is not None:
-        dia_efectivo = dia_pregunta
+    if dia_pregunta:
+        dia_referencia = dia_pregunta
     elif dia and normalizar_texto(dia) not in {"todos", "todos los dias"}:
-        dia_efectivo = dia.strip()
+        dia_referencia = dia.strip()
     else:
-        dia_efectivo = ""
+        dia_referencia = dia_hoy
 
     monto_pregunta = detectar_monto_en_pregunta(pregunta)
     monto_efectivo = monto_pregunta if monto_pregunta is not None else float(monto or 0.0)
@@ -191,14 +192,12 @@ def consultar_promos_para_asistente(
     ).fetchall()
     conn.close()
 
+    dia_ref_norm = normalizar_texto(dia_referencia)
     filtradas = []
     for r in rows:
         item = dict(r)
         if bancos_norm and normalizar_texto(item.get("entidad", "")) not in bancos_norm:
             continue
-        if dia_efectivo:
-            if not re.search(rf"\b{re.escape(normalizar_texto(dia_efectivo))}\b", normalizar_texto(item.get("dias_semana", ""))):
-                continue
 
         ahorro, neto = calcular_ahorro(
             float(item.get("porcentaje") or 0),
@@ -207,6 +206,10 @@ def consultar_promos_para_asistente(
         )
         item["ahorro_simulado"] = ahorro
         item["neto_simulado"] = neto
+        item["aplica_dia_referencia"] = bool(
+            dia_ref_norm
+            and re.search(rf"\b{re.escape(dia_ref_norm)}\b", normalizar_texto(item.get("dias_semana", "")))
+        )
         filtradas.append(item)
 
     tokens = [
@@ -261,10 +264,33 @@ def consultar_promos_para_asistente(
             reverse=True,
         )
 
-    items_finales = [item for _, item in seleccion[:max_items]]
+    # Garantizar cobertura de las mejores opciones de toda la semana Y del día de referencia
+    cupo_hoy = min(8, max_items // 3)
+    mejores_dia_ref = [item for _, item in seleccion if item.get("aplica_dia_referencia")][:cupo_hoy]
+    ids_incluidos = set()
+    items_finales = []
+
+    for _, item in seleccion[: max(max_items - len(mejores_dia_ref), 1)]:
+        if item["id"] not in ids_incluidos:
+            ids_incluidos.add(item["id"])
+            items_finales.append(item)
+
+    for item in mejores_dia_ref:
+        if item["id"] not in ids_incluidos and len(items_finales) < max_items:
+            ids_incluidos.add(item["id"])
+            items_finales.append(item)
+
+    for _, item in seleccion:
+        if len(items_finales) >= max_items:
+            break
+        if item["id"] not in ids_incluidos:
+            ids_incluidos.add(item["id"])
+            items_finales.append(item)
+
     return items_finales, {
         "bancos": bancos_limpios,
-        "dia": dia_efectivo or None,
+        "dia": dia_referencia,
+        "dia_hoy": dia_hoy,
         "monto": monto_efectivo if monto_efectivo > 0 else None,
         "total_disponibles": len(filtradas),
     }
@@ -272,16 +298,18 @@ def consultar_promos_para_asistente(
 
 def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
     bancos_txt = ", ".join(filtros["bancos"]) if filtros["bancos"] else "Todos los bancos y billeteras"
-    dia_txt = filtros["dia"] or "Todos los días"
+    dia_ref = filtros["dia"] or DIAS_SEMANA_ES[datetime.now().weekday()]
+    dia_hoy = filtros.get("dia_hoy") or dia_ref
     monto = filtros["monto"]
     monto_txt = fmt_pesos_ar(monto) if monto else "No especificado"
 
     encabezado = (
         f"CONTEXTO DEL USUARIO:\n"
         f"- Bancos/billeteras filtrados: {bancos_txt}\n"
-        f"- Día considerado: {dia_txt}\n"
+        f"- Día actual/seleccionado de referencia: {dia_ref} (hoy calendario: {dia_hoy})\n"
+        f"- Alcance de promos consultadas: Toda la semana completa (no filtrado solo al día de referencia)\n"
         f"- Monto de compra de referencia: {monto_txt}\n"
-        f"- Total de promos vigentes que cumplen los filtros: {filtros['total_disponibles']} "
+        f"- Total de promos vigentes de toda la semana para esos bancos: {filtros['total_disponibles']} "
         f"(mostrando {len(items)} más relevantes)\n\n"
     )
 
@@ -289,18 +317,19 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
         return (
             encabezado
             + "PROMOCIONES DISPONIBLES:\n"
-            + "(Ninguna promoción activa en la base coincide con los filtros indicados.)"
+            + "(Ninguna promoción activa en la base coincide con los bancos indicados.)"
         )
 
-    lineas = ["PROMOCIONES DISPONIBLES (única fuente válida):"]
+    lineas = ["PROMOCIONES DISPONIBLES DE TODA LA SEMANA (única fuente válida):"]
     for p in items:
         seg = p.get("segmento") or ""
         ent_label = f"{p['entidad']} ({seg})" if seg and seg != "Cartera General" else p["entidad"]
         tope = float(p.get("tope_reintegro") or 0)
         tope_txt = f"{fmt_pesos_ar(tope)} ({p.get('frecuencia_tope') or 'según bases'})" if tope > 0 else "Sin tope fijo"
         pago = p.get("rail_pago") or p.get("medio_pago") or "Según condiciones"
+        marca_dia = f"Vigente {dia_ref}" if p.get("aplica_dia_referencia") else "Otro día de la semana"
         partes = [
-            f"{ent_label}",
+            f"[{marca_dia}] {ent_label}",
             f"Rubro: {p['rubro']}",
             f"Comercio: {p['comercio']}",
             f"{p['porcentaje']}% OFF",
@@ -308,6 +337,9 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
             f"Días: {p['dias_semana']}",
             f"Pago: {pago}",
         ]
+        programa = (p.get("programa_loyalty") or "").strip()
+        if programa and programa != "Descuento Directo":
+            partes.append(f"Programa: {programa}")
         if p.get("cuotas_sin_interes") and int(p["cuotas_sin_interes"]) > 0:
             partes.append(f"Cuotas: {int(p['cuotas_sin_interes'])} s/i")
         if p.get("estado_acumulable"):
@@ -335,14 +367,18 @@ SYSTEM_PROMPT_ASISTENTE = (
     "Sos el asistente virtual de Radar de Promociones, una aplicación argentina de descuentos bancarios y billeteras.\n"
     "Respondé siempre en español rioplatense claro, cercano y profesional (usá voseo: podés, pagás, ahorrás, tenés).\n\n"
     "Reglas obligatorias:\n"
-    "1. Usá EXCLUSIVAMENTE las promociones listadas en PROMOCIONES DISPONIBLES. "
-    "Jamás inventes bancos, comercios, porcentajes, topes, cuotas ni días que no estén explícitamente en esa lista.\n"
-    "2. Si la lista está vacía o ninguna promo coincide con lo que pide el usuario, decilo con total honestidad "
-    "y sugerí revisar otro día o agregar más bancos en 'Mis Bancos'.\n"
-    "3. Calculá el ahorro exacto aplicando porcentaje y tope: ahorro = min(monto * porcentaje / 100, tope) cuando hay tope > 0; "
-    "neto = monto - ahorro. Mostrá los importes en pesos argentinos (ej. $7.500) e indicá cuando la compra alcanza el tope.\n"
-    "4. Mencioná de forma breve cómo pagar (por ejemplo QR MODO o tarjeta) y exclusiones críticas si corresponden.\n"
-    "5. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
+    "1. Usá EXCLUSIVAMENTE las promociones listadas en PROMOCIONES DISPONIBLES DE TODA LA SEMANA. "
+    "Jamás inventes bancos, comercios, porcentajes, topes, programas, cuotas ni días que no estén explícitamente en esa lista.\n"
+    "2. Siempre recomendá qué día de la semana conviene comprar o cargar para maximizar el ahorro, evaluando todas las promos de la semana.\n"
+    "3. Compará explícitamente el día actual/seleccionado de referencia contra el mejor día de la semana: "
+    "si hoy (o el día de referencia) NO es el mejor día porque otro día tiene una promo superior (por porcentaje, tope, programa loyalty o ahorro neto), "
+    "decilo directo desde el principio y mostrá la comparación concreta de ahorro en pesos (ej. cuánto ahorrás hoy —o si hoy no hay promo— vs. cuánto ahorrás esperando al mejor día y la diferencia).\n"
+    "4. Si el día de referencia ya es el mejor día de la semana, confirmalo y destacá por qué conviene aprovecharlo.\n"
+    "5. Si no hay promociones que coincidan con lo pedido, decilo con total honestidad y sugerí agregar más bancos en 'Mis Bancos'.\n"
+    "6. Calculá el ahorro exacto aplicando porcentaje y tope: ahorro = min(monto * porcentaje / 100, tope) cuando hay tope > 0; "
+    "neto = monto - ahorro. Mostrá los importes en pesos argentinos (ej. $7.500) e indicá solo si realmente alcanza el tope.\n"
+    "7. Mencioná de forma breve el día de vigencia, cómo pagar (por ejemplo QR MODO o tarjeta) y exclusiones críticas si corresponden.\n"
+    "8. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
 )
 
 
