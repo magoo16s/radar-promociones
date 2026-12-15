@@ -128,11 +128,72 @@ SINONIMOS_RUBRO = {
     },
 }
 
+URLS_OFICIALES_ENTIDAD = {
+    "banco macro": "https://www.macro.com.ar/beneficios",
+    "banco galicia": "https://www.galicia.ar/personas/beneficios",
+    "banco santander": "https://www.santander.com.ar/banco/online/personas/beneficios",
+    "bbva": "https://www.bbva.com.ar/personas/beneficios.html",
+    "banco provincia": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
+    "cuenta dni": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
+    "banco ciudad": "https://www.bancociudad.com.ar/beneficios/",
+    "banco nacion": "https://www.bna.com.ar/Personas/Beneficios",
+    "icbc": "https://www.beneficios.icbc.com.ar/",
+    "banco supervielle": "https://www.supervielle.com.ar/personas/beneficios",
+    "banco patagonia": "https://www.bancopatagonia.com.ar/personas/beneficios.php",
+    "banco hipotecario": "https://www.hipotecario.com.ar/personas/beneficios/",
+    "banco credicoop": "https://www.bancocredicoop.coop/personas/beneficios",
+    "banco comafi": "https://www.comafi.com.ar/beneficios.html",
+    "modo": "https://www.modo.com.ar/promos",
+    "mercado pago": "https://www.mercadopago.com.ar/beneficios",
+    "personal pay": "https://www.personalpay.com.ar/beneficios",
+    "naranja x": "https://www.naranjax.com/beneficios",
+    "uala": "https://www.uala.com.ar/beneficios",
+    "buepp": "https://www.buepp.com.ar/",
+    "brubank": "https://www.brubank.com/",
+}
+
 
 def normalizar_texto(texto: str) -> str:
     s = unicodedata.normalize("NFKD", str(texto or ""))
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
     return s.lower().strip()
+
+
+def resolver_url_fuente(entidad: str, url_fuente: Any = None) -> str:
+    """Devuelve la URL oficial de la promoción o el portal oficial de la entidad."""
+    limpia = str(url_fuente or "").strip()
+    if limpia.startswith(("http://", "https://")):
+        return limpia
+    clave = normalizar_texto(entidad)
+    if clave in URLS_OFICIALES_ENTIDAD:
+        return URLS_OFICIALES_ENTIDAD[clave]
+    for ent_key, url in URLS_OFICIALES_ENTIDAD.items():
+        if ent_key in clave or clave in ent_key:
+            return url
+    return "https://www.modo.com.ar/promos"
+
+
+def _normalizar_fecha_verificacion(valor: Any) -> str:
+    texto = str(valor or "").strip()
+    if not texto:
+        return ""
+    m_iso_dt = re.match(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})", texto)
+    if m_iso_dt:
+        yyyy, mm, dd, hhmm = m_iso_dt.groups()
+        return f"{dd}/{mm}/{yyyy} {hhmm}"
+    m_iso_d = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", texto)
+    if m_iso_d:
+        yyyy, mm, dd = m_iso_d.groups()
+        return f"{dd}/{mm}/{yyyy}"
+    return texto
+
+
+def formatear_ultima_verificacion(ultima_verificacion: Any, ultima_actualizacion: Any = None) -> str:
+    """Devuelve la fecha/hora de última verificación en formato legible (DD/MM/YYYY HH:MM)."""
+    principal = _normalizar_fecha_verificacion(ultima_verificacion)
+    if principal:
+        return principal
+    return _normalizar_fecha_verificacion(ultima_actualizacion)
 
 
 def fmt_pesos_ar(valor: float) -> str:
@@ -624,8 +685,9 @@ _schema_asegurado_por_backend: set = set()
 def asegurar_columnas_reportes() -> None:
     """
     Asegura de forma segura (idempotente) que la tabla promociones tenga las columnas
-    reportes (INTEGER DEFAULT 0) y en_revision (INTEGER DEFAULT 0), y la tabla
-    reportes_usuarios para auditoría.
+    reportes (INTEGER DEFAULT 0), en_revision (INTEGER DEFAULT 0),
+    ultima_verificacion (TEXT DEFAULT '') y url_fuente (TEXT DEFAULT ''),
+    además de la tabla reportes_usuarios para auditoría.
     """
     backend = "turso" if usar_turso() else "sqlite"
     with _schema_lock:
@@ -652,6 +714,10 @@ def asegurar_columnas_reportes() -> None:
                 alter_stmts.append(("ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0", ()))
             if "en_revision" not in existentes:
                 alter_stmts.append(("ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0", ()))
+            if "ultima_verificacion" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''", ()))
+            if "url_fuente" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''", ()))
 
             for sql, params in alter_stmts:
                 try:
@@ -679,6 +745,10 @@ def asegurar_columnas_reportes() -> None:
                     cur.execute("ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0")
                 if "en_revision" not in existentes:
                     cur.execute("ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0")
+                if "ultima_verificacion" not in existentes:
+                    cur.execute("ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''")
+                if "url_fuente" not in existentes:
+                    cur.execute("ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''")
                 conn.commit()
             finally:
                 conn.close()
@@ -977,6 +1047,14 @@ def listar_promociones(
         )
         item["en_revision"] = en_revision
         item["reportes"] = int(item.get("reportes") or 0)
+        item["ultima_verificacion"] = formatear_ultima_verificacion(
+            item.get("ultima_verificacion"),
+            item.get("ultima_actualizacion"),
+        )
+        item["url_fuente"] = resolver_url_fuente(
+            str(item.get("entidad") or ""),
+            item.get("url_fuente"),
+        )
         if solo_verificadas and (en_revision or item.get("estado_auditoria") != "Verificada"):
             continue
         if ent_list and item["entidad"].lower() not in ent_list:

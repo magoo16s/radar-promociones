@@ -43,6 +43,30 @@ FEEDS_OFICIALES = [
     {"entidad": "Banco Nación", "tipo_entidad": "Banco", "nombre": "Banco Nación Beneficios", "url": "https://www.bna.com.ar/Personas/Beneficios"},
 ]
 
+URLS_OFICIALES_ENTIDAD = {
+    "banco macro": "https://www.macro.com.ar/beneficios",
+    "banco galicia": "https://www.galicia.ar/personas/beneficios",
+    "banco santander": "https://www.santander.com.ar/banco/online/personas/beneficios",
+    "bbva": "https://www.bbva.com.ar/personas/beneficios.html",
+    "banco provincia": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
+    "cuenta dni": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
+    "banco ciudad": "https://www.bancociudad.com.ar/beneficios/",
+    "banco nacion": "https://www.bna.com.ar/Personas/Beneficios",
+    "icbc": "https://www.beneficios.icbc.com.ar/",
+    "banco supervielle": "https://www.supervielle.com.ar/personas/beneficios",
+    "banco patagonia": "https://www.bancopatagonia.com.ar/personas/beneficios.php",
+    "banco hipotecario": "https://www.hipotecario.com.ar/personas/beneficios/",
+    "banco credicoop": "https://www.bancocredicoop.coop/personas/beneficios",
+    "banco comafi": "https://www.comafi.com.ar/beneficios.html",
+    "modo": "https://www.modo.com.ar/promos",
+    "mercado pago": "https://www.mercadopago.com.ar/beneficios",
+    "personal pay": "https://www.personalpay.com.ar/beneficios",
+    "naranja x": "https://www.naranjax.com/beneficios",
+    "uala": "https://www.uala.com.ar/beneficios",
+    "buepp": "https://www.buepp.com.ar/",
+    "brubank": "https://www.brubank.com/",
+}
+
 BILLETERAS = {"modo", "mercado pago", "cuenta dni", "personal pay", "uala", "naranja x", "buepp"}
 ENTIDADES_MEDIODIA = {"modo", "mercado pago", "cuenta dni"}
 PATRON_COMBUSTIBLES_MEDIODIA = re.compile(
@@ -238,6 +262,25 @@ def normalizar_rubro(rubro: str) -> str:
         if normalizar_clave(r) == clave:
             return r
     return "Otros"
+
+
+def resolver_url_fuente(
+    entidad: str,
+    url_candidata: Optional[str] = None,
+    url_respaldo: Optional[str] = None,
+) -> str:
+    """Devuelve la URL oficial válida de la promoción o del portal de la entidad."""
+    for candidata in (url_candidata, url_respaldo):
+        limpia = str(candidata or "").strip()
+        if limpia.startswith(("http://", "https://")):
+            return limpia
+    clave = normalizar_clave(entidad)
+    if clave in URLS_OFICIALES_ENTIDAD:
+        return URLS_OFICIALES_ENTIDAD[clave]
+    for ent_key, url in URLS_OFICIALES_ENTIDAD.items():
+        if ent_key in clave or clave in ent_key:
+            return url
+    return "https://www.modo.com.ar/promos"
 
 
 def calcular_alerta_vencimiento(hoy: datetime, vig_detalle: str, freq_tope: str) -> str:
@@ -500,7 +543,7 @@ Texto extraído:
             "vigencia_detalle": str(item.get("vigencia_detalle") or "Vigente según portal oficial").strip(),
             "fuente": "Actualización Automática Gemini",
             "fecha_fin": fecha_fin,
-            "url_fuente": url_fuente,
+            "url_fuente": resolver_url_fuente(entidad, item.get("url_fuente"), url_fuente),
             "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
             "solo_actualizar_si_no_es_modo": False,
         })
@@ -564,13 +607,15 @@ def limpiar_cache_render(cache_clear_url: str) -> bool:
 # Validaciones de integridad y notificaciones por Telegram
 # ---------------------------------------------------------------------------
 
-def asegurar_columnas_reportes_turso(pipeline_url: str, auth_token: str) -> None:
-    """Agrega de forma segura las columnas reportes y en_revision en promociones si no existen."""
+def asegurar_columnas_promociones_turso(pipeline_url: str, auth_token: str) -> None:
+    """Agrega de forma segura columnas de reportes y trazabilidad en promociones si no existen."""
     cols = turso_query(pipeline_url, auth_token, "PRAGMA table_info(promociones)")
     existentes = {str(c.get("name") or "").lower() for c in cols}
     for col_name, ddl in (
         ("reportes", "ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0"),
         ("en_revision", "ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0"),
+        ("ultima_verificacion", "ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''"),
+        ("url_fuente", "ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''"),
     ):
         if col_name not in existentes:
             try:
@@ -578,6 +623,11 @@ def asegurar_columnas_reportes_turso(pipeline_url: str, auth_token: str) -> None
             except RuntimeError as exc:
                 if "duplicate column name" not in str(exc).lower():
                     raise
+
+
+def asegurar_columnas_reportes_turso(pipeline_url: str, auth_token: str) -> None:
+    """Alias retrocompatible que asegura columnas de reportes y trazabilidad en promociones."""
+    asegurar_columnas_promociones_turso(pipeline_url, auth_token)
 
 
 def consultar_conteos_vigentes_turso(
@@ -823,8 +873,8 @@ def ejecutar_actualizacion_turso(
             ],
         )
 
-        # 1b. Asegurar columnas de reportes comunitarios en promociones
-        asegurar_columnas_reportes_turso(pipeline_url, turso_token)
+        # 1b. Asegurar columnas de reportes comunitarios y trazabilidad en promociones
+        asegurar_columnas_promociones_turso(pipeline_url, turso_token)
 
         # 2. Consultar conteos vigentes actuales por entidad/fuente y cargar promociones de Turso
         conteos_por_entidad, conteos_por_fuente, total_vigentes_previo = consultar_conteos_vigentes_turso(
@@ -840,8 +890,9 @@ def ejecutar_actualizacion_turso(
         existentes = turso_query(
             pipeline_url,
             turso_token,
-            "SELECT id, entidad, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
-            "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa "
+            "SELECT id, entidad, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
+            "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa, "
+            "url_fuente, ultima_verificacion "
             "FROM promociones",
         )
         print(f"Promociones cargadas desde Turso: {len(existentes)}")
@@ -849,6 +900,8 @@ def ejecutar_actualizacion_turso(
         # 3. Recolectar novedades desde MODO y portales oficiales con validación de integridad
         candidatas: List[dict] = []
         logs: List[str] = []
+        portales_verificados: Dict[str, str] = {}
+        entidades_fallidas: set = set()
 
         # 3a. Fuente MODO (Flight stream — aplica en corrida completa y en --mediodia)
         error_modo = ""
@@ -871,6 +924,7 @@ def ejecutar_actualizacion_turso(
             error_scraping=error_modo,
         )
         if modo_valido:
+            portales_verificados[normalizar_clave("MODO")] = "https://www.modo.com.ar/promos"
             if mediodia:
                 promos_modo_aplicables = [p for p in promos_modo_vigentes if _es_promo_mediodia(p)]
                 candidatas.extend(promos_modo_aplicables)
@@ -882,6 +936,7 @@ def ejecutar_actualizacion_turso(
                 candidatas.extend(promos_modo_vigentes)
                 logs.append(f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo_vigentes)} detectadas")
         else:
+            entidades_fallidas.add(normalizar_clave("MODO"))
             assert adv_modo is not None
             fuentes_protegidas.append(adv_modo)
             print(f"[WARN] {adv_modo}")
@@ -892,10 +947,15 @@ def ejecutar_actualizacion_turso(
         gemini_extraidas = 0
 
         for feed in feeds_activos:
-            prev_entidad = conteos_por_entidad.get(normalizar_clave(feed["entidad"]), 0)
+            ent_clave_feed = normalizar_clave(feed["entidad"])
+            prev_entidad = conteos_por_entidad.get(ent_clave_feed, 0)
             ok, msg, texto_limpio = consultar_portal_oficial(feed)
             if ok:
                 ok_count += 1
+                portales_verificados[ent_clave_feed] = feed["url"]
+                entidades_fallidas.discard(ent_clave_feed)
+                if ent_clave_feed == "cuenta dni":
+                    portales_verificados[normalizar_clave("Banco Provincia")] = feed["url"]
                 error_gemini = ""
                 extraidas: List[dict] = []
                 try:
@@ -928,6 +988,8 @@ def ejecutar_actualizacion_turso(
                     print(f"[WARN] {adv_feed}")
                     msg = f"{msg} · PROTEGIDA ({adv_feed})"
             else:
+                if ent_clave_feed not in portales_verificados:
+                    entidades_fallidas.add(ent_clave_feed)
                 _, adv_feed = validar_integridad_fuente(
                     nombre_fuente=feed["nombre"],
                     cantidad_nueva=0,
@@ -944,6 +1006,7 @@ def ejecutar_actualizacion_turso(
         write_stmts: List[Tuple[str, Sequence[Any]]] = []
         actualizadas = 0
         insertadas = 0
+        validadas = 0
         ids_actualizados = set()
         claves_insertadas = set()
 
@@ -957,6 +1020,22 @@ def ejecutar_actualizacion_turso(
                 if pid in ids_actualizados:
                     continue
                 ids_actualizados.add(pid)
+                preferir_url_existente = (
+                    bool(pm.get("solo_actualizar_si_no_es_modo"))
+                    and pm["entidad"].upper() != "MODO"
+                )
+                if preferir_url_existente:
+                    url_fuente_actualizada = resolver_url_fuente(
+                        pm["entidad"],
+                        existente.get("url_fuente"),
+                        pm.get("url_fuente"),
+                    )
+                else:
+                    url_fuente_actualizada = resolver_url_fuente(
+                        pm["entidad"],
+                        pm.get("url_fuente"),
+                        existente.get("url_fuente"),
+                    )
                 write_stmts.append((
                     """
                     UPDATE promociones
@@ -965,6 +1044,8 @@ def ejecutar_actualizacion_turso(
                         dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
                         fecha_fin = ?,
                         ultima_actualizacion = ?,
+                        ultima_verificacion = ?,
+                        url_fuente = ?,
                         estado_auditoria = 'Verificada',
                         activa = 1
                     WHERE id = ?
@@ -977,6 +1058,8 @@ def ejecutar_actualizacion_turso(
                         pm["dias_semana"],
                         pm["fecha_fin"],
                         hoy_iso,
+                        ahora_str,
+                        url_fuente_actualizada,
                         pid,
                     ),
                 ))
@@ -1002,6 +1085,7 @@ def ejecutar_actualizacion_turso(
                     if es_modo
                     else pm["medio_pago"]
                 )
+                url_fuente_nueva = resolver_url_fuente(pm["entidad"], pm.get("url_fuente"))
 
                 write_stmts.append((
                     """
@@ -1009,14 +1093,14 @@ def ejecutar_actualizacion_turso(
                         entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
                         porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
                         cuotas_sin_interes, vigencia_detalle, fuente, activa,
-                        ultima_actualizacion, zona_geografica, estado_acumulable,
+                        ultima_actualizacion, ultima_verificacion, zona_geografica, estado_acumulable,
                         detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
                         demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, 1,
-                        ?, 'Todo el país', ?,
+                        ?, ?, 'Todo el país', ?,
                         ?, 'Presencial y tienda online oficial', ?, ?,
                         'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0
                     )
@@ -1036,17 +1120,18 @@ def ejecutar_actualizacion_turso(
                         pm["vigencia_detalle"],
                         pm["fuente"],
                         hoy_iso,
+                        ahora_str,
                         estado_acum,
                         detalle_acum,
                         rail_pago,
                         pm["exclusiones_criticas"],
-                        pm["url_fuente"],
+                        url_fuente_nueva,
                         pm["fecha_fin"],
                     ),
                 ))
                 insertadas += 1
 
-        # 5. Caducidad automática, auditoría comunitaria y alertas de vencimiento
+        # 5. Caducidad automática, auditoría comunitaria, validación de trazabilidad y alertas de vencimiento
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Vencida' "
             "WHERE fecha_fin != '' AND fecha_fin < ? AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
@@ -1061,17 +1146,74 @@ def ejecutar_actualizacion_turso(
 
         alertas_actualizadas = 0
         for row in existentes:
+            pid = row["id"]
             nueva_alerta = calcular_alerta_vencimiento(
                 hoy,
                 str(row.get("vigencia_detalle") or ""),
                 str(row.get("frecuencia_tope") or ""),
             )
-            if nueva_alerta != str(row.get("alerta_vencimiento") or ""):
-                write_stmts.append((
-                    "UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?",
-                    (nueva_alerta, row["id"]),
-                ))
-                alertas_actualizadas += 1
+            alerta_cambio = nueva_alerta != str(row.get("alerta_vencimiento") or "")
+
+            if pid in ids_actualizados:
+                if alerta_cambio:
+                    write_stmts.append((
+                        "UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?",
+                        (nueva_alerta, pid),
+                    ))
+                    alertas_actualizadas += 1
+                continue
+
+            fecha_fin_row = str(row.get("fecha_fin") or "").strip()
+            esta_vencida = (
+                str(row.get("estado_auditoria") or "Verificada") == "Vencida"
+                or (bool(fecha_fin_row) and fecha_fin_row < hoy_iso)
+            )
+            es_activa_vigente = (int(row.get("activa") or 0) == 1) and not esta_vencida
+            ent_clave_row = normalizar_clave(str(row.get("entidad") or ""))
+            en_alcance = (not mediodia) or _es_promo_mediodia(row)
+            portal_verificado = ent_clave_row in portales_verificados
+            portal_fallido = ent_clave_row in entidades_fallidas
+            debe_validar = es_activa_vigente and en_alcance and (portal_verificado or not portal_fallido)
+
+            url_actual = str(row.get("url_fuente") or "").strip()
+            url_resuelta = resolver_url_fuente(
+                str(row.get("entidad") or ""),
+                url_actual,
+                portales_verificados.get(ent_clave_row),
+            )
+
+            if debe_validar:
+                if alerta_cambio:
+                    write_stmts.append((
+                        "UPDATE promociones SET ultima_verificacion = ?, url_fuente = ?, alerta_vencimiento = ? WHERE id = ?",
+                        (ahora_str, url_resuelta, nueva_alerta, pid),
+                    ))
+                    alertas_actualizadas += 1
+                else:
+                    write_stmts.append((
+                        "UPDATE promociones SET ultima_verificacion = ?, url_fuente = ? WHERE id = ?",
+                        (ahora_str, url_resuelta, pid),
+                    ))
+                validadas += 1
+            else:
+                falta_url = es_activa_vigente and not url_actual.startswith(("http://", "https://"))
+                if falta_url and alerta_cambio:
+                    write_stmts.append((
+                        "UPDATE promociones SET url_fuente = ?, alerta_vencimiento = ? WHERE id = ?",
+                        (url_resuelta, nueva_alerta, pid),
+                    ))
+                    alertas_actualizadas += 1
+                elif falta_url:
+                    write_stmts.append((
+                        "UPDATE promociones SET url_fuente = ? WHERE id = ?",
+                        (url_resuelta, pid),
+                    ))
+                elif alerta_cambio:
+                    write_stmts.append((
+                        "UPDATE promociones SET alerta_vencimiento = ? WHERE id = ?",
+                        (nueva_alerta, pid),
+                    ))
+                    alertas_actualizadas += 1
 
         _ejecutar_en_lotes(pipeline_url, turso_token, write_stmts)
 
@@ -1111,9 +1253,9 @@ def ejecutar_actualizacion_turso(
 
         print(
             f"[OK] {modo_label}Turso actualizado ({ahora_str} ART) · "
-            f"Actualizadas: {actualizadas} | Nuevas: {insertadas} | Alertas: {alertas_actualizadas} | "
-            f"Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | Portales OK: {ok_count}/{len(feeds_activos)} | "
-            f"Fuentes protegidas: {len(fuentes_protegidas)}"
+            f"Actualizadas: {actualizadas} | Nuevas: {insertadas} | Validadas: {validadas} | "
+            f"Alertas: {alertas_actualizadas} | Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | "
+            f"Portales OK: {ok_count}/{len(feeds_activos)} | Fuentes protegidas: {len(fuentes_protegidas)}"
         )
 
         # 7. Limpiar caché en memoria de Render al instante
@@ -1141,6 +1283,7 @@ def ejecutar_actualizacion_turso(
             "mediodia": mediodia,
             "actualizadas": actualizadas,
             "insertadas": insertadas,
+            "validadas": validadas,
             "alertas_actualizadas": alertas_actualizadas,
             "gemini_extraidas": gemini_extraidas,
             "total_vigentes": total_vigentes,
