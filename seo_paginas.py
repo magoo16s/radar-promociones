@@ -598,7 +598,7 @@ def _render_html_shell(
     robots: str = "index, follow",
     json_ld: Optional[dict] = None,
 ) -> str:
-    og_image = f"{base_url}/icon-512.png"
+    og_image = f"{base_url}/pwa/icons/icon-512.png"
     ld_tag = ""
     if json_ld:
         ld_safe = json.dumps(json_ld, ensure_ascii=False).replace("</", "<\\/")
@@ -612,14 +612,14 @@ def _render_html_shell(
   <title>{_esc(title)}</title>
   <meta name="description" content="{_esc(description)}" />
   <meta name="robots" content="{_esc(robots)}" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#0c1425" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Radar Promos" />
   <link rel="canonical" href="{_esc(canonical_url)}" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/pwa/icons/favicon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/pwa/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/pwa/icons/apple-touch-icon.png" />
   <meta property="og:title" content="{_esc(title)}" />
   <meta property="og:description" content="{_esc(description)}" />
   <meta property="og:type" content="website" />
@@ -640,7 +640,7 @@ def _render_html_shell(
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/">
-        <img class="brand-mark" src="/icon-192.png" alt="Radar de Promociones" width="34" height="34" />
+        <img class="brand-mark" src="/pwa/icons/icon-192.png" alt="Radar de Promociones" width="34" height="34" />
         <span>Radar de Promociones</span>
       </a>
       <a class="btn-primary" href="/">Abrir Radar interactivo</a>

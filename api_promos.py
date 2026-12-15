@@ -2866,11 +2866,11 @@ def serve_sw():
 
 @app.get("/icon-192.png", include_in_schema=False)
 def serve_icon_192():
-    return FileResponse("mobile_pwa/icon-192.png", media_type="image/png")
+    return FileResponse("mobile_pwa/icons/icon-192.png", media_type="image/png")
 
 @app.get("/icon-512.png", include_in_schema=False)
 def serve_icon_512():
-    return FileResponse("mobile_pwa/icon-512.png", media_type="image/png")
+    return FileResponse("mobile_pwa/icons/icon-512.png", media_type="image/png")
 
 @app.get("/icon.svg", include_in_schema=False)
 def serve_icon():

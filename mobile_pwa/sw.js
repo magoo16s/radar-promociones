@@ -1,11 +1,12 @@
-const SHELL_CACHE = "radar-promos-shell-v5";
-const API_CACHE = "radar-promos-api-v5";
+const SHELL_CACHE = "radar-promos-shell-v6";
+const API_CACHE = "radar-promos-api-v6";
 const STATIC_SHELL = [
   "/",
   "/manifest.json",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/icon.svg",
+  "/pwa/icons/icon-192.png",
+  "/pwa/icons/icon-512.png",
+  "/pwa/icons/apple-touch-icon.png",
+  "/pwa/icons/favicon.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -41,9 +42,6 @@ function isApiRequest(url) {
 function isStaticAsset(url) {
   return (
     url.pathname === "/manifest.json" ||
-    url.pathname === "/icon-192.png" ||
-    url.pathname === "/icon-512.png" ||
-    url.pathname === "/icon.svg" ||
     url.pathname.startsWith("/pwa/")
   );
 }
