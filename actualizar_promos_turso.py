@@ -564,6 +564,22 @@ def limpiar_cache_render(cache_clear_url: str) -> bool:
 # Validaciones de integridad y notificaciones por Telegram
 # ---------------------------------------------------------------------------
 
+def asegurar_columnas_reportes_turso(pipeline_url: str, auth_token: str) -> None:
+    """Agrega de forma segura las columnas reportes y en_revision en promociones si no existen."""
+    cols = turso_query(pipeline_url, auth_token, "PRAGMA table_info(promociones)")
+    existentes = {str(c.get("name") or "").lower() for c in cols}
+    for col_name, ddl in (
+        ("reportes", "ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0"),
+        ("en_revision", "ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0"),
+    ):
+        if col_name not in existentes:
+            try:
+                turso_execute_pipeline(pipeline_url, auth_token, [(ddl, ())])
+            except RuntimeError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+
+
 def consultar_conteos_vigentes_turso(
     pipeline_url: str,
     auth_token: str,
@@ -807,6 +823,9 @@ def ejecutar_actualizacion_turso(
             ],
         )
 
+        # 1b. Asegurar columnas de reportes comunitarios en promociones
+        asegurar_columnas_reportes_turso(pipeline_url, turso_token)
+
         # 2. Consultar conteos vigentes actuales por entidad/fuente y cargar promociones de Turso
         conteos_por_entidad, conteos_por_fuente, total_vigentes_previo = consultar_conteos_vigentes_turso(
             pipeline_url,
@@ -1034,8 +1053,9 @@ def ejecutar_actualizacion_turso(
             (hoy_iso,),
         ))
         write_stmts.append((
-            "UPDATE promociones SET estado_auditoria = 'En revisión' "
-            "WHERE COALESCE(reportes_count, 0) >= 2 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+            "UPDATE promociones SET estado_auditoria = 'En revisión', en_revision = 1 "
+            "WHERE (COALESCE(reportes, 0) >= 2 OR COALESCE(reportes_count, 0) >= 2) "
+            "AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
             (),
         ))
 

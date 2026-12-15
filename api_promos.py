@@ -34,6 +34,14 @@ class ReporteIn(BaseModel):
     motivo: str
 
 
+class ReporteComunitarioIn(BaseModel):
+    promo_id: Optional[int] = Field(default=None, description="ID de la promoción en Turso")
+    entidad: Optional[str] = Field(default=None, description="Banco o billetera de la promoción")
+    comercio: Optional[str] = Field(default=None, description="Comercio de la promoción")
+    dia: Optional[str] = Field(default=None, description="Día de la semana de la promoción")
+    motivo: Optional[str] = Field(default=None, description="Motivo opcional del reporte comunitario")
+
+
 class AsistenteIn(BaseModel):
     pregunta: str = Field(..., min_length=1, description="Consulta del usuario sobre promociones")
     bancos: Optional[List[str]] = Field(default=None, description="Entidades seleccionadas por el usuario")
@@ -609,6 +617,287 @@ _promos_cache = {
     "data": None,
     "expires_at": 0.0,
 }
+_schema_lock = threading.Lock()
+_schema_asegurado_por_backend: set = set()
+
+
+def asegurar_columnas_reportes() -> None:
+    """
+    Asegura de forma segura (idempotente) que la tabla promociones tenga las columnas
+    reportes (INTEGER DEFAULT 0) y en_revision (INTEGER DEFAULT 0), y la tabla
+    reportes_usuarios para auditoría.
+    """
+    backend = "turso" if usar_turso() else "sqlite"
+    with _schema_lock:
+        if backend in _schema_asegurado_por_backend:
+            return
+
+        if backend == "turso":
+            cols = turso_query("PRAGMA table_info(promociones)")
+            existentes = {str(c.get("name") or "").lower() for c in cols}
+            alter_stmts: List[Tuple[str, Sequence[Any]]] = [
+                (
+                    """
+                    CREATE TABLE IF NOT EXISTS reportes_usuarios (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        promo_id INTEGER,
+                        motivo TEXT,
+                        fecha_hora TEXT
+                    )
+                    """,
+                    (),
+                ),
+            ]
+            if "reportes" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0", ()))
+            if "en_revision" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0", ()))
+
+            for sql, params in alter_stmts:
+                try:
+                    turso_execute_pipeline([(sql, params)])
+                except RuntimeError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
+        else:
+            conn = get_db()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS reportes_usuarios (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        promo_id INTEGER,
+                        motivo TEXT,
+                        fecha_hora TEXT
+                    )
+                    """
+                )
+                cols = cur.execute("PRAGMA table_info(promociones)").fetchall()
+                existentes = {str(c["name"]).lower() for c in cols}
+                if "reportes" not in existentes:
+                    cur.execute("ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0")
+                if "en_revision" not in existentes:
+                    cur.execute("ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0")
+                conn.commit()
+            finally:
+                conn.close()
+
+        _schema_asegurado_por_backend.add(backend)
+
+
+def enviar_notificacion_telegram_revision(
+    entidad: str,
+    comercio: str,
+    reportes: int,
+    promo_id: int,
+    dias_semana: str = "",
+    motivo: str = "",
+) -> bool:
+    """Envía alerta por Telegram cuando una promoción entra en revisión comunitaria."""
+    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not bot_token or not chat_id:
+        return False
+
+    lineas = [
+        "⚠️ Promoción marcada EN REVISIÓN por reportes comunitarios",
+        f"🏦 Entidad: {entidad}",
+        f"🏪 Comercio: {comercio}",
+        f"📣 Cantidad de reportes: {reportes}",
+        f"🆔 Promo ID: {promo_id}",
+    ]
+    if dias_semana:
+        lineas.append(f"📅 Días: {dias_semana}")
+    if motivo:
+        lineas.append(f"💬 Último motivo: {motivo}")
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "text": "\n".join(lineas)[:4000]},
+            timeout=10.0,
+        )
+        return 200 <= resp.status_code < 300
+    except requests.RequestException:
+        return False
+
+
+def _coincide_dia_promo(dias_semana: str, dia_buscado: str) -> int:
+    """Devuelve 2 si coincide el día exacto, 1 si es 'Todos los días', 0 si no coincide."""
+    dia_norm = normalizar_texto(dia_buscado)
+    if not dia_norm or dia_norm in {"todos", "todos los dias"}:
+        return 2
+    dias_norm = normalizar_texto(dias_semana)
+    if re.search(rf"\b{re.escape(dia_norm)}\b", dias_norm):
+        return 2
+    if "todos los dias" in dias_norm:
+        return 1
+    return 0
+
+
+def _buscar_promo_para_reporte(
+    promo_id: Optional[int],
+    entidad: Optional[str],
+    comercio: Optional[str],
+    dia: Optional[str],
+) -> Optional[dict]:
+    """Busca una promoción en Turso (o SQLite) por promo_id o por entidad + comercio + dia."""
+    sql_by_id = (
+        "SELECT id, entidad, comercio, dias_semana, activa, "
+        "COALESCE(reportes, 0) AS reportes, COALESCE(reportes_count, 0) AS reportes_count, "
+        "COALESCE(en_revision, 0) AS en_revision, estado_auditoria "
+        "FROM promociones WHERE id = ?"
+    )
+    sql_all = (
+        "SELECT id, entidad, comercio, dias_semana, activa, "
+        "COALESCE(reportes, 0) AS reportes, COALESCE(reportes_count, 0) AS reportes_count, "
+        "COALESCE(en_revision, 0) AS en_revision, estado_auditoria "
+        "FROM promociones"
+    )
+
+    if promo_id is not None:
+        if usar_turso():
+            rows = turso_query(sql_by_id, (promo_id,))
+            return rows[0] if rows else None
+        conn = get_db()
+        try:
+            row = conn.execute(sql_by_id, (promo_id,)).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    ent_norm = normalizar_texto(entidad or "")
+    com_norm = normalizar_texto(comercio or "")
+    dia_limpio = (dia or "").strip()
+    if not ent_norm or not com_norm:
+        raise HTTPException(
+            status_code=400,
+            detail="Debe enviar 'promo_id' o los campos 'entidad' y 'comercio' (con 'dia' opcional).",
+        )
+
+    if usar_turso():
+        candidatas = turso_query(sql_all)
+    else:
+        conn = get_db()
+        try:
+            candidatas = [dict(r) for r in conn.execute(sql_all).fetchall()]
+        finally:
+            conn.close()
+
+    mejor_score: Tuple[int, int, int, int] = (-1, -1, -1, -1)
+    mejor_row: Optional[dict] = None
+    for row in candidatas:
+        r_ent = normalizar_texto(row.get("entidad", ""))
+        r_com = normalizar_texto(row.get("comercio", ""))
+
+        if r_ent == ent_norm:
+            ent_score = 2
+        elif ent_norm in r_ent or r_ent in ent_norm:
+            ent_score = 1
+        else:
+            continue
+
+        if r_com == com_norm:
+            com_score = 2
+        elif com_norm in r_com or r_com in com_norm:
+            com_score = 1
+        else:
+            continue
+
+        dia_score = _coincide_dia_promo(str(row.get("dias_semana") or ""), dia_limpio) if dia_limpio else 2
+        if dia_score == 0:
+            continue
+
+        activa_score = 1 if int(row.get("activa") or 0) == 1 else 0
+        score = (activa_score, ent_score, com_score, dia_score)
+        if score > mejor_score:
+            mejor_score = score
+            mejor_row = row
+
+    return mejor_row
+
+
+def _registrar_reporte_en_db(promo_id: int, motivo: str) -> dict:
+    """Incrementa reportes en Turso (o SQLite) y marca en_revision = 1 si reportes >= 2."""
+    ahora = datetime.now().strftime("%d/%m/%Y %H:%M")
+
+    if usar_turso():
+        resultados = turso_execute_pipeline([
+            ("BEGIN", ()),
+            (
+                "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
+                (promo_id, motivo, ahora),
+            ),
+            (
+                "UPDATE promociones "
+                "SET reportes = COALESCE(reportes, 0) + 1, "
+                "    reportes_count = COALESCE(reportes_count, 0) + 1 "
+                "WHERE id = ?",
+                (promo_id,),
+            ),
+            (
+                "UPDATE promociones "
+                "SET en_revision = 1, estado_auditoria = 'En revisión' "
+                "WHERE id = ? AND COALESCE(reportes, 0) >= 2",
+                (promo_id,),
+            ),
+            (
+                "SELECT id, entidad, comercio, dias_semana, "
+                "COALESCE(reportes, 0) AS reportes, "
+                "COALESCE(reportes_count, 0) AS reportes_count, "
+                "COALESCE(en_revision, 0) AS en_revision, "
+                "estado_auditoria "
+                "FROM promociones WHERE id = ?",
+                (promo_id,),
+            ),
+            ("COMMIT", ()),
+        ])
+        return resultados[4][0]
+
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
+            (promo_id, motivo, ahora),
+        )
+        cur.execute(
+            "UPDATE promociones "
+            "SET reportes = COALESCE(reportes, 0) + 1, "
+            "    reportes_count = COALESCE(reportes_count, 0) + 1 "
+            "WHERE id = ?",
+            (promo_id,),
+        )
+        cur.execute(
+            "UPDATE promociones "
+            "SET en_revision = 1, estado_auditoria = 'En revisión' "
+            "WHERE id = ? AND COALESCE(reportes, 0) >= 2",
+            (promo_id,),
+        )
+        conn.commit()
+        row = cur.execute(
+            "SELECT id, entidad, comercio, dias_semana, "
+            "COALESCE(reportes, 0) AS reportes, "
+            "COALESCE(reportes_count, 0) AS reportes_count, "
+            "COALESCE(en_revision, 0) AS en_revision, "
+            "estado_auditoria "
+            "FROM promociones WHERE id = ?",
+            (promo_id,),
+        ).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+@app.on_event("startup")
+def startup_asegurar_esquema():
+    try:
+        asegurar_columnas_reportes()
+    except Exception:
+        # Si Turso no responde durante el arranque, se reintentará al primer request.
+        pass
 
 
 def get_promos_vigentes() -> List[dict]:
@@ -620,6 +909,7 @@ def get_promos_vigentes() -> List[dict]:
 
         if usar_turso():
             try:
+                asegurar_columnas_reportes()
                 data = turso_query(SQL_PROMOS_VIGENTES)
             except (requests.RequestException, RuntimeError, ValueError) as exc:
                 raise HTTPException(
@@ -627,6 +917,7 @@ def get_promos_vigentes() -> List[dict]:
                     detail=f"Error al consultar promociones en Turso: {exc}",
                 )
         else:
+            asegurar_columnas_reportes()
             conn = get_db()
             try:
                 cur = conn.cursor()
@@ -680,7 +971,13 @@ def listar_promociones(
 
     for r in rows:
         item = dict(r)
-        if solo_verificadas and item.get("estado_auditoria") != "Verificada":
+        en_revision = bool(
+            int(item.get("en_revision") or 0) == 1
+            or item.get("estado_auditoria") == "En revisión"
+        )
+        item["en_revision"] = en_revision
+        item["reportes"] = int(item.get("reportes") or 0)
+        if solo_verificadas and (en_revision or item.get("estado_auditoria") != "Verificada"):
             continue
         if ent_list and item["entidad"].lower() not in ent_list:
             continue
@@ -710,86 +1007,104 @@ def listar_promociones(
 
     return {"total": len(resultados), "items": resultados}
 
+
+@app.post("/promos/reportar")
+def reportar_promocion_comunitaria(payload: ReporteComunitarioIn):
+    motivo = (payload.motivo or "").strip() or "Promoción desactualizada"
+
+    try:
+        asegurar_columnas_reportes()
+        promo = _buscar_promo_para_reporte(
+            promo_id=payload.promo_id,
+            entidad=payload.entidad,
+            comercio=payload.comercio,
+            dia=payload.dia,
+        )
+        if not promo:
+            raise HTTPException(status_code=404, detail="Promoción no encontrada")
+
+        target_id = int(promo["id"])
+        nuevo_estado = _registrar_reporte_en_db(target_id, motivo)
+    except HTTPException:
+        raise
+    except (requests.RequestException, RuntimeError, ValueError, IndexError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Error al registrar el reporte en Turso: {exc}",
+        )
+
+    reportes = int(nuevo_estado.get("reportes") or 0)
+    en_revision = bool(int(nuevo_estado.get("en_revision") or 0) == 1)
+    cache_cleared = False
+    telegram_notificado = False
+
+    if reportes >= 2:
+        clear_promos_cache()
+        cache_cleared = True
+        telegram_notificado = enviar_notificacion_telegram_revision(
+            entidad=str(nuevo_estado.get("entidad") or payload.entidad or ""),
+            comercio=str(nuevo_estado.get("comercio") or payload.comercio or ""),
+            reportes=reportes,
+            promo_id=target_id,
+            dias_semana=str(nuevo_estado.get("dias_semana") or payload.dia or ""),
+            motivo=motivo,
+        )
+
+    return {
+        "ok": True,
+        "promo_id": target_id,
+        "entidad": nuevo_estado.get("entidad"),
+        "comercio": nuevo_estado.get("comercio"),
+        "dias_semana": nuevo_estado.get("dias_semana"),
+        "reportes": reportes,
+        "reportes_count": int(nuevo_estado.get("reportes_count") or reportes),
+        "en_revision": en_revision,
+        "estado_auditoria": nuevo_estado.get("estado_auditoria"),
+        "cache_cleared": cache_cleared,
+        "telegram_notificado": telegram_notificado,
+    }
+
+
 @app.post("/promos/{promo_id}/reportar")
 def reportar_promocion(promo_id: int, payload: ReporteIn):
     motivos_validos = {"Ya venció", "No aplicó en el local", "Cambió el tope o día"}
     if payload.motivo not in motivos_validos:
         raise HTTPException(status_code=400, detail=f"Motivo inválido. Usar uno de: {sorted(motivos_validos)}")
 
-    ahora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    try:
+        asegurar_columnas_reportes()
+        promo = _buscar_promo_para_reporte(promo_id=promo_id, entidad=None, comercio=None, dia=None)
+        if not promo:
+            raise HTTPException(status_code=404, detail="Promoción no encontrada")
+        nuevo_estado = _registrar_reporte_en_db(promo_id, payload.motivo)
+    except HTTPException:
+        raise
+    except (requests.RequestException, RuntimeError, ValueError, IndexError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Error al registrar el reporte en Turso: {exc}",
+        )
 
-    if usar_turso():
-        try:
-            existe = turso_query(
-                "SELECT id, reportes_count FROM promociones WHERE id = ?",
-                (promo_id,),
-            )
-            if not existe:
-                raise HTTPException(status_code=404, detail="Promoción no encontrada")
-
-            resultados = turso_execute_pipeline([
-                ("BEGIN", ()),
-                (
-                    "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
-                    (promo_id, payload.motivo, ahora),
-                ),
-                (
-                    "UPDATE promociones SET reportes_count = COALESCE(reportes_count, 0) + 1 WHERE id = ?",
-                    (promo_id,),
-                ),
-                (
-                    "UPDATE promociones SET estado_auditoria = 'En revisión' WHERE id = ? AND COALESCE(reportes_count, 0) >= 2",
-                    (promo_id,),
-                ),
-                (
-                    "SELECT reportes_count, estado_auditoria FROM promociones WHERE id = ?",
-                    (promo_id,),
-                ),
-                ("COMMIT", ()),
-            ])
-            nuevo_estado = resultados[4][0]
-        except HTTPException:
-            raise
-        except (requests.RequestException, RuntimeError, ValueError, IndexError) as exc:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Error al registrar el reporte en Turso: {exc}",
-            )
-    else:
-        conn = get_db()
-        try:
-            cur = conn.cursor()
-            existe = cur.execute("SELECT id, reportes_count FROM promociones WHERE id = ?", (promo_id,)).fetchone()
-            if not existe:
-                raise HTTPException(status_code=404, detail="Promoción no encontrada")
-
-            cur.execute(
-                "INSERT INTO reportes_usuarios (promo_id, motivo, fecha_hora) VALUES (?, ?, ?)",
-                (promo_id, payload.motivo, ahora),
-            )
-            cur.execute(
-                "UPDATE promociones SET reportes_count = COALESCE(reportes_count, 0) + 1 WHERE id = ?",
-                (promo_id,),
-            )
-            cur.execute(
-                "UPDATE promociones SET estado_auditoria = 'En revisión' WHERE id = ? AND COALESCE(reportes_count, 0) >= 2",
-                (promo_id,),
-            )
-            conn.commit()
-            nuevo_estado = dict(
-                cur.execute(
-                    "SELECT reportes_count, estado_auditoria FROM promociones WHERE id = ?", (promo_id,)
-                ).fetchone()
-            )
-        finally:
-            conn.close()
+    reportes = int(nuevo_estado.get("reportes") or 0)
+    en_revision = bool(int(nuevo_estado.get("en_revision") or 0) == 1)
 
     clear_promos_cache()
+    if reportes >= 2:
+        enviar_notificacion_telegram_revision(
+            entidad=str(nuevo_estado.get("entidad") or ""),
+            comercio=str(nuevo_estado.get("comercio") or ""),
+            reportes=reportes,
+            promo_id=promo_id,
+            dias_semana=str(nuevo_estado.get("dias_semana") or ""),
+            motivo=payload.motivo,
+        )
 
     return {
         "ok": True,
         "promo_id": promo_id,
-        "reportes_count": nuevo_estado["reportes_count"],
+        "reportes": reportes,
+        "reportes_count": int(nuevo_estado.get("reportes_count") or reportes),
+        "en_revision": en_revision,
         "estado_auditoria": nuevo_estado["estado_auditoria"],
     }
 
@@ -801,7 +1116,8 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
     for r in rows:
         item = dict(r)
         estado_auditoria = "Verificada" if item.get("estado_auditoria") is None else item.get("estado_auditoria")
-        if estado_auditoria != "Verificada" or float(item.get("porcentaje") or 0) <= 0:
+        en_revision = int(item.get("en_revision") or 0) == 1
+        if en_revision or estado_auditoria != "Verificada" or float(item.get("porcentaje") or 0) <= 0:
             continue
         if str(item.get("estado_acumulable", "")).startswith("No acumulable"):
             continue
