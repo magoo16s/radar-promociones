@@ -15,8 +15,19 @@ from typing import Any, Optional, List, Sequence, Tuple
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from seo_paginas import (
+    DIA_NOMBRE_A_SLUG,
+    generar_robots_txt,
+    generar_sitemap_xml,
+    obtener_base_url,
+    render_pagina_404_seo,
+    render_pagina_privacidad,
+    render_pagina_promos_seo,
+    resolver_dia_seo,
+    resolver_rubro_seo,
+)
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
@@ -2633,6 +2644,198 @@ def consultar_resumen_metricas():
         )
 
 
+def _filtrar_promos_seo(rubro_db: str, dia_nombre: str) -> List[dict]:
+    """Filtra promociones vigentes (desde Turso/caché) por rubro y día para páginas SEO."""
+    rows = get_promos_vigentes()
+    rubro_norm = normalizar_texto(rubro_db)
+    resultados = []
+    for r in rows:
+        item = dict(r)
+        if normalizar_texto(item.get("rubro", "")) != rubro_norm:
+            continue
+        if _coincide_dia_promo(str(item.get("dias_semana") or ""), dia_nombre) <= 0:
+            continue
+        resultados.append(item)
+
+    resultados.sort(
+        key=lambda x: (
+            float(x.get("porcentaje") or 0),
+            float(x.get("tope_reintegro") or 0),
+        ),
+        reverse=True,
+    )
+    return resultados
+
+
+def _resumen_meta_seo(promos: List[dict], rubro_label: str, dia_label: str) -> Tuple[str, str]:
+    """Genera sufijo de título y meta description dinámicos con datos reales."""
+    if not promos:
+        return (
+            "",
+            f"Consultá las promociones bancarias y billeteras en {rubro_label.lower()} para {dia_label.lower()} "
+            f"y compará descuentos de toda la semana en Radar de Promociones.",
+        )
+
+    max_pct = max((float(p.get("porcentaje") or 0) for p in promos), default=0.0)
+    pct_str = f"{int(round(max_pct))}%" if abs(max_pct - round(max_pct)) < 0.01 else f"{max_pct:g}%"
+    entidades = []
+    for p in promos:
+        ent = str(p.get("entidad") or "").strip()
+        if ent and ent not in entidades:
+            entidades.append(ent)
+        if len(entidades) >= 4:
+            break
+    ent_txt = f" con {', '.join(entidades)}" if entidades else ""
+    plural = "promoción vigente" if len(promos) == 1 else "promociones vigentes"
+    sufijo = f" — Hasta {pct_str} OFF" if max_pct > 0 else ""
+    descripcion = (
+        f"Encontrá {len(promos)} {plural} en {rubro_label.lower()} para {dia_label.lower()} "
+        f"(hasta {pct_str} OFF){ent_txt}. Topes, medios de pago y bases oficiales en Radar de Promociones."
+    )
+    return sufijo, descripcion
+
+
+@app.get("/descuentos-nafta-hoy", response_class=HTMLResponse, include_in_schema=False)
+def seo_descuentos_nafta_hoy(request: Request):
+    ahora = ahora_art()
+    dia_hoy = DIAS_SEMANA_ES[ahora.weekday()]
+    dia_slug = DIA_NOMBRE_A_SLUG.get(dia_hoy, normalizar_texto(dia_hoy))
+    promos = _filtrar_promos_seo("Combustibles", dia_hoy)
+    sufijo, meta_desc = _resumen_meta_seo(promos, "combustibles y nafta", f"hoy {dia_hoy}")
+    html_out = render_pagina_promos_seo(
+        titulo_h1=f"Descuentos en nafta y combustibles hoy ({dia_hoy})",
+        title_tag=f"Descuentos en Nafta Hoy ({dia_hoy}){sufijo} | Radar de Promociones",
+        meta_description=meta_desc,
+        eyebrow=f"Combustibles hoy · {dia_hoy} (hora ART)",
+        subtitulo=(
+            f"Listado actualizado con los descuentos bancarios y billeteras vigentes hoy {dia_hoy} "
+            f"en estaciones de servicio de Argentina (YPF, Shell, Axion, Puma y adheridas)."
+        ),
+        canonical_path="/descuentos-nafta-hoy",
+        base_url=obtener_base_url(request),
+        rubro_slug="combustibles",
+        rubro_titulo="Combustibles y Nafta",
+        dia_nombre=dia_hoy,
+        dia_slug=dia_slug,
+        fecha_art_str=ahora.strftime("%d/%m/%Y %H:%M"),
+        promos=promos,
+        resolver_url_fuente_fn=resolver_url_fuente,
+        formatear_verificacion_fn=formatear_ultima_verificacion,
+    )
+    return HTMLResponse(content=html_out)
+
+
+@app.get("/promos-supermercados-hoy", response_class=HTMLResponse, include_in_schema=False)
+def seo_promos_supermercados_hoy(request: Request):
+    ahora = ahora_art()
+    dia_hoy = DIAS_SEMANA_ES[ahora.weekday()]
+    dia_slug = DIA_NOMBRE_A_SLUG.get(dia_hoy, normalizar_texto(dia_hoy))
+    promos = _filtrar_promos_seo("Supermercados", dia_hoy)
+    sufijo, meta_desc = _resumen_meta_seo(promos, "supermercados", f"hoy {dia_hoy}")
+    html_out = render_pagina_promos_seo(
+        titulo_h1=f"Promos en supermercados hoy ({dia_hoy})",
+        title_tag=f"Promos Supermercados Hoy ({dia_hoy}){sufijo} | Radar de Promociones",
+        meta_description=meta_desc,
+        eyebrow=f"Supermercados hoy · {dia_hoy} (hora ART)",
+        subtitulo=(
+            f"Todos los descuentos bancarios y billeteras vigentes hoy {dia_hoy} "
+            f"en Coto, Carrefour, Jumbo, Disco, Vea, Changomás, Día y supermercados adheridos."
+        ),
+        canonical_path="/promos-supermercados-hoy",
+        base_url=obtener_base_url(request),
+        rubro_slug="supermercados",
+        rubro_titulo="Supermercados",
+        dia_nombre=dia_hoy,
+        dia_slug=dia_slug,
+        fecha_art_str=ahora.strftime("%d/%m/%Y %H:%M"),
+        promos=promos,
+        resolver_url_fuente_fn=resolver_url_fuente,
+        formatear_verificacion_fn=formatear_ultima_verificacion,
+    )
+    return HTMLResponse(content=html_out)
+
+
+@app.get("/promos/{rubro}/{dia}", response_class=HTMLResponse, include_in_schema=False)
+def seo_promos_rubro_dia(request: Request, rubro: str, dia: str):
+    ahora = ahora_art()
+    dia_hoy = DIAS_SEMANA_ES[ahora.weekday()]
+    base_url = obtener_base_url(request)
+
+    rows_vigentes = get_promos_vigentes()
+    rubros_db = sorted({str(r.get("rubro") or "").strip() for r in rows_vigentes if r.get("rubro")})
+
+    rubro_info = resolver_rubro_seo(rubro, rubros_disponibles=rubros_db)
+    dia_info = resolver_dia_seo(dia, dia_hoy_art=dia_hoy)
+    if not rubro_info or not dia_info:
+        return HTMLResponse(
+            content=render_pagina_404_seo(base_url=base_url, path_solicitado=request.url.path),
+            status_code=404,
+        )
+
+    promos = _filtrar_promos_seo(rubro_info["nombre_db"], dia_info["nombre"])
+    dia_display = dia_info["nombre"]
+    plural_dia_map = {
+        "Lunes": "los lunes",
+        "Martes": "los martes",
+        "Miércoles": "los miércoles",
+        "Jueves": "los jueves",
+        "Viernes": "los viernes",
+        "Sábado": "los sábados",
+        "Domingo": "los domingos",
+    }
+    dia_frase = plural_dia_map.get(dia_display, dia_display.lower())
+    sufijo, meta_desc = _resumen_meta_seo(promos, rubro_info["titulo"], dia_frase)
+    canonical_path = f"/promos/{rubro_info['slug']}/{dia_info['slug']}"
+
+    titulo_h1 = (
+        f"Promos en {rubro_info['titulo']} {dia_frase}"
+        if dia_display != "Todos los días"
+        else f"Promos en {rubro_info['titulo']} (Todos los días)"
+    )
+
+    html_out = render_pagina_promos_seo(
+        titulo_h1=titulo_h1,
+        title_tag=f"Promos en {rubro_info['titulo']} {dia_display}{sufijo} | Radar de Promociones",
+        meta_description=meta_desc,
+        eyebrow=f"{rubro_info['titulo']} · {dia_display}",
+        subtitulo=(
+            f"Descuentos bancarios y billeteras vigentes en {rubro_info['titulo'].lower()} "
+            f"para {dia_frase} en Argentina, con topes de reintegro y medios de pago verificados."
+        ),
+        canonical_path=canonical_path,
+        base_url=base_url,
+        rubro_slug=rubro_info["slug"],
+        rubro_titulo=rubro_info["titulo"],
+        dia_nombre=dia_display,
+        dia_slug=dia_info["slug"],
+        fecha_art_str=ahora.strftime("%d/%m/%Y %H:%M"),
+        promos=promos,
+        resolver_url_fuente_fn=resolver_url_fuente,
+        formatear_verificacion_fn=formatear_ultima_verificacion,
+    )
+    return HTMLResponse(content=html_out)
+
+
+@app.get("/privacidad", response_class=HTMLResponse, include_in_schema=False)
+def pagina_privacidad(request: Request):
+    return HTMLResponse(content=render_pagina_privacidad(base_url=obtener_base_url(request)))
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+def serve_robots(request: Request):
+    return PlainTextResponse(
+        content=generar_robots_txt(base_url=obtener_base_url(request)),
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+def serve_sitemap(request: Request):
+    fecha_iso = ahora_art().strftime("%Y-%m-%d")
+    xml_body = generar_sitemap_xml(base_url=obtener_base_url(request), fecha_iso=fecha_iso)
+    return Response(content=xml_body, media_type="application/xml; charset=utf-8")
+
+
 @app.get("/app")
 def servir_pwa():
     return FileResponse("mobile_pwa/index.html")
@@ -2645,9 +2848,29 @@ def serve_root():
 def serve_manifest():
     return FileResponse("mobile_pwa/manifest.json", media_type="application/manifest+json")
 
+@app.get("/sw.js", include_in_schema=False)
+def serve_sw_root():
+    return FileResponse(
+        "mobile_pwa/sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
 @app.get("/service-worker.js", include_in_schema=False)
 def serve_sw():
-    return FileResponse("mobile_pwa/service-worker.js", media_type="application/javascript")
+    return FileResponse(
+        "mobile_pwa/service-worker.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+@app.get("/icon-192.png", include_in_schema=False)
+def serve_icon_192():
+    return FileResponse("mobile_pwa/icon-192.png", media_type="image/png")
+
+@app.get("/icon-512.png", include_in_schema=False)
+def serve_icon_512():
+    return FileResponse("mobile_pwa/icon-512.png", media_type="image/png")
 
 @app.get("/icon.svg", include_in_schema=False)
 def serve_icon():
