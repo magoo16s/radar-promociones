@@ -34,7 +34,7 @@ class AsistenteIn(BaseModel):
     pregunta: str = Field(..., min_length=1, description="Consulta del usuario sobre promociones")
     bancos: Optional[List[str]] = Field(default=None, description="Entidades seleccionadas por el usuario")
     dia: Optional[str] = Field(default=None, description="Día de la semana opcional, ej: Miércoles")
-    monto: Optional[float] = Field(default=None, ge=0, description="Monto estimado de compra en pesos")
+    monto: Optional[float] = Field(default=None, ge=0, description="Monto estimado de compra opcional en pesos (None por defecto)")
 
 
 DIAS_SEMANA_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
@@ -180,7 +180,12 @@ def consultar_promos_para_asistente(
         dia_referencia = dia_hoy
 
     monto_pregunta = detectar_monto_en_pregunta(pregunta)
-    monto_efectivo = monto_pregunta if monto_pregunta is not None else float(monto or 0.0)
+    if monto_pregunta is not None and monto_pregunta > 0:
+        monto_efectivo: Optional[float] = monto_pregunta
+    elif monto is not None and monto > 0:
+        monto_efectivo = float(monto)
+    else:
+        monto_efectivo = None
 
     bancos_limpios = [b.strip() for b in (bancos or []) if b and b.strip()]
     bancos_norm = {normalizar_texto(b) for b in bancos_limpios}
@@ -199,11 +204,14 @@ def consultar_promos_para_asistente(
         if bancos_norm and normalizar_texto(item.get("entidad", "")) not in bancos_norm:
             continue
 
-        ahorro, neto = calcular_ahorro(
-            float(item.get("porcentaje") or 0),
-            float(item.get("tope_reintegro") or 0),
-            monto_efectivo,
-        )
+        if monto_efectivo is not None:
+            ahorro, neto = calcular_ahorro(
+                float(item.get("porcentaje") or 0),
+                float(item.get("tope_reintegro") or 0),
+                monto_efectivo,
+            )
+        else:
+            ahorro, neto = 0.0, 0.0
         item["ahorro_simulado"] = ahorro
         item["neto_simulado"] = neto
         item["aplica_dia_referencia"] = bool(
@@ -253,7 +261,7 @@ def consultar_promos_para_asistente(
     con_match = [par for par in puntuadas if par[0] > 0]
     seleccion = con_match if con_match else puntuadas
 
-    if monto_efectivo > 0:
+    if monto_efectivo is not None and monto_efectivo > 0:
         seleccion.sort(
             key=lambda x: (x[0], x[1]["ahorro_simulado"], x[1]["porcentaje"], x[1]["tope_reintegro"]),
             reverse=True,
@@ -291,7 +299,7 @@ def consultar_promos_para_asistente(
         "bancos": bancos_limpios,
         "dia": dia_referencia,
         "dia_hoy": dia_hoy,
-        "monto": monto_efectivo if monto_efectivo > 0 else None,
+        "monto": monto_efectivo,
         "total_disponibles": len(filtradas),
     }
 
@@ -301,7 +309,11 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
     dia_ref = filtros["dia"] or DIAS_SEMANA_ES[datetime.now().weekday()]
     dia_hoy = filtros.get("dia_hoy") or dia_ref
     monto = filtros["monto"]
-    monto_txt = fmt_pesos_ar(monto) if monto else "No especificado"
+    monto_txt = (
+        fmt_pesos_ar(monto)
+        if monto and monto > 0
+        else "No especificado (no asumir ni inventar un monto de compra)"
+    )
 
     encabezado = (
         f"CONTEXTO DEL USUARIO:\n"
@@ -324,6 +336,7 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
     for p in items:
         seg = p.get("segmento") or ""
         ent_label = f"{p['entidad']} ({seg})" if seg and seg != "Cartera General" else p["entidad"]
+        porcentaje = float(p.get("porcentaje") or 0)
         tope = float(p.get("tope_reintegro") or 0)
         tope_txt = f"{fmt_pesos_ar(tope)} ({p.get('frecuencia_tope') or 'según bases'})" if tope > 0 else "Sin tope fijo"
         pago = p.get("rail_pago") or p.get("medio_pago") or "Según condiciones"
@@ -337,6 +350,9 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
             f"Días: {p['dias_semana']}",
             f"Pago: {pago}",
         ]
+        if tope > 0 and porcentaje > 0:
+            gasto_max_tope = round(tope / (porcentaje / 100.0), 2)
+            partes.append(f"Gasto máx. para aprovechar el tope: {fmt_pesos_ar(gasto_max_tope)}")
         programa = (p.get("programa_loyalty") or "").strip()
         if programa and programa != "Descuento Directo":
             partes.append(f"Programa: {programa}")
@@ -347,7 +363,7 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
         if p.get("exclusiones_criticas"):
             partes.append(f"Exclusiones: {p['exclusiones_criticas']}")
         if monto and monto > 0:
-            bruto = monto * (float(p.get("porcentaje") or 0) / 100.0)
+            bruto = monto * (porcentaje / 100.0)
             if tope > 0 and bruto >= tope:
                 nota_tope = "alcanza el tope"
             elif tope > 0:
@@ -372,11 +388,13 @@ SYSTEM_PROMPT_ASISTENTE = (
     "2. Siempre recomendá qué día de la semana conviene comprar o cargar para maximizar el ahorro, evaluando todas las promos de la semana.\n"
     "3. Compará explícitamente el día actual/seleccionado de referencia contra el mejor día de la semana: "
     "si hoy (o el día de referencia) NO es el mejor día porque otro día tiene una promo superior (por porcentaje, tope, programa loyalty o ahorro neto), "
-    "decilo directo desde el principio y mostrá la comparación concreta de ahorro en pesos (ej. cuánto ahorrás hoy —o si hoy no hay promo— vs. cuánto ahorrás esperando al mejor día y la diferencia).\n"
+    "decilo directo desde el principio. Si el usuario indicó un monto, mostrá la comparación concreta de ahorro en pesos (ej. cuánto ahorrás hoy —o si hoy no hay promo— vs. cuánto ahorrás esperando al mejor día y la diferencia). "
+    "Si NO indicó un monto, compará por porcentaje de descuento, tope de reintegro y gasto máximo para aprovechar el tope.\n"
     "4. Si el día de referencia ya es el mejor día de la semana, confirmalo y destacá por qué conviene aprovecharlo.\n"
     "5. Si no hay promociones que coincidan con lo pedido, decilo con total honestidad y sugerí agregar más bancos en 'Mis Bancos'.\n"
-    "6. Calculá el ahorro exacto aplicando porcentaje y tope: ahorro = min(monto * porcentaje / 100, tope) cuando hay tope > 0; "
-    "neto = monto - ahorro. Mostrá los importes en pesos argentinos (ej. $7.500) e indicá solo si realmente alcanza el tope.\n"
+    "6. Manejo del monto de compra:\n"
+    "   - Si el usuario NO especifica un monto (ni en el campo de monto ni en el texto de su pregunta), mostrá todas las promociones relevantes indicando el porcentaje de descuento, el tope de reintegro y el gasto máximo para aprovechar el tope (si tiene tope fijo). JAMÁS inventes ni asumas un monto de compra (como $25.000 u otro importe de ejemplo).\n"
+    "   - Solo calculá el ahorro exacto en pesos y el neto a pagar si el usuario indica un monto explícitamente: ahorro = min(monto * porcentaje / 100, tope) cuando hay tope > 0; neto = monto - ahorro. Mostrá los importes en pesos argentinos (ej. $7.500) e indicá solo si realmente alcanza el tope.\n"
     "7. Mencioná de forma breve el día de vigencia, cómo pagar (por ejemplo QR MODO o tarjeta) y exclusiones críticas si corresponden.\n"
     "8. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
 )

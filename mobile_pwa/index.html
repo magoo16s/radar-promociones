@@ -1367,7 +1367,7 @@
             <label class="field-label" for="inputMonto">Compra estimada</label>
             <div class="input-prefix-wrap">
               <span class="input-prefix">$</span>
-              <input id="inputMonto" class="field-input" type="number" inputmode="numeric" value="25000" placeholder="25000" />
+              <input id="inputMonto" class="field-input" type="number" inputmode="numeric" value="" placeholder="Monto opcional" />
             </div>
           </div>
           <div class="field-group">
@@ -1419,7 +1419,7 @@
       <div class="assistant-header">
         <div>
           <h2 class="wallet-title">Asistente de beneficios</h2>
-          <p class="wallet-desc">Consultá por texto o dictado de voz usando tus bancos, día y monto actuales.</p>
+          <p class="wallet-desc">Consultá por texto o dictado de voz usando tus bancos y día actuales (o indicá un monto en tu pregunta).</p>
         </div>
         <button class="text-btn" id="btnLimpiarChat" style="display:none;">Nueva charla</button>
       </div>
@@ -1438,11 +1438,11 @@
             </svg>
             <span id="ctxDiaTxt">Todos los días</span>
           </span>
-          <span class="ctx-chip">
+          <span class="ctx-chip" id="ctxChipMonto" style="display:none;">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>
             </svg>
-            <span id="ctxMontoTxt">$25.000</span>
+            <span id="ctxMontoTxt"></span>
           </span>
         </div>
       </div>
@@ -1577,7 +1577,7 @@
       vista: "promos", // promos | combos | bancos | asistente
       dia: DIAS[new Date().getDay()],
       bancos: cargarBancos(),
-      monto: 25000,
+      monto: null,
       busqueda: "",
       orden: "ahorro",
       promos: [],
@@ -1632,8 +1632,8 @@
     }
 
     function calcularAhorro(item, monto) {
+      if (!monto || monto <= 0 || !item.porcentaje) return 0;
       if (typeof item.ahorro_estimado === "number") return item.ahorro_estimado;
-      if (monto <= 0 || !item.porcentaje) return 0;
       const bruto = monto * (item.porcentaje / 100);
       return item.tope_reintegro && item.tope_reintegro > 0 ? Math.min(bruto, item.tope_reintegro) : bruto;
     }
@@ -1678,8 +1678,9 @@
     function actualizarContextoAsistente() {
       const ctxBancos = document.getElementById("ctxBancosTxt");
       const ctxDia = document.getElementById("ctxDiaTxt");
+      const ctxChipMonto = document.getElementById("ctxChipMonto");
       const ctxMonto = document.getElementById("ctxMontoTxt");
-      if (!ctxBancos || !ctxDia || !ctxMonto) return;
+      if (!ctxBancos || !ctxDia) return;
 
       const n = state.bancos.length;
       if (n === 0) {
@@ -1691,7 +1692,15 @@
       }
 
       ctxDia.textContent = state.dia ? state.dia : "Todos los días";
-      ctxMonto.textContent = state.monto > 0 ? `$${fmtPesos(state.monto)}` : "Sin monto";
+      if (ctxChipMonto && ctxMonto) {
+        if (state.monto && state.monto > 0) {
+          ctxMonto.textContent = `$${fmtPesos(state.monto)}`;
+          ctxChipMonto.style.display = "inline-flex";
+        } else {
+          ctxMonto.textContent = "";
+          ctxChipMonto.style.display = "none";
+        }
+      }
     }
 
     function renderDias() {
@@ -1809,10 +1818,13 @@
         });
 
         items = [...items].sort((a, b) => {
-          if (state.orden === "ahorro") {
-            return calcularAhorro(b, state.monto) - calcularAhorro(a, state.monto);
+          if (state.orden === "ahorro" && state.monto && state.monto > 0) {
+            const diffAhorro = calcularAhorro(b, state.monto) - calcularAhorro(a, state.monto);
+            if (diffAhorro !== 0) return diffAhorro;
           }
-          return (b.porcentaje || 0) - (a.porcentaje || 0);
+          const diffPct = (b.porcentaje || 0) - (a.porcentaje || 0);
+          if (diffPct !== 0) return diffPct;
+          return (b.tope_reintegro || 0) - (a.tope_reintegro || 0);
         });
 
         const diaTxt = state.dia ? state.dia : "Todos los días";
@@ -1977,7 +1989,7 @@
           const params = new URLSearchParams();
           if (state.dia) params.set("dia", state.dia);
           if (state.bancos.length > 0) params.set("entidades", state.bancos.join(","));
-          if (state.monto > 0) params.set("monto_simulador", String(state.monto));
+          if (state.monto && state.monto > 0) params.set("monto_simulador", String(state.monto));
           const res = await fetch(`${API_BASE_URL}/promos?${params.toString()}`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
@@ -2038,7 +2050,7 @@
     const SUGERENCIAS_CHAT = [
       "¿Dónde me conviene ir al súper hoy?",
       "¿Qué descuento tengo en combustibles?",
-      "Calculame el mayor ahorro con mi monto",
+      "¿Cuáles son los mejores descuentos de la semana?",
       "¿Qué promociones tengo en farmacias?"
     ];
 
@@ -2130,7 +2142,7 @@
         pregunta: texto,
         bancos: state.bancos.length > 0 ? state.bancos : null,
         dia: state.dia || null,
-        monto: state.monto > 0 ? state.monto : null
+        monto: state.monto && state.monto > 0 ? state.monto : null
       };
 
       try {
@@ -2362,7 +2374,9 @@
 
     let montoTimer = null;
     document.getElementById("inputMonto").oninput = (e) => {
-      state.monto = Number(e.target.value) || 0;
+      const raw = String(e.target.value || "").trim();
+      const parsed = raw ? Number(raw) : 0;
+      state.monto = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
       actualizarContextoAsistente();
       clearTimeout(montoTimer);
       montoTimer = setTimeout(() => {
