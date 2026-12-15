@@ -464,6 +464,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
       gap: 8px;
       font-size: 12.5px;
       color: var(--text-secondary);
@@ -474,6 +475,7 @@
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
+      flex: 1 1 auto;
     }
 
     .meta-item {
@@ -481,6 +483,47 @@
       align-items: center;
       gap: 4px;
       font-weight: 500;
+    }
+
+    .card-row-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+
+    .card-share-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 9px;
+      flex-shrink: 0;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+
+    .card-share-btn:hover,
+    .card-share-btn:active {
+      border-color: var(--emerald-border);
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
+    .caja-actions {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     .details-toggle {
@@ -1306,6 +1349,36 @@
       color: var(--text);
     }
 
+    .chat-msg-actions {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .chat-share-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+
+    .chat-share-btn:hover,
+    .chat-share-btn:active {
+      border-color: var(--emerald-border);
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
     .chat-suggestions {
       display: flex;
       flex-wrap: wrap;
@@ -1885,6 +1958,7 @@
       : "https://radar-promociones.onrender.com";
 
     const STORAGE_KEY = "radar_mis_bancos_v1";
+    const RADAR_SHARE_URL = "https://radar-promociones.onrender.com";
     const DIAS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 
     const ESTILO_ENTIDADES = {
@@ -2184,6 +2258,131 @@
       btn.querySelector("span").textContent = abierto ? "Ocultar" : "Detalles";
     }
 
+    function registrarEventoSilencioso(evento, detalle) {
+      try {
+        fetch(`${API_BASE_URL}/metricas/evento`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            evento: String(evento || ""),
+            detalle: String(detalle || "")
+          }),
+          keepalive: true
+        }).catch(() => {});
+      } catch {}
+    }
+
+    async function compartirTexto(text, detalleMetrica) {
+      const textoLimpio = String(text || "").trim();
+      if (!textoLimpio) return;
+
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({ text: textoLimpio });
+          registrarEventoSilencioso("compartir_whatsapp", detalleMetrica);
+          return;
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            return;
+          }
+        }
+      }
+
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(textoLimpio)}`;
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+      registrarEventoSilencioso("compartir_whatsapp", detalleMetrica);
+    }
+
+    function armarTextoCompartirPromo(item) {
+      const comercio = String(item.comercio || "este comercio").trim();
+      const entidad = String(item.entidad || "tu banco").trim();
+      const pct = Number(item.porcentaje) || 0;
+      const cuotas = Number(item.cuotas_sin_interes) || 0;
+      const descuento = pct > 0
+        ? `${pct}% OFF`
+        : (cuotas > 0 ? `hasta ${cuotas} cuotas sin interés` : "un descuento especial");
+      const topeNum = Number(item.tope_reintegro) || 0;
+      const topeParte = topeNum > 0 ? ` (tope $${fmtPesos(topeNum)})` : "";
+      return `🔥 Hoy en ${comercio} tenés ${descuento} con ${entidad}${topeParte}. Lo vi en Radar de Promociones: ${RADAR_SHARE_URL}`;
+    }
+
+    function compartirPromoPorIndice(idx) {
+      const item = state.promos[idx];
+      if (!item) return;
+      const text = armarTextoCompartirPromo(item);
+      const entidad = String(item.entidad || "").trim();
+      const comercio = String(item.comercio || "").trim();
+      const detalle = `${entidad} - ${comercio}`.trim();
+      compartirTexto(text, detalle);
+    }
+
+    function limpiarTextoParaCompartir(texto, maxLen = 700) {
+      const lineas = String(texto || "")
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((linea) => {
+          let s = linea.trim();
+          if (!s) return "";
+          s = s
+            .replace(/^#{1,6}\s+/, "")
+            .replace(/\*\*(.+?)\*\*/g, "$1")
+            .replace(/__(.+?)__/g, "$1")
+            .replace(/`([^`]+)`/g, "$1")
+            .replace(/^[-*•]\s+/, "• ");
+          return s;
+        });
+
+      let limpio = lineas.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      if (limpio.length > maxLen) {
+        const recorte = limpio.slice(0, maxLen);
+        const ultimoSalto = recorte.lastIndexOf("\n");
+        const ultimoEspacio = recorte.lastIndexOf(" ");
+        const corte = ultimoSalto > maxLen * 0.65
+          ? ultimoSalto
+          : (ultimoEspacio > maxLen * 0.65 ? ultimoEspacio : maxLen);
+        limpio = recorte.slice(0, corte).trimEnd() + "…";
+      }
+      return limpio;
+    }
+
+    function armarTextoCompartirAsistente(msg) {
+      const div = msg && msg.division_optima;
+      if (div && div.conviene_dividir && Array.isArray(div.pagos) && div.pagos.length > 0) {
+        const comercios = Array.isArray(div.comercios_compatibles) && div.comercios_compatibles.length > 0
+          ? ` en ${div.comercios_compatibles.slice(0, 3).join(" / ")}`
+          : "";
+        const diaTxt = div.dia_aplicado ? ` (${div.dia_aplicado})` : "";
+        const lineas = [
+          `💡 División óptima para $${fmtPesos(div.monto_total)}${comercios}${diaTxt}:`
+        ];
+        div.pagos.forEach((p, idx) => {
+          const nro = p.orden || (idx + 1);
+          const seg = p.segmento && p.segmento !== "Cartera General" ? ` (${p.segmento})` : "";
+          lineas.push(
+            `• Pago ${nro}: $${fmtPesos(p.monto_a_pagar)} con ${p.entidad}${seg} (${p.porcentaje}% OFF → te vuelven $${fmtPesos(p.reintegro)})`
+          );
+        });
+        const extraTxt = div.ahorro_extra > 0
+          ? `, +$${fmtPesos(div.ahorro_extra)} extra vs 1 solo medio`
+          : "";
+        lineas.push(
+          `Ahorro total: $${fmtPesos(div.ahorro_total_dividido)} (pagás $${fmtPesos(div.neto_total_dividido)}${extraTxt}).`
+        );
+        lineas.push("", `Calculado con Radar de Promociones: ${RADAR_SHARE_URL}`);
+        return lineas.join("\n");
+      }
+
+      const resumen = limpiarTextoParaCompartir(msg && msg.text ? msg.text : "", 700);
+      return `${resumen}\n\nCalculado con Radar de Promociones: ${RADAR_SHARE_URL}`;
+    }
+
+    function compartirRespuestaAsistente(idx) {
+      const msg = state.mensajesChat[idx];
+      if (!msg || msg.role !== "assistant" || msg.error) return;
+      const text = armarTextoCompartirAsistente(msg);
+      compartirTexto(text, "asistente");
+    }
+
     function abrirPromoDesdeOportunidad(promoId) {
       const card = document.querySelector(`article.card[data-promo-id="${promoId}"]`);
       if (!card) return;
@@ -2375,6 +2574,7 @@
           }
 
           listaEl.innerHTML = itemsCaja.slice(0, 8).map(r => {
+            const promoIdx = state.promos.indexOf(r);
             const est = getEstilo(r.entidad);
             const ahorro = calcularAhorro(r, state.monto);
             const neto = typeof r.monto_neto === "number" ? r.monto_neto : Math.max((state.monto || 0) - ahorro, 0);
@@ -2420,7 +2620,16 @@
                 <div class="caja-step"><strong>2. Letra chica y vigencia:</strong> ${escaparHtml(exclTxt)}${escaparHtml(demoraTxt)}${validezTxt ? ` · ${escaparHtml(validezTxt)}` : ""}</div>
                 <div class="caja-step">
                   <strong>3. Acumulabilidad:</strong> ${escaparHtml(acumTxt)}${escaparHtml(acumDet)}
-                  · <a class="action-link" href="${escaparHtml(legales)}" target="_blank" rel="noopener noreferrer">Ver términos y condiciones</a>
+                </div>
+                <div class="caja-actions">
+                  <a class="action-link" href="${escaparHtml(legales)}" target="_blank" rel="noopener noreferrer">Ver términos y condiciones</a>
+                  <button type="button" class="card-share-btn" onclick="compartirPromoPorIndice(${promoIdx})" aria-label="Compartir promoción">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                      <line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>
+                    </svg>
+                    <span>Compartir</span>
+                  </button>
                 </div>
               </article>
             `;
@@ -2464,6 +2673,7 @@
         }
 
         listaEl.innerHTML = items.map(item => {
+          const promoIdx = state.promos.indexOf(item);
           const est = getEstilo(item.entidad);
           const ahorro = calcularAhorro(item, state.monto);
           const neto = typeof item.monto_neto === "number" ? item.monto_neto : Math.max((state.monto || 0) - ahorro, 0);
@@ -2530,12 +2740,21 @@
                     </span>
                   ` : ""}
                 </div>
-                <button class="details-toggle" onclick="toggleDetalles(this)">
-                  <span>Detalles</span>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m6 9 6 6 6-6"/>
-                  </svg>
-                </button>
+                <div class="card-row-actions">
+                  <button type="button" class="card-share-btn" onclick="compartirPromoPorIndice(${promoIdx})" aria-label="Compartir promoción">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                      <line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>
+                    </svg>
+                    <span>Compartir</span>
+                  </button>
+                  <button type="button" class="details-toggle" onclick="toggleDetalles(this)">
+                    <span>Detalles</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m6 9 6 6 6-6"/>
+                    </svg>
+                  </button>
+                </div>
               </div>
 
               <div class="card-details">
@@ -2747,7 +2966,7 @@
         `);
       }
 
-      state.mensajesChat.forEach(msg => {
+      state.mensajesChat.forEach((msg, idx) => {
         if (msg.role === "user") {
           bloques.push(`
             <div class="chat-msg user">
@@ -2758,10 +2977,22 @@
         } else {
           const metaTxt = msg.meta ? `Asistente · ${escaparHtml(msg.meta)}` : "Asistente";
           const errClass = msg.error ? " error" : "";
+          const botonCompartir = !msg.error ? `
+            <div class="chat-msg-actions">
+              <button type="button" class="chat-share-btn" data-chat-share-idx="${idx}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                  <line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>
+                </svg>
+                <span>Compartir respuesta</span>
+              </button>
+            </div>
+          ` : "";
           bloques.push(`
             <div class="chat-msg assistant">
               <span class="chat-msg-meta">${metaTxt}</span>
               <div class="chat-bubble${errClass}">${formatearRespuestaChat(msg.text)}</div>
+              ${botonCompartir}
             </div>
           `);
         }
@@ -2783,6 +3014,9 @@
       cont.innerHTML = bloques.join("");
       cont.querySelectorAll(".chat-suggestion-btn").forEach(btn => {
         btn.onclick = () => enviarPreguntaAsistente(btn.getAttribute("data-sugerencia"));
+      });
+      cont.querySelectorAll(".chat-share-btn").forEach(btn => {
+        btn.onclick = () => compartirRespuestaAsistente(Number(btn.getAttribute("data-chat-share-idx")));
       });
       cont.scrollTop = cont.scrollHeight;
     }
@@ -2826,7 +3060,8 @@
         state.mensajesChat.push({
           role: "assistant",
           text: data.respuesta || "No recibí una respuesta del asistente.",
-          meta
+          meta,
+          division_optima: data.division_optima || null
         });
       } catch (err) {
         state.mensajesChat.push({

@@ -1650,7 +1650,7 @@ def enviar_alerta_telegram_error(
 
     ts_mostrar = fecha_hora or ahora_art_str()
     lineas = [
-        f"🚨 Error en {str(origen or 'backend').upper()} - Paseo de Beneficios",
+        f"🚨 Error en {str(origen or 'backend').upper()} - Radar de Promociones",
         f"🕒 Fecha (ART): {ts_mostrar}",
     ]
     if error_id is not None:
