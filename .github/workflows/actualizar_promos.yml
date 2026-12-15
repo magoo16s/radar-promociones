@@ -1,16 +1,13 @@
-name: Actualizar Promociones
+name: Actualizar Promociones en Turso
 
 on:
   schedule:
-    # Todos los lunes a las 09:00 UTC (06:00 AM Argentina)
-    - cron: "0 9 * * 1"
+    # Todos los días a las 07:00 UTC (04:00 AM hora Argentina, UTC-3)
+    - cron: '0 7 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
-  ingesta:
+  actualizar-promos:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repositorio
@@ -19,14 +16,17 @@ jobs:
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
+          cache: 'pip'
 
-      - name: Ejecutar ingesta idempotente
-        run: python3 ingesta_promos.py
-
-      - name: Subir cambios si la base se actualizó
+      - name: Instalar dependencias
         run: |
-          git config user.name "Radar Promos Bot"
-          git config user.email "bot@radar-promociones.local"
-          git add promos_bancarias.db
-          git diff --staged --quiet || (git commit -m "Actualización automática de promociones" && git push)
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Actualizar promociones en Turso y limpiar caché en Render
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python actualizar_promos_turso.py
