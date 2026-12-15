@@ -1,26 +1,56 @@
 import base64
+import copy
 import os
 import sqlite3
 import re
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime
 from typing import Any, Optional, List, Sequence, Tuple
 import requests
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 DB_PATH = "promos_bancarias.db"
+
+RATE_LIMIT_ASISTENTE = "10/minute"
+RATE_LIMIT_ASISTENTE_MSG = "Hiciste muchas consultas seguidas. Esperá un minuto e intentá de nuevo."
+
+
+def obtener_ip_cliente(request: Request) -> str:
+    """Obtiene la IP del cliente considerando proxies reversos (X-Forwarded-For)."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        primera_ip = forwarded.split(",")[0].strip()
+        if primera_ip:
+            return primera_ip
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=obtener_ip_cliente)
 
 app = FastAPI(
     title="Paseo de Beneficios API",
     description="API REST para consulta de promociones bancarias, simulador de ahorro real y reportes comunitarios (Web, Android e iOS).",
     version="1.0.0",
 )
+app.state.limiter = limiter
+
+
+@app.exception_handler(RateLimitExceeded)
+async def manejar_rate_limit_excedido(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={"detail": RATE_LIMIT_ASISTENTE_MSG},
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -1006,7 +1036,70 @@ SYSTEM_PROMPT_ASISTENTE = (
 )
 
 
-def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]:
+AI_TIMEOUT_SECONDS = 12.0
+ASISTENTE_CACHE_TTL_SECONDS = 1800  # 30 minutos
+_asistente_cache_lock = threading.Lock()
+_asistente_cache: dict[Tuple[str, str, Tuple[str, ...]], dict[str, Any]] = {}
+
+
+def normalizar_pregunta_cache(texto: str) -> str:
+    """Normaliza texto para clave de caché: sin tildes, en minúsculas y con espacios colapsados."""
+    s = normalizar_texto(texto)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _construir_clave_cache_asistente(
+    pregunta: str,
+    bancos: Optional[List[str]] = None,
+) -> Tuple[str, str, Tuple[str, ...]]:
+    fecha_hoy = datetime.now().strftime("%Y-%m-%d")
+    pregunta_normalizada = normalizar_pregunta_cache(pregunta)
+    entidades_ordenadas = tuple(
+        sorted({normalizar_pregunta_cache(b) for b in (bancos or []) if b and b.strip()})
+    )
+    return (fecha_hoy, pregunta_normalizada, entidades_ordenadas)
+
+
+def _obtener_respuesta_cache_asistente(
+    clave: Tuple[str, str, Tuple[str, ...]],
+) -> Optional[dict]:
+    ahora = time.monotonic()
+    with _asistente_cache_lock:
+        entrada = _asistente_cache.get(clave)
+        if not entrada:
+            return None
+        if ahora >= entrada["expires_at"]:
+            _asistente_cache.pop(clave, None)
+            return None
+        return copy.deepcopy(entrada["data"])
+
+
+def _guardar_respuesta_cache_asistente(
+    clave: Tuple[str, str, Tuple[str, ...]],
+    data: dict,
+) -> None:
+    ahora = time.monotonic()
+    with _asistente_cache_lock:
+        expiradas = [k for k, v in _asistente_cache.items() if ahora >= v["expires_at"]]
+        for k in expiradas:
+            _asistente_cache.pop(k, None)
+        _asistente_cache[clave] = {
+            "data": copy.deepcopy(data),
+            "expires_at": ahora + ASISTENTE_CACHE_TTL_SECONDS,
+        }
+
+
+def clear_asistente_cache() -> None:
+    """Invalida la caché en memoria de respuestas del Asistente."""
+    with _asistente_cache_lock:
+        _asistente_cache.clear()
+
+
+def llamar_proveedor_ia(
+    system_prompt: str,
+    user_prompt: str,
+    timeout: float = AI_TIMEOUT_SECONDS,
+) -> tuple[str, str]:
     provider = os.getenv("AI_PROVIDER", "gemini").strip().lower() or "gemini"
 
     if provider == "gemini":
@@ -1026,8 +1119,12 @@ def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]
             )
 
         model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+        timeout_ms = max(int(round(timeout * 1000)), 1000)
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(timeout=timeout_ms),
+            )
             resp = client.models.generate_content(
                 model=model_name,
                 contents=user_prompt,
@@ -1066,7 +1163,11 @@ def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]
 
         model_name = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip() or "claude-haiku-4-5-20251001"
         try:
-            client = anthropic.Anthropic(api_key=api_key)
+            client = anthropic.Anthropic(
+                api_key=api_key,
+                timeout=timeout,
+                max_retries=0,
+            )
             resp = client.messages.create(
                 model=model_name,
                 max_tokens=900,
@@ -1090,6 +1191,136 @@ def llamar_proveedor_ia(system_prompt: str, user_prompt: str) -> tuple[str, str]
         status_code=500,
         detail=f"AI_PROVIDER inválido ('{provider}'). Valores soportados: 'gemini' o 'anthropic'.",
     )
+
+
+def llamar_proveedor_ia_con_timeout(
+    system_prompt: str,
+    user_prompt: str,
+    timeout: float = AI_TIMEOUT_SECONDS,
+) -> tuple[str, str]:
+    """Ejecuta la llamada a la IA externa con un corte estricto al vencer el timeout."""
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(llamar_proveedor_ia, system_prompt, user_prompt)
+    try:
+        return future.result(timeout=timeout)
+    except FuturesTimeoutError as exc:
+        future.cancel()
+        raise TimeoutError(
+            f"La API de IA externa superó el tiempo máximo de espera de {timeout:g} segundos."
+        ) from exc
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _formatear_linea_promo_respaldo(p: dict, monto: Optional[float]) -> str:
+    ent_lbl = _formatear_etiqueta_entidad(str(p.get("entidad") or ""), str(p.get("segmento") or ""))
+    comercio = str(p.get("comercio") or "Comercios adheridos").strip()
+    rubro = str(p.get("rubro") or "").strip()
+    porcentaje = float(p.get("porcentaje") or 0)
+    tope = float(p.get("tope_reintegro") or 0)
+    frecuencia = str(p.get("frecuencia_tope") or "").strip()
+    if tope > 0:
+        tope_txt = f"tope {fmt_pesos_ar_exacto(tope)}" + (f" ({frecuencia})" if frecuencia else "")
+        if porcentaje > 0:
+            gasto_max = round(tope / (porcentaje / 100.0), 2)
+            tope_txt += f", gasto óptimo {fmt_pesos_ar_exacto(gasto_max)}"
+    else:
+        tope_txt = "sin tope fijo"
+
+    dias = str(p.get("dias_semana") or "Según vigencia").strip()
+    medio = str(p.get("rail_pago") or p.get("medio_pago") or "Según condiciones").strip()
+    partes = [
+        f"{ent_lbl} en {comercio}" + (f" ({rubro})" if rubro else ""),
+        f"{porcentaje:g}% OFF",
+        tope_txt,
+        f"Días: {dias}",
+        f"Pago: {medio}",
+    ]
+    if monto and monto > 0:
+        partes.append(
+            f"para {fmt_pesos_ar_exacto(monto)} ahorrás {fmt_pesos_ar_exacto(float(p.get('ahorro_simulado') or 0))} "
+            f"(pagás {fmt_pesos_ar_exacto(float(p.get('neto_simulado') or monto))})"
+        )
+    cuotas = int(p.get("cuotas_sin_interes") or 0)
+    if cuotas > 0:
+        partes.append(f"{cuotas} cuotas s/i")
+    exclusiones = str(p.get("exclusiones_criticas") or "").strip()
+    if exclusiones:
+        partes.append(f"Exclusiones: {exclusiones}")
+    return "- " + " | ".join(partes)
+
+
+def armar_respuesta_respaldo_local(
+    pregunta: str,
+    items: List[dict],
+    filtros: dict,
+    motivo: str = "error",
+) -> str:
+    """
+    Arma una respuesta de respaldo local en español usando las mejores promociones
+    vigentes obtenidas de Turso (y la división óptima si hubo monto).
+    """
+    dia_ref = filtros.get("dia") or DIAS_SEMANA_ES[datetime.now().weekday()]
+    bancos = filtros.get("bancos") or []
+    monto = filtros.get("monto")
+    division = filtros.get("division_optima")
+
+    if motivo == "timeout":
+        intro = (
+            "El asistente de IA demoró más de lo esperado, así que te muestro "
+            "directamente las mejores promociones vigentes que coinciden con tu consulta:"
+        )
+    else:
+        intro = (
+            "El asistente de IA no está disponible en este momento, así que te muestro "
+            "directamente las mejores promociones vigentes que coinciden con tu consulta:"
+        )
+
+    lineas = [intro]
+    detalles_filtro = [f"Día de referencia: {dia_ref}"]
+    if bancos:
+        detalles_filtro.append(f"Entidades: {', '.join(bancos)}")
+    if monto and monto > 0:
+        detalles_filtro.append(f"Monto considerado: {fmt_pesos_ar_exacto(monto)}")
+    lineas.append(" | ".join(detalles_filtro))
+
+    if not items:
+        lineas.append(
+            "\nNo encontré promociones vigentes que coincidan con tu consulta y los bancos seleccionados. "
+            "Probá agregar más entidades en 'Mis Bancos' o consultar otro comercio o rubro."
+        )
+        return "\n".join(lineas)
+
+    vigentes_dia = [p for p in items if p.get("aplica_dia_referencia")]
+    otros_dias = [p for p in items if not p.get("aplica_dia_referencia")]
+
+    if vigentes_dia:
+        lineas.append(f"\nMejores promociones vigentes para {dia_ref}:")
+        for p in vigentes_dia[:5]:
+            lineas.append(_formatear_linea_promo_respaldo(p, monto))
+        if otros_dias:
+            lineas.append("\nOtras opciones destacadas en la semana:")
+            for p in otros_dias[:3]:
+                lineas.append(_formatear_linea_promo_respaldo(p, monto))
+    else:
+        lineas.append(f"\nNo encontré promociones coincidentes para {dia_ref}, pero tenés estas opciones vigentes en la semana:")
+        for p in items[:6]:
+            lineas.append(_formatear_linea_promo_respaldo(p, monto))
+
+    if monto and monto > 0 and division:
+        resumen_div = (division.get("resumen_texto") or "").strip()
+        if not resumen_div and division.get("cantidad_pagos", 0) > 0:
+            resumen_div = formatear_division_optima_texto(division, dia_ref=dia_ref)
+        if resumen_div:
+            lineas.append(f"\nCálculo de división óptima de pagos ({dia_ref}):")
+            lineas.append(resumen_div)
+        else:
+            lineas.append(
+                f"\nCálculo de división óptima de pagos ({dia_ref}):\n"
+                f"No hay promociones vigentes compatibles para {dia_ref} con los filtros aplicados."
+            )
+
+    return "\n".join(lineas)
 
 SQL_PROMOS_VIGENTES = (
     "SELECT * FROM promociones "
@@ -1561,7 +1792,8 @@ def health_check():
 @app.post("/cache/clear")
 def limpiar_cache():
     clear_promos_cache()
-    return {"status": "ok", "cache_cleared": True}
+    clear_asistente_cache()
+    return {"status": "ok", "cache_cleared": True, "asistente_cache_cleared": True}
 
 @app.get("/promos")
 def listar_promociones(
@@ -1656,6 +1888,7 @@ def reportar_promocion_comunitaria(payload: ReporteComunitarioIn):
 
     if reportes >= 2:
         clear_promos_cache()
+        clear_asistente_cache()
         cache_cleared = True
         telegram_notificado = enviar_notificacion_telegram_revision(
             entidad=str(nuevo_estado.get("entidad") or payload.entidad or ""),
@@ -1705,6 +1938,7 @@ def reportar_promocion(promo_id: int, payload: ReporteIn):
     en_revision = bool(int(nuevo_estado.get("en_revision") or 0) == 1)
 
     clear_promos_cache()
+    clear_asistente_cache()
     if reportes >= 2:
         enviar_notificacion_telegram_revision(
             entidad=str(nuevo_estado.get("entidad") or ""),
@@ -1803,10 +2037,17 @@ def _asegurar_division_en_respuesta(respuesta: str, division_optima: Optional[di
 
 
 @app.post("/asistente")
-def consultar_asistente(payload: AsistenteIn):
+@limiter.limit(RATE_LIMIT_ASISTENTE)
+def consultar_asistente(request: Request, payload: AsistenteIn):
     pregunta = payload.pregunta.strip()
     if not pregunta:
         raise HTTPException(status_code=400, detail="La pregunta no puede estar vacía.")
+
+    clave_cache = _construir_clave_cache_asistente(pregunta, payload.bancos)
+    respuesta_cacheada = _obtener_respuesta_cache_asistente(clave_cache)
+    if respuesta_cacheada is not None:
+        respuesta_cacheada["cached"] = True
+        return respuesta_cacheada
 
     items, filtros = consultar_promos_para_asistente(
         pregunta=pregunta,
@@ -1818,11 +2059,38 @@ def consultar_asistente(payload: AsistenteIn):
     contexto = armar_contexto_promos(items, filtros)
     user_prompt = f"{contexto}\n\nPREGUNTA DEL USUARIO:\n{pregunta}"
 
-    respuesta, provider = llamar_proveedor_ia(SYSTEM_PROMPT_ASISTENTE, user_prompt)
-    respuesta = _asegurar_division_en_respuesta(respuesta, division_optima)
-    return {
+    fallback = False
+    try:
+        respuesta, provider = llamar_proveedor_ia_con_timeout(
+            SYSTEM_PROMPT_ASISTENTE,
+            user_prompt,
+            timeout=AI_TIMEOUT_SECONDS,
+        )
+        respuesta = _asegurar_division_en_respuesta(respuesta, division_optima)
+    except TimeoutError:
+        fallback = True
+        provider = "respaldo_local"
+        respuesta = armar_respuesta_respaldo_local(
+            pregunta=pregunta,
+            items=items,
+            filtros=filtros,
+            motivo="timeout",
+        )
+    except (HTTPException, Exception):
+        fallback = True
+        provider = "respaldo_local"
+        respuesta = armar_respuesta_respaldo_local(
+            pregunta=pregunta,
+            items=items,
+            filtros=filtros,
+            motivo="error",
+        )
+
+    resultado = {
         "respuesta": respuesta,
         "provider": provider,
+        "fallback": fallback,
+        "cached": False,
         "promos_consultadas": len(items),
         "filtros_aplicados": {
             "bancos": filtros["bancos"],
@@ -1831,6 +2099,9 @@ def consultar_asistente(payload: AsistenteIn):
         },
         "division_optima": division_optima,
     }
+    if not fallback:
+        _guardar_respuesta_cache_asistente(clave_cache, resultado)
+    return resultado
 
 
 @app.get("/app")
