@@ -1,6 +1,8 @@
 import os
 import sqlite3
 import re
+import threading
+import time
 import unicodedata
 from datetime import datetime
 from typing import Optional, List
@@ -190,12 +192,7 @@ def consultar_promos_para_asistente(
     bancos_limpios = [b.strip() for b in (bancos or []) if b and b.strip()]
     bancos_norm = {normalizar_texto(b) for b in bancos_limpios}
 
-    conn = get_db()
-    cur = conn.cursor()
-    rows = cur.execute(
-        "SELECT * FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
-    ).fetchall()
-    conn.close()
+    rows = get_promos_vigentes()
 
     dia_ref_norm = normalizar_texto(dia_referencia)
     filtradas = []
@@ -490,6 +487,44 @@ def get_db():
     conn.row_factory = sqlite3.Row
     return conn
 
+
+CACHE_TTL_SECONDS = 600  # 10 minutos
+_cache_lock = threading.Lock()
+_promos_cache = {
+    "data": None,
+    "expires_at": 0.0,
+}
+
+
+def get_promos_vigentes() -> List[dict]:
+    """Devuelve las promociones activas y no vencidas desde caché en memoria (TTL 10 min)."""
+    with _cache_lock:
+        ahora = time.monotonic()
+        if _promos_cache["data"] is not None and ahora < _promos_cache["expires_at"]:
+            return _promos_cache["data"]
+
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            rows = cur.execute(
+                "SELECT * FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
+            ).fetchall()
+            data = [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+        _promos_cache["data"] = data
+        _promos_cache["expires_at"] = time.monotonic() + CACHE_TTL_SECONDS
+        return data
+
+
+def clear_promos_cache() -> None:
+    """Invalida el caché en memoria de promociones."""
+    with _cache_lock:
+        _promos_cache["data"] = None
+        _promos_cache["expires_at"] = 0.0
+
+
 def calcular_ahorro(porcentaje: float, tope: float, monto: float):
     if monto <= 0 or porcentaje <= 0:
         return 0.0, float(monto)
@@ -500,20 +535,12 @@ def calcular_ahorro(porcentaje: float, tope: float, monto: float):
 
 @app.get("/health")
 def health_check():
-    conn = get_db()
-    cur = conn.cursor()
-    total_activas = cur.execute(
-        "SELECT COUNT(*) FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
-    ).fetchone()[0]
-    meta = cur.execute(
-        "SELECT fecha_hora, fuentes_ok, fuentes_total FROM metadata_actualizacion ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    conn.close()
-    return {
-        "status": "ok",
-        "promos_vigentes": total_activas,
-        "ultima_auditoria": dict(meta) if meta else None,
-    }
+    return {"status": "ok"}
+
+@app.post("/cache/clear")
+def limpiar_cache():
+    clear_promos_cache()
+    return {"status": "ok", "cache_cleared": True}
 
 @app.get("/promos")
 def listar_promociones(
@@ -524,12 +551,7 @@ def listar_promociones(
     solo_verificadas: bool = Query(False, description="Excluir promociones en revisión"),
     monto_simulador: float = Query(0.0, ge=0, description="Monto de compra para calcular reintegro real en pesos"),
 ):
-    conn = get_db()
-    cur = conn.cursor()
-    rows = cur.execute(
-        "SELECT * FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
-    ).fetchall()
-    conn.close()
+    rows = get_promos_vigentes()
 
     ent_list = [e.strip().lower() for e in entidades.split(",") if e.strip()] if entidades else []
     resultados = []
@@ -597,6 +619,7 @@ def reportar_promocion(promo_id: int, payload: ReporteIn):
         "SELECT reportes_count, estado_auditoria FROM promociones WHERE id = ?", (promo_id,)
     ).fetchone()
     conn.close()
+    clear_promos_cache()
 
     return {
         "ok": True,
@@ -607,16 +630,14 @@ def reportar_promocion(promo_id: int, payload: ReporteIn):
 
 @app.get("/combos")
 def listar_combos(dia: Optional[str] = Query(None, description="Día de la semana, ej: Domingo")):
-    conn = get_db()
-    cur = conn.cursor()
-    rows = cur.execute(
-        "SELECT * FROM promociones WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') = 'Verificada' AND porcentaje > 0"
-    ).fetchall()
-    conn.close()
+    rows = get_promos_vigentes()
 
     validas = []
     for r in rows:
         item = dict(r)
+        estado_auditoria = "Verificada" if item.get("estado_auditoria") is None else item.get("estado_auditoria")
+        if estado_auditoria != "Verificada" or float(item.get("porcentaje") or 0) <= 0:
+            continue
         if str(item.get("estado_acumulable", "")).startswith("No acumulable"):
             continue
         if dia and not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
