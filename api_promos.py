@@ -1,6 +1,7 @@
 import base64
 import copy
 import json
+import logging
 import os
 import sqlite3
 import re
@@ -35,6 +36,7 @@ from slowapi.util import get_remote_address
 
 DB_PATH = "promos_bancarias.db"
 TZ_ART = timezone(timedelta(hours=-3))
+logger = logging.getLogger("uvicorn.error")
 
 RATE_LIMIT_ASISTENTE = "10/minute"
 RATE_LIMIT_ASISTENTE_MSG = "Hiciste muchas consultas seguidas. Esperá un minuto e intentá de nuevo."
@@ -1315,26 +1317,33 @@ def armar_respuesta_respaldo_local(
     items: List[dict],
     filtros: dict,
     motivo: str = "error",
+    error: Optional[BaseException] = None,
 ) -> str:
     """
     Arma una respuesta de respaldo local en español usando las mejores promociones
     vigentes obtenidas de Turso (y la división óptima si hubo monto).
     """
+    if error is not None:
+        if isinstance(error, HTTPException):
+            detalle_error = f"{type(error).__name__}({error.status_code}): {error.detail}"
+        else:
+            detalle_error = f"{type(error).__name__}: {error}"
+    else:
+        detalle_error = "sin detalle de excepción"
+
+    logger.warning(
+        "[Asistente] Respaldo local activado (motivo=%s, proveedor=%s): %s",
+        motivo,
+        os.getenv("AI_PROVIDER", "gemini").strip() or "gemini",
+        detalle_error,
+    )
+
     dia_ref = filtros.get("dia") or DIAS_SEMANA_ES[datetime.now().weekday()]
     bancos = filtros.get("bancos") or []
     monto = filtros.get("monto")
     division = filtros.get("division_optima")
 
-    if motivo == "timeout":
-        intro = (
-            "El asistente de IA demoró más de lo esperado, así que te muestro "
-            "directamente las mejores promociones vigentes que coinciden con tu consulta:"
-        )
-    else:
-        intro = (
-            "El asistente de IA no está disponible en este momento, así que te muestro "
-            "directamente las mejores promociones vigentes que coinciden con tu consulta:"
-        )
+    intro = "Estas son las mejores promociones vigentes para tu consulta:"
 
     lineas = [intro]
     detalles_filtro = [f"Día de referencia: {dia_ref}"]
@@ -2529,7 +2538,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             timeout=AI_TIMEOUT_SECONDS,
         )
         respuesta = _asegurar_division_en_respuesta(respuesta, division_optima)
-    except TimeoutError:
+    except TimeoutError as exc:
         fallback = True
         provider = "respaldo_local"
         respuesta = armar_respuesta_respaldo_local(
@@ -2537,8 +2546,9 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             items=items,
             filtros=filtros,
             motivo="timeout",
+            error=exc,
         )
-    except (HTTPException, Exception):
+    except (HTTPException, Exception) as exc:
         fallback = True
         provider = "respaldo_local"
         respuesta = armar_respuesta_respaldo_local(
@@ -2546,6 +2556,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             items=items,
             filtros=filtros,
             motivo="error",
+            error=exc,
         )
 
     resultado = {
