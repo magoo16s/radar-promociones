@@ -12,7 +12,7 @@ import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, List, Sequence, Tuple
+from typing import Any, Optional, List, Sequence, Tuple, Union
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
@@ -1081,20 +1081,22 @@ SYSTEM_PROMPT_ASISTENTE = (
     "Reglas obligatorias:\n"
     "1. Usá EXCLUSIVAMENTE las promociones listadas en PROMOCIONES DISPONIBLES DE TODA LA SEMANA. "
     "Jamás inventes bancos, comercios, porcentajes, topes, programas, cuotas ni días que no estén explícitamente en esa lista.\n"
-    "2. Siempre recomendá qué día de la semana conviene comprar o cargar para maximizar el ahorro, evaluando todas las promos de la semana.\n"
-    "3. Compará explícitamente el día actual/seleccionado de referencia contra el mejor día de la semana: "
-    "si hoy (o el día de referencia) NO es el mejor día porque otro día tiene una promo superior (por porcentaje, tope, programa loyalty o ahorro neto), "
-    "decilo directo desde el principio. Si el usuario indicó un monto, mostrá la comparación concreta de ahorro en pesos (ej. cuánto ahorrás hoy —o si hoy no hay promo— vs. cuánto ahorrás esperando al mejor día y la diferencia). "
-    "Si NO indicó un monto, compará por porcentaje de descuento, tope de reintegro y gasto máximo para aprovechar el tope.\n"
-    "4. Si el día de referencia ya es el mejor día de la semana, confirmalo y destacá por qué conviene aprovecharlo.\n"
-    "5. Si no hay promociones que coincidan con lo pedido, decilo con total honestidad y sugerí agregar más bancos en 'Mis Bancos'.\n"
-    "6. Manejo del monto de compra y división óptima de pagos:\n"
-    "   - Si el usuario NO especifica un monto (ni en el campo de monto ni en el texto de su pregunta), mostrá todas las promociones relevantes indicando el porcentaje de descuento, el tope de reintegro y el gasto máximo para aprovechar el tope (si tiene tope fijo). JAMÁS inventes ni asumas un monto de compra (como $25.000 u otro importe de ejemplo).\n"
+    "2. Formato breve y directo (MUY IMPORTANTE): cuando haya promociones encontradas, escribí una recomendación breve y directa de 2 a 4 líneas "
+    "con el consejo práctico (qué banco y qué día conviene más, o cómo dividir el pago). "
+    "NO repitas todo el listado técnico de promociones línea por línea ni enumeres cada promo con sus topes, días, cuotas y exclusiones, "
+    "porque la aplicación ya las muestra en tarjetas debajo de tu texto.\n"
+    "3. Evaluá toda la semana y compará el día actual/seleccionado de referencia contra el mejor día de la semana: "
+    "si hoy (o el día de referencia) NO es el mejor día porque otro día tiene una promo superior, decilo directo en tu recomendación "
+    "(si hubo monto, mencioná la diferencia de ahorro en pesos; si no hubo monto, compará brevemente por porcentaje y tope). "
+    "Si el día de referencia ya es el mejor día, confirmalo brevemente.\n"
+    "4. Si no hay promociones que coincidan con lo pedido, decilo con total honestidad en 1 o 2 líneas y sugerí agregar más bancos en 'Mis Bancos'.\n"
+    "5. Manejo del monto de compra y división óptima de pagos:\n"
+    "   - Si el usuario NO especifica un monto (ni en el campo de monto ni en el texto de su pregunta), JAMÁS inventes ni asumas un monto de compra (como $25.000 u otro importe de ejemplo).\n"
     "   - Cuando figure el bloque CALCULO EXACTO DE DIVISION OPTIMA DE PAGOS PARA EL DIA DE REFERENCIA, usá EXCLUSIVAMENTE esos importes, reintegros, totales y ahorro extra exactos: JAMÁS recalcules ni inventes cifras distintas.\n"
-    "   - Si ese bloque indica que conviene dividir el pago, detallá exactamente cuánto pagar con cada tarjeta/billetera, qué reintegro genera cada parte, cuánto ahorrás en total dividiendo versus pagando con 1 solo medio y cuánto dinero extra ahorrás dividiendo.\n"
-    "   - Si indica que no conviene dividir, explicá brevemente por qué usando esos números exactos.\n"
-    "7. Mencioná de forma breve el día de vigencia, cómo pagar (por ejemplo QR MODO o tarjeta) y exclusiones críticas si corresponden.\n"
-    "8. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
+    "   - Si ese bloque indica que conviene dividir el pago, resumí en forma directa cuánto pagar con cada medio, el ahorro total dividiendo y el dinero extra ahorrado frente a pagar con un solo medio.\n"
+    "   - Si indica que no conviene dividir, explicá brevemente con qué único medio conviene pagar y cuánto ahorrás usando esos números exactos.\n"
+    "6. Mencioná solo si es clave para la recomendación cómo pagar (por ejemplo QR MODO) o alguna exclusión crítica puntual, sin extenderte.\n"
+    "7. No uses emojis. Mantené respuestas concisas, claras y fáciles de leer tanto en celular como en escritorio."
 )
 
 
@@ -1274,42 +1276,89 @@ def llamar_proveedor_ia_con_timeout(
         executor.shutdown(wait=False, cancel_futures=True)
 
 
-def _formatear_linea_promo_respaldo(p: dict, monto: Optional[float]) -> str:
-    ent_lbl = _formatear_etiqueta_entidad(str(p.get("entidad") or ""), str(p.get("segmento") or ""))
-    comercio = str(p.get("comercio") or "Comercios adheridos").strip()
-    rubro = str(p.get("rubro") or "").strip()
-    porcentaje = float(p.get("porcentaje") or 0)
-    tope = float(p.get("tope_reintegro") or 0)
-    frecuencia = str(p.get("frecuencia_tope") or "").strip()
-    if tope > 0:
-        tope_txt = f"tope {fmt_pesos_ar_exacto(tope)}" + (f" ({frecuencia})" if frecuencia else "")
-        if porcentaje > 0:
-            gasto_max = round(tope / (porcentaje / 100.0), 2)
-            tope_txt += f", gasto óptimo {fmt_pesos_ar_exacto(gasto_max)}"
-    else:
-        tope_txt = "sin tope fijo"
+def _limpiar_texto_opcional(valor: Any) -> Optional[str]:
+    if valor is None:
+        return None
+    texto = str(valor).strip()
+    return texto if texto else None
 
-    dias = str(p.get("dias_semana") or "Según vigencia").strip()
-    medio = str(p.get("rail_pago") or p.get("medio_pago") or "Según condiciones").strip()
-    partes = [
-        f"{ent_lbl} en {comercio}" + (f" ({rubro})" if rubro else ""),
-        f"{porcentaje:g}% OFF",
-        tope_txt,
-        f"Días: {dias}",
-        f"Pago: {medio}",
-    ]
-    if monto and monto > 0:
-        partes.append(
-            f"para {fmt_pesos_ar_exacto(monto)} ahorrás {fmt_pesos_ar_exacto(float(p.get('ahorro_simulado') or 0))} "
-            f"(pagás {fmt_pesos_ar_exacto(float(p.get('neto_simulado') or monto))})"
-        )
-    cuotas = int(p.get("cuotas_sin_interes") or 0)
-    if cuotas > 0:
-        partes.append(f"{cuotas} cuotas s/i")
-    exclusiones = str(p.get("exclusiones_criticas") or "").strip()
-    if exclusiones:
-        partes.append(f"Exclusiones: {exclusiones}")
-    return "- " + " | ".join(partes)
+
+def _numero_limpio(valor: float) -> Union[int, float]:
+    redondeado = round(float(valor), 2)
+    if abs(redondeado - round(redondeado)) < 1e-9:
+        return int(round(redondeado))
+    return redondeado
+
+
+def _serializar_promo_asistente(p: dict) -> dict:
+    """Convierte una promoción de `items` en un objeto limpio y consistente para el asistente."""
+    porcentaje_raw = p.get("porcentaje")
+    try:
+        porcentaje = float(porcentaje_raw) if porcentaje_raw not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        porcentaje = 0.0
+
+    tope_raw = p.get("tope_reintegro")
+    if tope_raw in (None, ""):
+        tope_raw = p.get("tope")
+    try:
+        tope_val = float(tope_raw) if tope_raw not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        tope_val = 0.0
+
+    cuotas_raw = p.get("cuotas_sin_interes")
+    if cuotas_raw in (None, ""):
+        cuotas_raw = p.get("cuotas")
+    try:
+        cuotas_val = int(float(cuotas_raw)) if cuotas_raw not in (None, "") else 0
+    except (TypeError, ValueError):
+        cuotas_val = 0
+    cuotas: Optional[int] = cuotas_val if cuotas_val > 0 else None
+
+    if porcentaje > 0:
+        descuento_pct: Any = _numero_limpio(porcentaje)
+    elif cuotas is not None:
+        descuento_pct = f"{cuotas} cuotas sin interés"
+    else:
+        programa = _limpiar_texto_opcional(p.get("programa_loyalty"))
+        if programa and normalizar_texto(programa) != "descuento directo":
+            descuento_pct = programa
+        else:
+            descuento_pct = None
+
+    tope: Optional[Union[int, float]] = _numero_limpio(tope_val) if tope_val > 0 else None
+    gasto_optimo: Optional[Union[int, float]] = (
+        _numero_limpio(tope_val / (porcentaje / 100.0))
+        if tope_val > 0 and porcentaje > 0
+        else None
+    )
+
+    medio_pago = (
+        _limpiar_texto_opcional(p.get("rail_pago"))
+        or _limpiar_texto_opcional(p.get("medio_pago"))
+    )
+
+    return {
+        "entidad": _limpiar_texto_opcional(p.get("entidad")),
+        "segmento": _limpiar_texto_opcional(p.get("segmento")),
+        "comercio": _limpiar_texto_opcional(p.get("comercio")),
+        "rubro": _limpiar_texto_opcional(p.get("rubro")),
+        "descuento_pct": descuento_pct,
+        "tope": tope,
+        "frecuencia_tope": _limpiar_texto_opcional(p.get("frecuencia_tope")),
+        "gasto_optimo": gasto_optimo,
+        "dias": _limpiar_texto_opcional(p.get("dias_semana")),
+        "medio_pago": medio_pago,
+        "cuotas": cuotas,
+        "exclusiones": _limpiar_texto_opcional(p.get("exclusiones_criticas")),
+    }
+
+
+def estructurar_promos_asistente(items: List[dict], limite: int = 5) -> List[dict]:
+    """Devuelve hasta las `limite` mejores promociones de `items` en formato estructurado."""
+    if not items or limite <= 0:
+        return []
+    return [_serializar_promo_asistente(p) for p in items[:limite] if isinstance(p, dict)]
 
 
 def armar_respuesta_respaldo_local(
@@ -1320,8 +1369,9 @@ def armar_respuesta_respaldo_local(
     error: Optional[BaseException] = None,
 ) -> str:
     """
-    Arma una respuesta de respaldo local en español usando las mejores promociones
-    vigentes obtenidas de Turso (y la división óptima si hubo monto).
+    Arma una respuesta corta de respaldo local en español (encabezado, resumen de
+    día/bancos y bloque de división óptima si hubo monto); el detalle de las
+    promociones se envía estructurado en el campo `promos`.
     """
     if error is not None:
         if isinstance(error, HTTPException):
@@ -1343,38 +1393,26 @@ def armar_respuesta_respaldo_local(
     monto = filtros.get("monto")
     division = filtros.get("division_optima")
 
-    intro = "Estas son las mejores promociones vigentes para tu consulta:"
-
-    lineas = [intro]
     detalles_filtro = [f"Día de referencia: {dia_ref}"]
     if bancos:
         detalles_filtro.append(f"Entidades: {', '.join(bancos)}")
+    else:
+        detalles_filtro.append("Entidades: Todos los bancos y billeteras")
     if monto and monto > 0:
         detalles_filtro.append(f"Monto considerado: {fmt_pesos_ar_exacto(monto)}")
-    lineas.append(" | ".join(detalles_filtro))
+    resumen_filtros = " · ".join(detalles_filtro)
 
     if not items:
-        lineas.append(
-            "\nNo encontré promociones vigentes que coincidan con tu consulta y los bancos seleccionados. "
-            "Probá agregar más entidades en 'Mis Bancos' o consultar otro comercio o rubro."
+        return (
+            "No encontré promociones vigentes que coincidan con tu consulta y los bancos seleccionados. "
+            "Probá agregar más entidades en 'Mis Bancos' o consultar otro comercio o rubro.\n"
+            + resumen_filtros
         )
-        return "\n".join(lineas)
 
-    vigentes_dia = [p for p in items if p.get("aplica_dia_referencia")]
-    otros_dias = [p for p in items if not p.get("aplica_dia_referencia")]
-
-    if vigentes_dia:
-        lineas.append(f"\nMejores promociones vigentes para {dia_ref}:")
-        for p in vigentes_dia[:5]:
-            lineas.append(_formatear_linea_promo_respaldo(p, monto))
-        if otros_dias:
-            lineas.append("\nOtras opciones destacadas en la semana:")
-            for p in otros_dias[:3]:
-                lineas.append(_formatear_linea_promo_respaldo(p, monto))
-    else:
-        lineas.append(f"\nNo encontré promociones coincidentes para {dia_ref}, pero tenés estas opciones vigentes en la semana:")
-        for p in items[:6]:
-            lineas.append(_formatear_linea_promo_respaldo(p, monto))
+    lineas = [
+        "Estas son las mejores promociones vigentes para tu consulta:",
+        resumen_filtros,
+    ]
 
     if monto and monto > 0 and division:
         resumen_div = (division.get("resumen_texto") or "").strip()
@@ -2527,6 +2565,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
         monto=payload.monto,
     )
     division_optima = filtros.get("division_optima")
+    promos_estructuradas = estructurar_promos_asistente(items, limite=5)
     contexto = armar_contexto_promos(items, filtros)
     user_prompt = f"{contexto}\n\nPREGUNTA DEL USUARIO:\n{pregunta}"
 
@@ -2561,6 +2600,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
 
     resultado = {
         "respuesta": respuesta,
+        "promos": promos_estructuradas,
         "provider": provider,
         "fallback": fallback,
         "cached": False,
