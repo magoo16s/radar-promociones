@@ -1147,6 +1147,7 @@ def ejecutar_actualizacion_turso(
                         texto_web=texto_limpio,
                         hoy_iso=hoy_iso,
                     )
+                    time.sleep(6)  # pausa anti-rate-limit Gemini
                 except Exception as exc:
                     error_gemini = f"{type(exc).__name__}: {exc}"
 
