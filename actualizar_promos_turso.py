@@ -36,22 +36,22 @@ HEADERS_HTTP = {
 FEEDS_OFICIALES = [
     {"entidad": "MODO", "tipo_entidad": "Billetera", "nombre": "MODO Catálogo Web", "url": "https://www.modo.com.ar/promos"},
     {"entidad": "Banco Macro", "tipo_entidad": "Banco", "nombre": "Banco Macro Beneficios", "url": "https://www.macro.com.ar/beneficios"},
-    {"entidad": "Banco Galicia", "tipo_entidad": "Banco", "nombre": "Banco Galicia Beneficios", "url": "https://www.galicia.ar/personas/beneficios"},
+    {"entidad": "Banco Galicia", "tipo_entidad": "Banco", "nombre": "Banco Galicia Beneficios", "url": "https://www.galicia.ar/personas/promociones"},
     {"entidad": "Banco Santander", "tipo_entidad": "Banco", "nombre": "Banco Santander Beneficios", "url": "https://www.santander.com.ar/banco/online/personas/beneficios"},
     {"entidad": "Cuenta DNI", "tipo_entidad": "Billetera", "nombre": "Cuenta DNI / Banco Provincia", "url": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios"},
     {"entidad": "Banco Ciudad", "tipo_entidad": "Banco", "nombre": "Banco Ciudad Beneficios", "url": "https://www.bancociudad.com.ar/beneficios/"},
-    {"entidad": "Banco Nación", "tipo_entidad": "Banco", "nombre": "Banco Nación Beneficios", "url": "https://www.bna.com.ar/Personas/Beneficios"},
+    {"entidad": "Banco Nación", "tipo_entidad": "Banco", "nombre": "Banco Nación Beneficios", "url": "https://semananacion.com.ar/semananacion"},
 ]
 
 URLS_OFICIALES_ENTIDAD = {
     "banco macro": "https://www.macro.com.ar/beneficios",
-    "banco galicia": "https://www.galicia.ar/personas/beneficios",
+    "banco galicia": "https://www.galicia.ar/personas/promociones",
     "banco santander": "https://www.santander.com.ar/banco/online/personas/beneficios",
     "bbva": "https://www.bbva.com.ar/personas/beneficios.html",
     "banco provincia": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
     "cuenta dni": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
     "banco ciudad": "https://www.bancociudad.com.ar/beneficios/",
-    "banco nacion": "https://www.bna.com.ar/Personas/Beneficios",
+    "banco nacion": "https://semananacion.com.ar/semananacion",
     "icbc": "https://www.beneficios.icbc.com.ar/",
     "banco supervielle": "https://www.supervielle.com.ar/personas/beneficios",
     "banco patagonia": "https://www.bancopatagonia.com.ar/personas/beneficios.php",
@@ -416,9 +416,54 @@ def obtener_promos_modo() -> Tuple[List[dict], str]:
     return normalizadas, fuente_usada
 
 
+def _consultar_macro_curl(url: str) -> Tuple[bool, str, str]:
+    import subprocess
+    res = subprocess.run(
+        [
+            "curl", "-sL", "-A",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+            url,
+        ],
+        capture_output=True, text=True, timeout=20,
+    )
+    patron = chr(34) + r"name" + chr(34) + r"\s*:\s*" + chr(34) + r"([^" + chr(34) + r"]+)" + chr(34) + r".{0,300}?" + chr(34) + r"description" + chr(34) + r"\s*:\s*" + chr(34) + r"([^" + chr(34) + r"]+)" + chr(34)
+    pares = re.findall(patron, res.stdout, re.S)
+    texto = "\n".join(f"- {n}: {d}" for n, d in pares)[:15000]
+    return bool(texto), f"curl · {len(pares)} bloques JSON", texto
+
+
+def _consultar_playwright(url: str) -> Tuple[bool, str, str]:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        ctx = browser.new_context(
+            user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            locale="es-AR",
+        )
+        page = ctx.new_page()
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            try:
+                page.wait_for_function("() => /\\d+%/.test(document.body.innerText)", timeout=15000)
+                page.wait_for_timeout(3000)
+            except Exception:
+                page.wait_for_timeout(5000)
+            texto = page.inner_text("body")
+        finally:
+            page.close()
+            browser.close()
+    pcts = len(re.findall(r"\d{1,2}\s*%", texto))
+    return bool(texto.strip()), f"Playwright · {pcts} señales %", texto
+
+
 def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
     """Consulta un portal oficial, cuenta señales y extrae texto relevante para análisis."""
+    url = feed["url"]
     try:
+        if "macro.com.ar/beneficios" in url:
+            return _consultar_macro_curl(url)
+        if "galicia.ar/personas/promociones" in url or "semananacion.com.ar" in url:
+            return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}", ""
@@ -467,7 +512,7 @@ def parsear_promos_con_gemini(entidad: str, tipo_entidad: str, url_fuente: str, 
     model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     prompt = f"""Sos analista de beneficios bancarios en Argentina (fecha actual: {hoy_iso}).
 Extraé únicamente promociones reales y vigentes encontradas explícitamente en el texto de {entidad}.
-Devolvé EXCLUSIVAMENTE un JSON válido (lista de objetos, o [] si no hay promos claras con porcentaje y comercio).
+Devolvé EXCLUSIVAMENTE un JSON válido (lista de objetos, o [] si no hay promos con porcentaje). Si la promo aplica a un rubro o campaña (ej. Farmacias, Movilidad, Tienda BNA+), usalo como comercio; interpretá descuentos como -30% como porcentaje 30.
 No inventes comercios, porcentajes ni topes que no figuren en el texto.
 
 Campos de cada objeto:
@@ -486,25 +531,37 @@ Campos de cada objeto:
 Texto extraído:
 {texto_web[:5500]}"""
 
-    try:
-        client = genai.Client(api_key=api_key)
-        resp = client.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.1,
-                max_output_tokens=1600,
-                response_mime_type="application/json",
-            ),
-        )
-        raw = (resp.text or "").strip().replace("```json", "").replace("```", "").strip()
-        if not raw:
+    import time
+    data = None
+    client = genai.Client(api_key=api_key)
+    for intento in range(4):
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    max_output_tokens=8192,
+                    response_mime_type="application/json",
+                ),
+            )
+            raw = (resp.text or "").strip().replace("```json", "").replace("```", "").strip()
+            if not raw:
+                return []
+            data = json.loads(raw)
+            if not isinstance(data, list):
+                return []
+            break
+        except Exception as exc:
+            err_txt = str(exc)
+            if intento < 3 and ("503" in err_txt or "429" in err_txt or "UNAVAILABLE" in err_txt):
+                espera = 4 * (intento + 1)
+                print(f"[INFO] Gemini ocupado para {entidad} (intento {intento+1}/4), reintentando en {espera}s...")
+                time.sleep(espera)
+                continue
+            print(f"[WARN] Gemini no pudo parsear {entidad}: {exc}")
             return []
-        data = json.loads(raw)
-        if not isinstance(data, list):
-            return []
-    except Exception as exc:
-        print(f"[WARN] Gemini no pudo parsear {entidad}: {exc}")
+    if not data:
         return []
 
     validas: List[dict] = []
@@ -513,7 +570,7 @@ Texto extraído:
             continue
         comercio = limpiar_comercio(str(item.get("comercio") or ""))
         try:
-            porcentaje = int(round(float(item.get("porcentaje") or 0)))
+            porcentaje = abs(int(round(float(item.get("porcentaje") or 0))))
             tope = max(0, int(round(float(item.get("tope_reintegro") or 0))))
             cuotas = max(0, int(round(float(item.get("cuotas_sin_interes") or 0))))
         except (TypeError, ValueError):
