@@ -494,7 +494,7 @@ def _consultar_playdigital_api(bank_uuid: str, entidad: str, limit: int = 25) ->
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
 
 
-def _consultar_modo_api(limit_total: int = 48) -> Tuple[bool, str, str]:
+def _consultar_modo_api(limit_total: int = 50) -> Tuple[bool, str, str]:
     api_url = "https://www.modo.com.ar/promos/api/rewards/v2/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
@@ -627,7 +627,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "santander.com.ar" in url:
             return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=25)
         if "modo.com.ar" in url:
-            return _consultar_modo_api(limit_total=48)
+            return _consultar_modo_api(limit_total=50)
         if "semananacion.com.ar" in url:
             return _consultar_bna_api(limit_total=25)
         if "bancociudad.com.ar" in url:
@@ -665,7 +665,69 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         return False, f"Sin acceso directo ({type(exc).__name__})", ""
 
 
-def parsear_promos_con_gemini(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str, hoy_iso: str) -> List[dict]:
+def _inferir_rubro_modo(comercio: str) -> str:
+    c = (comercio or "").lower()
+    reglas = [
+        ("Supermercados", ("jumbo", "coto", "makro", "dia", "carrefour", "changom", "disco", "vea", "libertad", "diarco", "vital", "toledo", "super", "hiper", "mayorista", "yaguar", "cooperativa")),
+        ("Farmacias y Perfumerías", ("farma", "simplicity", "pigmento", "juleriaque", "leloir", "perfum", "beauty", "selma", "dr. ahorro")),
+        ("Combustibles", ("ypf", "shell", "axion", "puma energy", "gulf", "combustible", "nafta")),
+        ("Gastronomía", ("pedidosya", "rappi", "mcdonald", "burger", "mostaza", "starbucks", "havanna", "grido", "freddo", "helad", "gastronom", "restauran", "café", "cafe")),
+        ("Electro y Tecnología", ("samsung", "fravega", "frávega", "musimundo", "cetrogar", "megatone", "naldo", "on city", "electro", "tecno", "motorola", "philips")),
+        ("Deportes y Calzado", ("dexter", "moov", "stock center", "sporting", "nike", "adidas", "champion", "solo deportes", "grid", "calzado")),
+        ("Hogar y Construcción", ("sodimac", "easy", "pinturer", "hogar", "construc", "blaisten", "prestige", "colchón", "colchon")),
+        ("Indumentaria y Shoppings", ("shopping", "indumentaria", "zara", "lacoste", "levis", "levi's", "kevingston", "bensimon", "prüne", "prune")),
+    ]
+    for rubro, claves in reglas:
+        if any(k in c for k in claves):
+            return rubro
+    return "Otros"
+
+
+def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str) -> List[dict]:
+    promos: List[dict] = []
+    vistos = set()
+    for linea in (texto_web or "").splitlines():
+        linea = linea.strip().lstrip("-").strip()
+        if ":" not in linea:
+            continue
+        comercio, beneficio = [x.strip() for x in linea.split(":", 1)]
+        m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
+        if not m_pct:
+            continue
+        pct = int(m_pct.group(1))
+        if pct <= 0 or pct > 100:
+            continue
+        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
+        cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
+        clave = (comercio.lower(), pct)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        promos.append({
+            "entidad": entidad,
+            "tipo_entidad": tipo_entidad,
+            "segmento": "Billetera Virtual",
+            "rubro": _inferir_rubro_modo(comercio),
+            "comercio": comercio,
+            "dias_semana": "Todos los días",
+            "porcentaje": pct,
+            "tope_reintegro": 0,
+            "frecuencia_tope": "Por mes",
+            "medio_pago": "MODO",
+            "cuotas_sin_interes": cuotas,
+            "condiciones": beneficio,
+            "url_fuente": url_fuente,
+        })
+    return promos
+
+
+def parsear_promos_con_gemini(entidad, tipo, url, texto, *args, **kwargs):
+    if "modo.com.ar" in (url or ""):
+        return _parsear_modo_directo(entidad, tipo, url, texto)
+    return _parsear_promos_con_gemini_lote(entidad, tipo, url, texto, *args, **kwargs)
+
+
+def _parsear_promos_con_gemini_lote(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str, hoy_iso: str) -> List[dict]:
     """Extrae promociones estructuradas usando Gemini si GEMINI_API_KEY está configurada."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or not texto_web.strip():
