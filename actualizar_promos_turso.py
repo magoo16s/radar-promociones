@@ -1305,7 +1305,7 @@ def ejecutar_actualizacion_turso(
         claves_insertadas = set()
 
         for pm in candidatas:
-            if pm["fecha_fin"] < hoy_iso:
+            if (pm.get("fecha_fin") or "") and pm.get("fecha_fin") < hoy_iso:
                 continue
 
             existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
