@@ -1308,7 +1308,7 @@ def ejecutar_actualizacion_turso(
             if (pm.get("fecha_fin") or "") and pm.get("fecha_fin") < hoy_iso:
                 continue
 
-            existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
+            existente = _buscar_promo_existente(existentes, pm.get("entidad", ""), pm.get("comercio", ""))
             if existente:
                 pid = existente["id"]
                 if pid in ids_actualizados:
@@ -1316,17 +1316,17 @@ def ejecutar_actualizacion_turso(
                 ids_actualizados.add(pid)
                 preferir_url_existente = (
                     bool(pm.get("solo_actualizar_si_no_es_modo"))
-                    and pm["entidad"].upper() != "MODO"
+                    and pm.get("entidad", "").upper() != "MODO"
                 )
                 if preferir_url_existente:
                     url_fuente_actualizada = resolver_url_fuente(
-                        pm["entidad"],
+                        pm.get("entidad", ""),
                         existente.get("url_fuente"),
                         pm.get("url_fuente"),
                     )
                 else:
                     url_fuente_actualizada = resolver_url_fuente(
-                        pm["entidad"],
+                        pm.get("entidad", ""),
                         pm.get("url_fuente"),
                         existente.get("url_fuente"),
                     )
@@ -1345,12 +1345,12 @@ def ejecutar_actualizacion_turso(
                     WHERE id = ?
                     """,
                     (
-                        int(pm["porcentaje"]),
-                        int(pm["tope_reintegro"]),
-                        int(pm["tope_reintegro"]),
-                        pm["dias_semana"],
-                        pm["dias_semana"],
-                        pm["fecha_fin"],
+                        int(pm.get("porcentaje", "")),
+                        int(pm.get("tope_reintegro", "")),
+                        int(pm.get("tope_reintegro", "")),
+                        pm.get("dias_semana", ""),
+                        pm.get("dias_semana", ""),
+                        (pm.get("fecha_fin") or "2099-12-31"),
                         hoy_iso,
                         ahora_str,
                         url_fuente_actualizada,
@@ -1359,15 +1359,15 @@ def ejecutar_actualizacion_turso(
                 ))
                 actualizadas += 1
             else:
-                if pm.get("solo_actualizar_si_no_es_modo") and pm["entidad"].upper() != "MODO":
+                if pm.get("solo_actualizar_si_no_es_modo") and pm.get("entidad", "").upper() != "MODO":
                     continue
 
-                clave_ins = (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
+                clave_ins = (normalizar_clave(pm.get("entidad", "")), normalizar_clave(pm.get("comercio", "")), pm.get("dias_semana", ""))
                 if clave_ins in claves_insertadas:
                     continue
                 claves_insertadas.add(clave_ins)
 
-                es_modo = pm["entidad"].upper() == "MODO"
+                es_modo = pm.get("entidad", "").upper() == "MODO"
                 estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Condicional"
                 detalle_acum = (
                     "Acumula con promociones bancarias vigentes pagando con QR MODO"
@@ -1377,9 +1377,9 @@ def ejecutar_actualizacion_turso(
                 rail_pago = (
                     "QR MODO desde app bancaria o app MODO (no usar QR Mercado Pago)"
                     if es_modo
-                    else pm["medio_pago"]
+                    else pm.get("medio_pago", "")
                 )
-                url_fuente_nueva = resolver_url_fuente(pm["entidad"], pm.get("url_fuente"))
+                url_fuente_nueva = resolver_url_fuente(pm.get("entidad", ""), pm.get("url_fuente"))
 
                 write_stmts.append((
                     """
