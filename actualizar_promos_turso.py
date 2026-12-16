@@ -494,7 +494,7 @@ def _consultar_playdigital_api(bank_uuid: str, entidad: str, limit: int = 25) ->
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
 
 
-def _consultar_modo_api(limit_total: int = 30) -> Tuple[bool, str, str]:
+def _consultar_modo_api(limit_total: int = 48) -> Tuple[bool, str, str]:
     api_url = "https://www.modo.com.ar/promos/api/rewards/v2/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
@@ -504,8 +504,8 @@ def _consultar_modo_api(limit_total: int = 30) -> Tuple[bool, str, str]:
         r = requests.get(
             api_url,
             params={
-                "ids": "web-modo-hub-destacadas,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-mas-promos",
-                "limit": 15,
+                "ids": "web-modo-hub-carrousel_principal,web-modo-hub-destacadas,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-promos-financiacion,web-modo-hub-mas-promos",
+                "limit": 25,
                 "page": 1,
                 "source": "web_modo",
                 "origin": "WEB_MODO",
@@ -585,7 +585,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "santander.com.ar" in url:
             return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=25)
         if "modo.com.ar" in url:
-            return _consultar_modo_api(limit_total=30)
+            return _consultar_modo_api(limit_total=48)
         if any(d in url for d in ("semananacion.com.ar", "bancociudad.com.ar")):
             return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
