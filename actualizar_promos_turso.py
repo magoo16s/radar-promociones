@@ -539,6 +539,48 @@ def _consultar_modo_api(limit_total: int = 48) -> Tuple[bool, str, str]:
         return False, f"API MODO error ({type(exc).__name__})", ""
 
 
+def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
+    api_url = "https://backend.activx.production.digiventures.la/api/promotions/"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    }
+    dias_map = {"MO": "Lunes", "TU": "Martes", "WE": "Miércoles", "TH": "Jueves", "FR": "Viernes", "SA": "Sábado", "SU": "Domingo"}
+    try:
+        r = requests.get(
+            api_url,
+            params={"bank": "bna-semananacion", "checkValidity": "true", "limit": 100},
+            headers=headers,
+            timeout=20,
+        )
+        if not r.ok:
+            return False, f"API BNA HTTP {r.status_code}", ""
+        items = r.json() if isinstance(r.json(), list) else []
+        lineas = []
+        for it in items:
+            inc = it.get("incentive") or {}
+            disc = inc.get("discount") or {}
+            pct = disc.get("value") or 0
+            if not pct or pct <= 0:
+                continue
+            titulo = (it.get("promotionTitle") or "").strip()
+            slug = (it.get("name") or "").replace("-", " ").strip()
+            cats = ", ".join(c.get("label", "") for c in (it.get("categories") or []) if c.get("label"))
+            tope = disc.get("cashbackLimit")
+            tope_txt = f" | Tope ${tope}" if tope else ""
+            raw_days = it.get("activeDays") or []
+            dias = "Todos los días" if len(raw_days) == 7 else ", ".join(dias_map.get(d, d) for d in raw_days)
+            hasta = (it.get("endDate") or "")[:10]
+            nombre = f"{titulo} ({slug})" if titulo and titulo.lower() not in slug.lower() else (titulo or slug)
+            lineas.append(f"- {nombre} [{cats}]: {pct}% de descuento{tope_txt} | {dias} | hasta {hasta} | Banco Nación")
+            if len(lineas) >= limit_total:
+                break
+        texto = "\n".join(lineas)[:15000]
+        return bool(texto), f"API BNA · {len(lineas)} promos", texto
+    except Exception as exc:
+        return False, f"API BNA error ({type(exc).__name__})", ""
+
+
 def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
     api_url = "https://loyalty.bff.bancogalicia.com.ar/api/portal/personalizacion/v1/promociones/catalogo"
     headers = {
@@ -586,7 +628,9 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
             return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=25)
         if "modo.com.ar" in url:
             return _consultar_modo_api(limit_total=48)
-        if any(d in url for d in ("semananacion.com.ar", "bancociudad.com.ar")):
+        if "semananacion.com.ar" in url:
+            return _consultar_bna_api(limit_total=25)
+        if "bancociudad.com.ar" in url:
             return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
