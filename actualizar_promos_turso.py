@@ -456,13 +456,50 @@ def _consultar_playwright(url: str) -> Tuple[bool, str, str]:
     return bool(texto.strip()), f"Playwright · {pcts} señales %", texto
 
 
+def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
+    api_url = "https://loyalty.bff.bancogalicia.com.ar/api/portal/personalizacion/v1/promociones/catalogo"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Origin": "https://beneficios.galicia.ar",
+        "Referer": "https://beneficios.galicia.ar/",
+        "Accept": "application/json",
+    }
+    try:
+        r = requests.get(
+            api_url,
+            params={"criterioDeOrden": "Ahorro", "page": 1, "pageSize": 25},
+            headers=headers,
+            timeout=20,
+        )
+        if not r.ok:
+            return False, f"API Galicia HTTP {r.status_code}", ""
+        items = r.json().get("data", {}).get("list", [])
+        lineas = []
+        for x in items:
+            titulo = (x.get("titulo") or "").strip()
+            promo = (x.get("promocion") or "").strip()
+            if not titulo or not promo:
+                continue
+            rubro = (x.get("subtitulo") or "").strip()
+            dias = (x.get("leyendaDiasAplicacion") or "").strip()
+            hasta = (x.get("fechaHasta") or "")[:10]
+            extra = " · Eminent" if x.get("eminent") else ""
+            lineas.append(f"- {titulo} ({rubro}): {promo}{extra} | {dias} | hasta {hasta}")
+        texto = "\n".join(lineas)[:15000]
+        return bool(texto), f"API Galicia · {len(lineas)} promos", texto
+    except Exception as exc:
+        return False, f"API Galicia error ({type(exc).__name__})", ""
+
+
 def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
     """Consulta un portal oficial, cuenta señales y extrae texto relevante para análisis."""
     url = feed["url"]
     try:
         if "macro.com.ar/beneficios" in url:
             return _consultar_macro_curl(url)
-        if any(d in url for d in ("galicia.ar/personas/promociones", "semananacion.com.ar", "bancociudad.com.ar")):
+        if "galicia.ar" in url:
+            return _consultar_galicia_api(url)
+        if any(d in url for d in ("semananacion.com.ar", "bancociudad.com.ar")):
             return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
