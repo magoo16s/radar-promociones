@@ -456,6 +456,89 @@ def _consultar_playwright(url: str) -> Tuple[bool, str, str]:
     return bool(texto.strip()), f"Playwright · {pcts} señales %", texto
 
 
+def _consultar_playdigital_api(bank_uuid: str, entidad: str, limit: int = 25) -> Tuple[bool, str, str]:
+    api_url = "https://rewards-handler.playdigital.com.ar/slots/"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    }
+    try:
+        r = requests.get(
+            api_url,
+            params={
+                "slots": "web-banco-hub-promos_corriendo",
+                "source": "web_bank",
+                "banks": bank_uuid,
+                "origin": "web_bank",
+                "slot_info": "false",
+                "limit": limit,
+                "fcalcstatus": "running",
+            },
+            headers=headers,
+            timeout=20,
+        )
+        if not r.ok:
+            return False, f"API PlayDigital {entidad} HTTP {r.status_code}", ""
+        cards = r.json().get("data", {}).get("cards", [])
+        lineas = []
+        for c in cards:
+            rows = [str(item.get("text")).strip() for item in c.get("content", {}).get("row", []) if item.get("text")]
+            if len(rows) >= 2:
+                comercio, beneficio = rows[0], rows[1]
+                tope = next((r for r in rows[2:] if r.isdigit() and int(r) > 0), "")
+                tope_txt = f" | Tope ${tope}" if tope else ""
+                lineas.append(f"- {comercio}: {beneficio}{tope_txt} | Banco {entidad}")
+        texto = "\n".join(lineas)[:15000]
+        return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos", texto
+    except Exception as exc:
+        return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
+
+
+def _consultar_modo_api(limit_total: int = 30) -> Tuple[bool, str, str]:
+    api_url = "https://www.modo.com.ar/promos/api/rewards/v2/slots"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+    }
+    try:
+        r = requests.get(
+            api_url,
+            params={
+                "ids": "web-modo-hub-destacadas,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-mas-promos",
+                "limit": 15,
+                "page": 1,
+                "source": "web_modo",
+                "origin": "WEB_MODO",
+                "slot_info": "true",
+            },
+            headers=headers,
+            timeout=20,
+        )
+        if not r.ok:
+            return False, f"API MODO HTTP {r.status_code}", ""
+        lineas, vistos = [], set()
+        for slot in r.json().get("slots", []):
+            for item in slot.get("cards", []):
+                cid = item.get("card_id")
+                if cid in vistos:
+                    continue
+                vistos.add(cid)
+                card = item.get("card") or {}
+                ben = item.get("benefit") or {}
+                comercio = (card.get("validity_place") or ben.get("name") or "").strip()
+                beneficio = (card.get("benefit") or "").strip()
+                if comercio and beneficio:
+                    lineas.append(f"- {comercio}: {beneficio}")
+                if len(lineas) >= limit_total:
+                    break
+            if len(lineas) >= limit_total:
+                break
+        texto = "\n".join(lineas)[:15000]
+        return bool(texto), f"API MODO · {len(lineas)} promos", texto
+    except Exception as exc:
+        return False, f"API MODO error ({type(exc).__name__})", ""
+
+
 def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
     api_url = "https://loyalty.bff.bancogalicia.com.ar/api/portal/personalizacion/v1/promociones/catalogo"
     headers = {
@@ -495,10 +578,14 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
     """Consulta un portal oficial, cuenta señales y extrae texto relevante para análisis."""
     url = feed["url"]
     try:
-        if "macro.com.ar/beneficios" in url:
-            return _consultar_macro_curl(url)
         if "galicia.ar" in url:
             return _consultar_galicia_api(url)
+        if "macro.com.ar" in url:
+            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=25)
+        if "santander.com.ar" in url:
+            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=25)
+        if "modo.com.ar" in url:
+            return _consultar_modo_api(limit_total=30)
         if any(d in url for d in ("semananacion.com.ar", "bancociudad.com.ar")):
             return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
