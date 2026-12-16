@@ -462,7 +462,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
     try:
         if "macro.com.ar/beneficios" in url:
             return _consultar_macro_curl(url)
-        if "galicia.ar/personas/promociones" in url or "semananacion.com.ar" in url:
+        if any(d in url for d in ("galicia.ar/personas/promociones", "semananacion.com.ar", "bancociudad.com.ar")):
             return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
