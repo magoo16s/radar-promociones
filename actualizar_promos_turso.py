@@ -721,10 +721,16 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
     return promos
 
 
-def parsear_promos_con_gemini(entidad, tipo, url, texto, *args, **kwargs):
-    if "modo.com.ar" in (url or ""):
-        return _parsear_modo_directo(entidad, tipo, url, texto)
-    return _parsear_promos_con_gemini_lote(entidad, tipo, url, texto, *args, **kwargs)
+def parsear_promos_con_gemini(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+    hoy_iso: str = "",
+):
+    if "modo.com.ar" in (url_fuente or ""):
+        return _parsear_modo_directo(entidad, tipo_entidad, url_fuente, texto_web)
+    return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
 def _parsear_promos_con_gemini_lote(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str, hoy_iso: str) -> List[dict]:
