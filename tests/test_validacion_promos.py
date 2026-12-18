@@ -609,5 +609,143 @@ class TestBuscarPromoExistenteYRubroUpdate(unittest.TestCase):
             conn.close()
 
 
+class TestNuevosRubrosCanonicos(unittest.TestCase):
+    URL_CIUDAD = "https://www.bancociudad.com.ar/beneficios/"
+
+    def test_rubros_nuevos_en_rubros_validos_y_normalizar_rubro(self):
+        nuevos = (
+            ("Turismo", "turismo"),
+            ("Mascotas", "mascotas"),
+            ("Educación", "educacion"),
+            ("Transporte y Movilidad", "transporte y movilidad"),
+        )
+        for canonico, variante in nuevos:
+            with self.subTest(rubro=canonico):
+                self.assertIn(canonico, apt.RUBROS_VALIDOS)
+                self.assertEqual(apt.normalizar_rubro(canonico), canonico)
+                self.assertEqual(apt.normalizar_rubro(variante), canonico)
+
+    def test_parsear_ciudad_directo_clasifica_nuevos_rubros_y_mantiene_impuestos_en_otros(self):
+        payload = {
+            "beneficios": [
+                {
+                    "id": 2001,
+                    "nombreRubro": "Turismo",
+                    "comercio_nombre": "Aerolíneas Argentinas",
+                    "descuento": 0,
+                    "cuotas": 6,
+                    "sin_tope": True,
+                    "dias": "LMMJVSD",
+                    "resumen": "6 cuotas sin interés en pasajes de Aerolíneas Argentinas.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2002,
+                    "nombreRubro": "Otros",
+                    "comercio_nombre": "Almundo",
+                    "descuento": 10,
+                    "cuotas": 6,
+                    "sin_tope": False,
+                    "dias": "LMMJVSD",
+                    "resumen": "10% en hoteles y viajes en Almundo.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2003,
+                    "nombreRubro": "Otros",
+                    "comercio_nombre": "Centro Pet",
+                    "descuento": 20,
+                    "cuotas": 0,
+                    "sin_tope": False,
+                    "dias": "--M----",
+                    "resumen": "20% en alimento balanceado en Centro Pet.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2004,
+                    "nombreRubro": "Mascotas",
+                    "comercio_nombre": "Ikeipet",
+                    "descuento": 25,
+                    "cuotas": 3,
+                    "sin_tope": False,
+                    "dias": "---J---",
+                    "resumen": "25% en pet shop Ikeipet.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2005,
+                    "nombreRubro": "Otros",
+                    "comercio_nombre": "Colegio Público de Abogados",
+                    "descuento": 0,
+                    "cuotas": 3,
+                    "sin_tope": False,
+                    "dias": "LMMJVSD",
+                    "resumen": "3 cuotas sin interés en matrícula.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2006,
+                    "nombreRubro": "Otros",
+                    "comercio_nombre": "Cpce",
+                    "descuento": 0,
+                    "cuotas": 6,
+                    "sin_tope": False,
+                    "dias": "LMMJVSD",
+                    "resumen": "6 cuotas sin interés en Consejo Profesional.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2007,
+                    "nombreRubro": "Otros",
+                    "comercio_nombre": "Subte",
+                    "descuento": 100,
+                    "cuotas": 0,
+                    "sin_tope": False,
+                    "dias": "LMMJVSD",
+                    "resumen": "Reintegro pagando Subte con contactless.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+                {
+                    "id": 2008,
+                    "nombreRubro": "Impuestos",
+                    "comercio_nombre": "Impuestos AGIP",
+                    "descuento": 20,
+                    "cuotas": 0,
+                    "sin_tope": False,
+                    "dias": "LMMJVSD",
+                    "resumen": "20% en pago de impuestos AGIP con Buepp.",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                },
+            ]
+        }
+        promos = apt._parsear_ciudad_directo(
+            "Banco Ciudad", "Banco", self.URL_CIUDAD, json.dumps(payload), hoy_iso="2026-12-18"
+        )
+        por_comercio = {p["comercio"]: p["rubro"] for p in promos}
+        self.assertEqual(por_comercio["Aerolíneas Argentinas"], "Turismo")
+        self.assertEqual(por_comercio["Almundo"], "Turismo")
+        self.assertEqual(por_comercio["Centro Pet"], "Mascotas")
+        self.assertEqual(por_comercio["Ikeipet"], "Mascotas")
+        self.assertEqual(por_comercio["Colegio Público de Abogados"], "Educación")
+        self.assertEqual(por_comercio["Cpce"], "Educación")
+        self.assertEqual(por_comercio["Subte"], "Transporte y Movilidad")
+        self.assertEqual(por_comercio["Impuestos AGIP"], "Otros")
+
+    def test_seo_resuelve_slugs_nuevos_rubros(self):
+        import seo_paginas
+
+        for slug, esperado in (
+            ("turismo", "Turismo"),
+            ("mascotas", "Mascotas"),
+            ("educacion", "Educación"),
+            ("transporte-y-movilidad", "Transporte y Movilidad"),
+        ):
+            with self.subTest(slug=slug):
+                info = seo_paginas.resolver_rubro_seo(slug)
+                self.assertIsNotNone(info)
+                assert info is not None
+                self.assertEqual(info["nombre_db"], esperado)
+
+
 if __name__ == "__main__":
     unittest.main()

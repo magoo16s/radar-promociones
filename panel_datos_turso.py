@@ -61,6 +61,10 @@ RUBROS_ESPERADOS = [
     "Hogar y Construcción",
     "Comercios de Barrio",
     "Ferias y Mercados",
+    "Turismo",
+    "Mascotas",
+    "Educación",
+    "Transporte y Movilidad",
     "Otros",
 ]
 

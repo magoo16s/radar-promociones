@@ -98,6 +98,10 @@ RUBROS_VALIDOS = {
     "Hogar y Construcción",
     "Comercios de Barrio",
     "Ferias y Mercados",
+    "Turismo",
+    "Mascotas",
+    "Educación",
+    "Transporte y Movilidad",
     "Otros",
 }
 
@@ -1112,6 +1116,10 @@ def _inferir_rubro_modo(comercio: str) -> str:
         ("Deportes y Calzado", ("dexter", "moov", "stock center", "sporting", "nike", "adidas", "champion", "solo deportes", "grid", "calzado")),
         ("Hogar y Construcción", ("sodimac", "easy", "pinturer", "hogar", "construc", "blaisten", "prestige", "colchón", "colchon")),
         ("Indumentaria y Shoppings", ("shopping", "indumentaria", "zara", "lacoste", "levis", "levi's", "kevingston", "bensimon", "prüne", "prune")),
+        ("Turismo", ("aerolíneas", "aerolineas", "almundo", "plataforma 10", "plataforma10", "despegar", "viajes", "hoteles", "pasajes")),
+        ("Mascotas", ("veterinaria", "pet shop", "petshop", "mascotas", "ikeipet", "centro pet", "chulos", "nutrican")),
+        ("Educación", ("colegio público", "colegio publico", "consejo profesional", "cpce", "facultad", "universidad", "educación", "educacion")),
+        ("Transporte y Movilidad", ("subte", "colectivo", "movilidad", "transporte", "telepase")),
     ]
     for rubro, claves in reglas:
         if any(k in c for k in claves):
@@ -1482,6 +1490,11 @@ _MAPA_RUBROS_CIUDAD = {
     "entretenimiento": "Cines, Librerías y Ocio",
     "librerias y jugueterias": "Cines, Librerías y Ocio",
     "bicicleterias": "Deportes y Calzado",
+    "turismo": "Turismo",
+    "mascotas": "Mascotas",
+    "educacion": "Educación",
+    "transporte": "Transporte y Movilidad",
+    "transporte y movilidad": "Transporte y Movilidad",
 }
 
 
@@ -1848,6 +1861,7 @@ def _parsear_promos_con_gemini_lote(entidad: str, tipo_entidad: str, url_fuente:
         return []
 
     model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    rubros_prompt = ", ".join(sorted(RUBROS_VALIDOS))
     prompt = f"""Sos analista de beneficios bancarios en Argentina (fecha actual: {hoy_iso}).
 Extraé únicamente promociones reales y vigentes encontradas explícitamente en el texto de {entidad}.
 Devolvé EXCLUSIVAMENTE un JSON válido (lista de objetos, o [] si no hay promos con porcentaje). Si la promo aplica a un rubro o campaña (ej. Farmacias, Movilidad, Tienda BNA+), usalo como comercio; interpretá descuentos como -30% como porcentaje 30.
@@ -1855,7 +1869,7 @@ No inventes comercios, porcentajes ni topes que no figuren en el texto.
 
 Campos de cada objeto:
 - "segmento": string (ej. "Cartera General", "Selecta", "Jubilados y Pensionados", "Billetera Virtual")
-- "rubro": string (uno de: Supermercados, Combustibles, Gastronomía, Farmacias y Perfumerías, Carnicerías y Granjas, Indumentaria y Shoppings, Deportes y Calzado, Cines, Librerías y Ocio, Electro y Tecnología, Hogar y Construcción, Comercios de Barrio, Ferias y Mercados, Otros)
+- "rubro": string (uno de: {rubros_prompt})
 - "comercio": string
 - "dias_semana": string (ej. "Miércoles", "Lunes, Martes" o "Todos los días")
 - "porcentaje": int (entre 1 y 100)

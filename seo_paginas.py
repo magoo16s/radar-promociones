@@ -98,6 +98,30 @@ RUBROS_SEO_CONFIG: List[Tuple[str, str, str, Tuple[str, ...]]] = [
         "Ferias y Mercados",
         ("ferias-y-mercados", "ferias", "mercados"),
     ),
+    (
+        "turismo",
+        "Turismo",
+        "Turismo y Viajes",
+        ("turismo", "viajes", "viaje", "vuelos", "hoteles", "pasajes"),
+    ),
+    (
+        "mascotas",
+        "Mascotas",
+        "Mascotas y Veterinarias",
+        ("mascotas", "mascota", "veterinarias", "veterinaria", "petshop", "pet-shop"),
+    ),
+    (
+        "educacion",
+        "Educación",
+        "Educación",
+        ("educacion", "universidad", "facultades", "cursos", "colegios"),
+    ),
+    (
+        "transporte-y-movilidad",
+        "Transporte y Movilidad",
+        "Transporte y Movilidad",
+        ("transporte-y-movilidad", "transporte", "movilidad", "subte", "colectivos", "telepase"),
+    ),
 ]
 
 SITEMAP_RUBROS_PRINCIPALES = [

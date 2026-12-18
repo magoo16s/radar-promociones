@@ -218,6 +218,23 @@ SINONIMOS_RUBRO = {
     "Ferias y Mercados": {
         "feria", "ferias", "mercado", "mercados",
     },
+    "Turismo": {
+        "turismo", "viaje", "viajes", "vuelo", "vuelos", "hotel", "hoteles",
+        "pasaje", "pasajes", "aerolineas", "despegar", "almundo", "plataforma10",
+        "vacaciones",
+    },
+    "Mascotas": {
+        "mascota", "mascotas", "veterinaria", "veterinarias", "petshop", "pet",
+        "perro", "gato", "balanceado", "ikeipet", "nutrican",
+    },
+    "Educación": {
+        "educacion", "universidad", "facultad", "colegio", "curso", "cursos",
+        "capacitacion", "posgrado", "cpce", "consejo", "matricula",
+    },
+    "Transporte y Movilidad": {
+        "transporte", "movilidad", "subte", "colectivo", "colectivos", "tren",
+        "sube", "telepase", "peaje", "peajes", "uber", "cabify",
+    },
 }
 
 URLS_OFICIALES_ENTIDAD = {
@@ -407,6 +424,9 @@ _TOKENS_GENERICOS_RUBRO = {
     "shoppings", "libreria", "librerias", "electro", "electrodomesticos",
     "hogar", "construccion", "deporte", "deportes", "calzado", "indumentaria",
     "ropa", "cine", "cines", "barrio", "comercio", "comercios",
+    "turismo", "viaje", "viajes", "hotel", "hoteles",
+    "mascota", "mascotas", "veterinaria", "veterinarias",
+    "educacion", "transporte", "movilidad",
 }
 
 
