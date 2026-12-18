@@ -748,6 +748,166 @@ def _parsear_playdigital_directo(
     return promos
 
 
+def _parsear_galicia_directo(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+    hoy_iso: str = "",
+) -> List[dict]:
+    promos: List[dict] = []
+    vistos = set()
+    for linea in (texto_web or "").splitlines():
+        linea = linea.strip().lstrip("-").strip()
+        if ":" not in linea:
+            continue
+        izq, resto = [x.strip() for x in linea.split(":", 1)]
+        m_izq = re.match(r"^(.*?)\s*\(([^)]*)\)\s*$", izq)
+        comercio_raw = m_izq.group(1).strip() if m_izq else izq
+        rubro_raw = m_izq.group(2).strip() if m_izq else ""
+
+        partes = [pt.strip() for pt in resto.split("|")]
+        beneficio = partes[0] if partes else ""
+        dias_raw = partes[1] if len(partes) > 1 else ""
+
+        m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
+        if not m_pct:
+            continue
+        pct = int(m_pct.group(1))
+        if pct <= 0 or pct > 80:
+            continue
+
+        tope = 0
+        m_tope = re.search(r"tope[^$\d]*\$?\s*([\d.]+)", beneficio, flags=re.I)
+        if m_tope:
+            try:
+                tope = int(m_tope.group(1).replace(".", ""))
+            except ValueError:
+                tope = 0
+
+        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
+        cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
+
+        fecha_fin = "2026-12-31"
+        for pt in partes[1:]:
+            m_hasta = re.search(r"hasta\s+(\d{4}-\d{2}-\d{2})", pt, flags=re.I)
+            if m_hasta:
+                fecha_fin = m_hasta.group(1)
+                break
+        if hoy_iso and fecha_fin < hoy_iso:
+            continue
+
+        segmento = "Eminent" if "eminent" in beneficio.lower() else "Cartera General"
+        comercio_limpio = limpiar_comercio(comercio_raw)
+        rubro_norm = normalizar_rubro(rubro_raw)
+        if rubro_norm == "Otros":
+            rubro_norm = _inferir_rubro_modo(f"{comercio_limpio} {rubro_raw}")
+
+        clave = (comercio_limpio.lower(), pct, segmento)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+
+        promos.append({
+            "entidad": entidad,
+            "tipo_entidad": tipo_entidad,
+            "segmento": segmento,
+            "rubro": rubro_norm,
+            "comercio": comercio_limpio,
+            "dias_semana": normalizar_dias(dias_raw),
+            "porcentaje": pct,
+            "tope_reintegro": tope,
+            "frecuencia_tope": "Por mes",
+            "medio_pago": "QR MODO / Tarjeta",
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": beneficio or "Vigente según portal oficial",
+            "fuente": "API Galicia",
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_fuente,
+            "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            "solo_actualizar_si_no_es_modo": False,
+        })
+    return promos
+
+
+def _parsear_bna_directo(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+    hoy_iso: str = "",
+) -> List[dict]:
+    promos: List[dict] = []
+    vistos = set()
+    for linea in (texto_web or "").splitlines():
+        linea = linea.strip().lstrip("-").strip()
+        if ":" not in linea:
+            continue
+        izq, resto = [x.strip() for x in linea.split(":", 1)]
+        m_izq = re.match(r"^(.*?)\s*\[([^\]]*)\]\s*$", izq)
+        comercio_raw = m_izq.group(1).strip() if m_izq else izq
+        cats_raw = m_izq.group(2).strip() if m_izq else ""
+
+        partes = [pt.strip() for pt in resto.split("|")]
+        beneficio = partes[0] if partes else ""
+
+        m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
+        if not m_pct:
+            continue
+        pct = int(m_pct.group(1))
+        if pct <= 0 or pct > 80:
+            continue
+
+        tope = 0
+        dias_raw = ""
+        fecha_fin = "2026-12-31"
+        for pt in partes[1:]:
+            m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", pt, flags=re.I)
+            m_hasta = re.search(r"hasta\s+(\d{4}-\d{2}-\d{2})", pt, flags=re.I)
+            if m_tope:
+                try:
+                    tope = int(m_tope.group(1).replace(".", ""))
+                except ValueError:
+                    tope = 0
+            elif m_hasta:
+                fecha_fin = m_hasta.group(1)
+            elif "banco nación" not in pt.lower() and not dias_raw:
+                dias_raw = pt
+
+        if hoy_iso and fecha_fin < hoy_iso:
+            continue
+
+        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
+        cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
+
+        comercio_limpio = limpiar_comercio(comercio_raw)
+        clave = (comercio_limpio.lower(), pct, tope)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+
+        promos.append({
+            "entidad": entidad,
+            "tipo_entidad": tipo_entidad,
+            "segmento": "Cartera General",
+            "rubro": _inferir_rubro_modo(f"{comercio_limpio} {cats_raw}"),
+            "comercio": comercio_limpio,
+            "dias_semana": normalizar_dias(dias_raw),
+            "porcentaje": pct,
+            "tope_reintegro": tope,
+            "frecuencia_tope": "Por mes",
+            "medio_pago": "MODO BNA+ / Tarjeta",
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": beneficio or "Vigente según portal oficial",
+            "fuente": "API BNA",
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_fuente,
+            "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            "solo_actualizar_si_no_es_modo": False,
+        })
+    return promos
+
+
 def parsear_promos_con_gemini(
     entidad: str,
     tipo_entidad: str,
@@ -759,6 +919,10 @@ def parsear_promos_con_gemini(
         return _parsear_modo_directo(entidad, tipo_entidad, url_fuente, texto_web)
     if "macro.com.ar" in (url_fuente or "") or "santander.com.ar" in (url_fuente or ""):
         return _parsear_playdigital_directo(entidad, tipo_entidad, url_fuente, texto_web)
+    if "galicia.ar" in (url_fuente or ""):
+        return _parsear_galicia_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
+    if "semananacion.com.ar" in (url_fuente or ""):
+        return _parsear_bna_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
