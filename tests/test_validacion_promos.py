@@ -773,5 +773,114 @@ class TestExtraerJsonObjeto(unittest.TestCase):
                 self.assertIsNone(apt._extraer_json_objeto(caso))
 
 
+class TestParsearSupervielleDirecto(unittest.TestCase):
+    URL_SUPERVIELLE = "https://www.supervielle.com.ar/personas/beneficios"
+
+    HTML_FIXTURE = """
+    <html><body>
+      <article>
+        <img alt="Changomás" src="/img/changomas.png" />
+        <p>Supermercados</p>
+        <h3>3 cuotas sin interés todos los días en Changomás</h3>
+        <ul>
+          <li>Sin interés</li>
+          <li>Con tarjeta de crédito</li>
+          <li>Vigente hasta el 31/01/2027</li>
+        </ul>
+      </article>
+      <article>
+        <img alt="COTO" src="/img/coto.png" />
+        <p>Supermercados</p>
+        <h3>25% de ahorro los martes en COTO</h3>
+        <ul>
+          <li>Sin tope de reintegro</li>
+          <li>Con crédito y débito</li>
+          <li>Pagando con MODO</li>
+          <li>Vigente hasta el 31/01/2027</li>
+        </ul>
+      </article>
+      <article>
+        <img alt="Dia" src="/img/dia.jpg" />
+        <p>Supermercados</p>
+        <h3>20% de ahorro los viernes y sábados en Dia</h3>
+        <ul>
+          <li>Tope $20.000 por transacción</li>
+          <li>Con crédito y débito</li>
+          <li>Pagando con MODO</li>
+          <li>Vigente hasta el 31/12/2026</li>
+        </ul>
+      </article>
+      <article>
+        <img alt="Toledo" src="/img/toledo.png" />
+        <p>Supermercados</p>
+        <h3>15% de ahorro los viernes en Toledo</h3>
+        <ul>
+          <li>Sin tope de reintegro</li>
+          <li>Con crédito y débito</li>
+          <li>Vigente hasta el 30/10/2026</li>
+        </ul>
+      </article>
+    </body></html>
+    """
+
+    def test_parsear_supervielle_directo_con_fixtures_html(self):
+        fake_resp = MagicMock()
+        fake_resp.ok = True
+        fake_resp.status_code = 200
+        fake_resp.text = self.HTML_FIXTURE
+
+        with patch.object(apt.requests, "get", return_value=fake_resp):
+            ok, estado, texto_resumen = apt._parsear_supervielle_directo(
+                self.URL_SUPERVIELLE, hoy_iso="2026-12-18"
+            )
+
+        self.assertTrue(ok)
+        self.assertIn("3 promos vigentes", estado)
+
+        promos = apt.parsear_promos_con_gemini(
+            entidad="Banco Supervielle",
+            tipo_entidad="Banco",
+            url_fuente=self.URL_SUPERVIELLE,
+            texto_web=texto_resumen,
+            hoy_iso="2026-12-18",
+        )
+        self.assertEqual(len(promos), 3)
+        por_comercio = {p["comercio"]: p for p in promos}
+        self.assertNotIn("Toledo", por_comercio)
+
+        chango = por_comercio["ChangoMás"]
+        self.assertEqual(chango["porcentaje"], 0)
+        self.assertEqual(chango["cuotas_sin_interes"], 3)
+        self.assertEqual(chango["dias_semana"], "Todos los días")
+        self.assertEqual(chango["fecha_fin"], "2027-01-31")
+        self.assertEqual(chango["rubro"], "Supermercados")
+
+        coto = por_comercio["Coto"]
+        self.assertEqual(coto["porcentaje"], 25)
+        self.assertEqual(coto["tope_reintegro"], 0)
+        self.assertEqual(coto["frecuencia_tope"], "Sin tope")
+        self.assertEqual(coto["dias_semana"], "Martes")
+        self.assertEqual(coto["fecha_fin"], "2027-01-31")
+        self.assertIn("MODO", coto["medio_pago"])
+
+        dia = por_comercio["Supermercados Día"]
+        self.assertEqual(dia["porcentaje"], 20)
+        self.assertEqual(dia["tope_reintegro"], 20000)
+        self.assertEqual(dia["frecuencia_tope"], "Por transacción")
+        self.assertEqual(dia["dias_semana"], "Viernes, Sábado")
+        self.assertEqual(dia["fecha_fin"], "2026-12-31")
+
+    def test_dedup_supervielle_no_colisiona_con_modo_ni_inclusion_social(self):
+        existentes = [
+            {"id": 10, "activa": 1, "entidad": "MODO", "comercio": "Coto"},
+            {"id": 11, "activa": 1, "entidad": "Banco Supervielle", "comercio": "Supermercados (Jubilados)"},
+            {"id": 12, "activa": 1, "entidad": "Banco Supervielle", "comercio": "Coto"},
+        ]
+        encontrada = apt._buscar_promo_existente(existentes, "Banco Supervielle", "Coto")
+        self.assertIsNotNone(encontrada)
+        assert encontrada is not None
+        self.assertEqual(encontrada["id"], 12)
+
+
 if __name__ == "__main__":
     unittest.main()

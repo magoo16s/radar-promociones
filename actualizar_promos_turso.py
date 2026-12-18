@@ -42,6 +42,7 @@ FEEDS_OFICIALES = [
     {"entidad": "Cuenta DNI", "tipo_entidad": "Billetera", "nombre": "Cuenta DNI / Banco Provincia", "url": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios"},
     {"entidad": "Banco Ciudad", "tipo_entidad": "Banco", "nombre": "Banco Ciudad Beneficios", "url": "https://www.bancociudad.com.ar/beneficios/"},
     {"entidad": "Banco Nación", "tipo_entidad": "Banco", "nombre": "Banco Nación Beneficios", "url": "https://semananacion.com.ar/semananacion"},
+    {"entidad": "Banco Supervielle", "tipo_entidad": "Banco", "nombre": "Banco Supervielle Beneficios", "url": "https://www.supervielle.com.ar/personas/beneficios"},
 ]
 
 URLS_OFICIALES_ENTIDAD = {
@@ -1052,6 +1053,349 @@ def _consultar_ciudad_api(limit_total: int = 80) -> Tuple[bool, str, str]:
         return False, f"API Banco Ciudad error ({type(exc).__name__})", ""
 
 
+_MAPA_RUBROS_SUPERVIELLE = {
+    "supermercados": "Supermercados",
+    "belleza": "Farmacias y Perfumerías",
+    "farmacias": "Farmacias y Perfumerías",
+    "bodegas": "Gastronomía",
+    "gastronomia": "Gastronomía",
+    "combustibles": "Combustibles",
+    "combustible": "Combustibles",
+    "turismo": "Turismo",
+    "mascotas": "Mascotas",
+    "educacion": "Educación",
+    "transporte": "Transporte y Movilidad",
+}
+
+_DIAS_ORDEN_SUPERVIELLE = [
+    ("lunes", "Lunes"),
+    ("martes", "Martes"),
+    ("miercoles", "Miércoles"),
+    ("jueves", "Jueves"),
+    ("viernes", "Viernes"),
+    ("sabado", "Sábado"),
+    ("domingo", "Domingo"),
+]
+
+
+def _parsear_fecha_supervielle(texto: str) -> str:
+    """Extrae fecha de vigencia DD/MM/YYYY o DD/MM/YY (o ISO) y devuelve YYYY-MM-DD válido o ''."""
+    s = " ".join(str(texto or "").split()).strip()
+    if not s:
+        return ""
+    m_dmy = re.search(
+        r"(?:hasta\s+(?:el\s+)?|al\s+)(\d{1,2})/(\d{1,2})/(\d{2,4})\b",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_dmy:
+        dd, mm, yy = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        if yy < 100:
+            yy += 2000
+        try:
+            return date(yy, mm, dd).isoformat()
+        except ValueError:
+            return ""
+    return extraer_fecha_fin_desde_texto(s)
+
+
+def _extraer_dias_supervielle(texto: str) -> str:
+    """Normaliza días desde textos Supervielle (incluyendo plurales y rangos tipo 'de jueves a domingos')."""
+    norm = normalizar_clave(texto)
+    if not norm:
+        return "Todos los días"
+    if "todos los dias" in norm:
+        return "Todos los días"
+
+    claves_orden = [k for k, _ in _DIAS_ORDEN_SUPERVIELLE]
+    mapa_nombres = dict(_DIAS_ORDEN_SUPERVIELLE)
+
+    # Normalizar plurales sabados/domingos para matching
+    norm_sing = re.sub(r"\bsabados\b", "sabado", norm)
+    norm_sing = re.sub(r"\bdomingos\b", "domingo", norm_sing)
+
+    encontrados = set()
+    m_rango = re.search(
+        r"\bde\s+(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\s+a\s+"
+        r"(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b",
+        norm_sing,
+    )
+    if m_rango:
+        i1 = claves_orden.index(m_rango.group(1))
+        i2 = claves_orden.index(m_rango.group(2))
+        idx = i1
+        while True:
+            encontrados.add(mapa_nombres[claves_orden[idx]])
+            if idx == i2:
+                break
+            idx = (idx + 1) % 7
+
+    for clave, nombre in _DIAS_ORDEN_SUPERVIELLE:
+        if re.search(rf"\b{clave}\b", norm_sing):
+            encontrados.add(nombre)
+
+    if not encontrados or len(encontrados) == 7:
+        return "Todos los días"
+    return ", ".join(nombre for _, nombre in _DIAS_ORDEN_SUPERVIELLE if nombre in encontrados)
+
+
+def _extraer_comercio_supervielle(alt_img: str, titulo: str) -> str:
+    alt_limpio = " ".join(str(alt_img or "").split()).strip()
+    if alt_limpio and alt_limpio.lower() not in {"logo", "imagen", "supervielle"}:
+        return limpiar_comercio(re.sub(r"\s+con\s+modo$", "", alt_limpio, flags=re.I).strip())
+
+    tit = " ".join(str(titulo or "").split()).strip()
+    m_en = re.search(r"\ben\s+(.+?)\s*$", tit, flags=re.IGNORECASE)
+    if m_en:
+        cand = re.sub(r"\s+con\s+modo$", "", m_en.group(1).strip(" ."), flags=re.I).strip()
+        if cand:
+            return limpiar_comercio(cand)
+
+    m_con = re.search(r"\bcon\s+([A-ZÁÉÍÓÚÑ][A-Za-zÁÉÍÓÚáéíóúñÑ0-9 .&'-]{1,45})\s*$", tit)
+    if m_con:
+        cand = re.sub(r"\s+con\s+modo$", "", m_con.group(1).strip(" ."), flags=re.I).strip()
+        if cand and cand.lower() not in {"modo", "crédito", "credito", "débito", "debito"}:
+            return limpiar_comercio(cand)
+
+    sin_modo = re.sub(r"\s+con\s+modo$", "", tit, flags=re.I).strip(" .")
+    if sin_modo and not re.search(r"\b(cuotas|ahorro|descuento|%)\b", sin_modo, flags=re.I):
+        return limpiar_comercio(sin_modo)
+    return ""
+
+
+def _parsear_supervielle_html(
+    html_text: str,
+    url_fuente: str = "https://www.supervielle.com.ar/personas/beneficios",
+    hoy_iso: str = "",
+) -> List[dict]:
+    """Parsea los <article> de Banco Supervielle con BeautifulSoup al esquema estándar de promos."""
+    if not html_text or BeautifulSoup is None:
+        return []
+
+    hoy_valido = validar_fecha_iso_estricta(hoy_iso) or datetime.now(TZ_AR).strftime("%Y-%m-%d")
+    soup = BeautifulSoup(html_text, "html.parser")
+    articles = soup.find_all("article")
+
+    promos: List[dict] = []
+    vistos = set()
+    claves_comercio_dia = set()
+
+    for art in articles:
+        img = art.find("img")
+        alt_img = (img.get("alt") or "").strip() if img else ""
+        p_tag = art.find("p")
+        rubro_raw = p_tag.get_text(" ", strip=True) if p_tag else ""
+        h_tag = art.find(["h3", "h2", "h4"])
+        titulo = h_tag.get_text(" ", strip=True) if h_tag else ""
+
+        lis_relevantes: List[str] = []
+        for li in art.find_all("li"):
+            li_txt = " ".join(li.get_text(" ", strip=True).split()).strip()
+            if li_txt and len(li_txt) > 1:
+                lis_relevantes.append(li_txt)
+
+        partes_texto = [
+            t for t in art.stripped_strings
+            if t and len(t) > 1 and t.lower() not in {"ver más", "ver legales", "conocé la tienda", "sobre"}
+        ]
+        texto_card = " | ".join(partes_texto)
+        if not texto_card:
+            continue
+
+        # Porcentaje y cuotas (evitar capturar CFTEA 0,00% en legales)
+        texto_beneficio = " | ".join(x for x in (titulo, rubro_raw, " | ".join(lis_relevantes)) if x)
+        m_pct = re.search(r"(\d{1,2})\s*%\s*(?:de\s+(?:ahorro|descuento|reintegro)|off)?", texto_beneficio, flags=re.I)
+        if not m_pct:
+            m_pct = re.search(r"(\d{1,2})\s*%\s*de\s+(?:ahorro|descuento|reintegro)", texto_card, flags=re.I)
+        pct = int(m_pct.group(1)) if m_pct else 0
+        if pct < 0 or pct > 80:
+            pct = 0
+
+        m_cuotas = re.search(r"(\d{1,2})\s*cuotas(?:\s+sin\s+inter[eé]s)?", texto_beneficio, flags=re.I)
+        if not m_cuotas:
+            m_cuotas = re.search(r"(\d{1,2})\s*cuotas\s+sin\s+inter[eé]s", texto_card, flags=re.I)
+        cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
+
+        if pct <= 0 and cuotas <= 0:
+            continue
+
+        fecha_fin = _parsear_fecha_supervielle(" | ".join(lis_relevantes)) or _parsear_fecha_supervielle(texto_card)
+        if fecha_fin and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
+            continue
+
+        comercio = _extraer_comercio_supervielle(alt_img, titulo)
+        if not comercio or len(comercio) < 2:
+            continue
+
+        texto_lower = texto_card.lower()
+        if "sin tope" in texto_lower:
+            tope_reintegro = 0
+            frecuencia_tope = "Sin tope"
+        else:
+            tope_reintegro = 0
+            frecuencia_tope = ""
+            m_tope = re.search(
+                r"tope(?:\s+de\s+reintegro)?\s*[:|]?\s*\$\s*([\d.]+)",
+                texto_card,
+                flags=re.IGNORECASE,
+            )
+            if m_tope:
+                num_str = m_tope.group(1).replace(".", "")
+                if num_str.isdigit():
+                    tope_reintegro = int(num_str)
+                    ventana = texto_card[m_tope.start() : min(len(texto_card), m_tope.end() + 35)].lower()
+                    if "transacci" in ventana or "compra" in ventana:
+                        frecuencia_tope = "Por transacción"
+                    elif "semanal" in ventana or "semana" in ventana:
+                        frecuencia_tope = "Por semana"
+                    elif "diario" in ventana or "día" in ventana or "dia" in ventana:
+                        frecuencia_tope = "Por día"
+                    else:
+                        frecuencia_tope = "Por mes"
+
+        # Días: buscar línea 'Días: ...', si no usar título + texto de chips/párrafo
+        m_dias_linea = re.search(r"D[ií]as\s*:\s*([^|]+)", texto_card, flags=re.I)
+        fuente_dias = m_dias_linea.group(1) if m_dias_linea else f"{titulo} {rubro_raw} {' '.join(lis_relevantes)}"
+        dias_semana = _extraer_dias_supervielle(fuente_dias)
+
+        if "jubilad" in texto_lower:
+            segmento = "Jubilados y Pensionados"
+        elif "identit" in texto_lower:
+            segmento = "Identité"
+        elif "superfamilia" in texto_lower:
+            segmento = "SuperFamilia"
+        else:
+            segmento = "Cartera General"
+
+        # Medio de pago
+        medios: List[str] = []
+        if "modo" in texto_lower:
+            medios.append("QR MODO")
+        if "crédito y débito" in texto_lower or "credito y debito" in texto_lower:
+            medios.append("Tarjeta de Crédito y Débito")
+        elif "débito" in texto_lower or "debito" in texto_lower:
+            medios.append("Tarjeta de Débito")
+        elif "crédito" in texto_lower or "credito" in texto_lower:
+            medios.append("Tarjeta de Crédito")
+        medio_pago = " / ".join(medios) if medios else "Tarjeta / QR MODO"
+
+        # Rubro normalizado
+        rubro_clave = normalizar_clave(rubro_raw)
+        if rubro_clave in _MAPA_RUBROS_SUPERVIELLE:
+            rubro = _MAPA_RUBROS_SUPERVIELLE[rubro_clave]
+        else:
+            inferido = _inferir_rubro_modo(f"{comercio} {titulo} {rubro_raw}")
+            rubro = inferido if inferido != "Otros" else normalizar_rubro(rubro_raw)
+
+        # Evitar colisión en upsert entre promos distintas del mismo comercio (ej. 20% vs 3 cuotas o Jubilados)
+        comercio_final = comercio
+        clave_dedup = (normalizar_clave(comercio), pct, cuotas, dias_semana, segmento)
+        if clave_dedup in vistos:
+            continue
+        vistos.add(clave_dedup)
+
+        clave_cd = (normalizar_clave(comercio_final), dias_semana)
+        if clave_cd in claves_comercio_dia:
+            if segmento != "Cartera General":
+                comercio_final = f"{comercio} ({segmento})"
+            elif pct == 0 and cuotas > 0:
+                comercio_final = f"{comercio} ({cuotas} cuotas)"
+            elif pct > 0:
+                comercio_final = f"{comercio} ({pct}%)"
+        claves_comercio_dia.add((normalizar_clave(comercio_final), dias_semana))
+
+        notas_extra = [
+            li for li in lis_relevantes
+            if "vigente hasta" not in li.lower() and "sin interés" not in li.lower()
+        ]
+        vigencia_raw = titulo or " · ".join(notas_extra[:3])
+        vigencia_detalle = normalizar_vigencia_detalle(vigencia_raw[:240], fecha_fin)
+
+        promos.append({
+            "entidad": "Banco Supervielle",
+            "tipo_entidad": "Banco",
+            "segmento": segmento,
+            "rubro": rubro,
+            "comercio": comercio_final,
+            "dias_semana": dias_semana,
+            "porcentaje": pct,
+            "tope_reintegro": tope_reintegro,
+            "frecuencia_tope": frecuencia_tope,
+            "medio_pago": medio_pago,
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": vigencia_detalle,
+            "fuente": "Portal Supervielle",
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_fuente,
+            "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            "solo_actualizar_si_no_es_modo": False,
+        })
+
+    return promos
+
+
+def _parsear_supervielle_directo(
+    url: str = "https://www.supervielle.com.ar/personas/beneficios",
+    html_text: Optional[str] = None,
+    hoy_iso: str = "",
+) -> Tuple[bool, str, str]:
+    """
+    Descarga https://www.supervielle.com.ar/personas/beneficios (o usa html_text en tests),
+    parsea los <article> con BeautifulSoup y devuelve (ok, estado, texto_resumen_json).
+    """
+    try:
+        if html_text is None:
+            resp = requests.get(url, headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
+            if not resp.ok:
+                return False, f"Portal Supervielle HTTP {resp.status_code}", ""
+            html_text = resp.text
+
+        promos = _parsear_supervielle_html(html_text, url_fuente=url, hoy_iso=hoy_iso)
+        if not promos:
+            return False, "Portal Supervielle · 0 promos vigentes", ""
+
+        payload = {"promos": promos}
+        return (
+            True,
+            f"Portal Supervielle · {len(promos)} promos vigentes",
+            json.dumps(payload, ensure_ascii=False),
+        )
+    except Exception as exc:
+        return False, f"Portal Supervielle error ({type(exc).__name__})", ""
+
+
+def _deserializar_supervielle_directo(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+    hoy_iso: str = "",
+) -> List[dict]:
+    """Convierte el JSON serializado por _parsear_supervielle_directo (o HTML crudo) a lista de promos."""
+    if not texto_web or not str(texto_web).strip():
+        return []
+    hoy_valido = validar_fecha_iso_estricta(hoy_iso)
+    try:
+        data = json.loads(texto_web)
+        items = data.get("promos", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    except json.JSONDecodeError:
+        items = _parsear_supervielle_html(texto_web, url_fuente=url_fuente, hoy_iso=hoy_iso)
+
+    validas: List[dict] = []
+    for p in items:
+        if not isinstance(p, dict):
+            continue
+        ff = validar_fecha_iso_estricta(p.get("fecha_fin"))
+        if hoy_valido and ff and date.fromisoformat(ff) < date.fromisoformat(hoy_valido):
+            continue
+        copia = dict(p)
+        copia["entidad"] = entidad or copia.get("entidad") or "Banco Supervielle"
+        copia["tipo_entidad"] = tipo_entidad or copia.get("tipo_entidad") or "Banco"
+        copia["url_fuente"] = url_fuente or copia.get("url_fuente") or "https://www.supervielle.com.ar/personas/beneficios"
+        validas.append(copia)
+    return validas
+
+
 def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
     """Consulta un portal oficial, cuenta señales y extrae texto relevante para análisis."""
     url = feed["url"]
@@ -1068,6 +1412,8 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
             return _consultar_bna_api(limit_total=50)
         if "bancociudad.com.ar" in url:
             return _consultar_ciudad_api(limit_total=80)
+        if "supervielle.com.ar" in url:
+            return _parsear_supervielle_directo(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}", ""
@@ -1759,6 +2105,8 @@ def parsear_promos_con_gemini(
         return _parsear_bna_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     if "bancociudad.com.ar" in (url_fuente or ""):
         return _parsear_ciudad_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
+    if "supervielle.com.ar" in (url_fuente or ""):
+        return _deserializar_supervielle_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
@@ -2781,11 +3129,53 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             "billeteras virtuales (MODO, Mercado Pago, Cuenta DNI) y combustibles/estaciones de servicio."
         ),
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Ejecuta scraping y parseo en solo lectura sin conectar ni escribir en Turso.",
+    )
+    parser.add_argument(
+        "--fuente",
+        default="",
+        help="Filtro opcional por entidad/nombre para --dry-run (ej: supervielle).",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
+    if args.dry_run:
+        hoy_iso = datetime.now(TZ_AR).strftime("%Y-%m-%d")
+        filtro = normalizar_clave(args.fuente)
+        feeds = [
+            f for f in FEEDS_OFICIALES
+            if not filtro or filtro in normalizar_clave(f"{f['entidad']} {f['nombre']} {f['url']}")
+        ]
+        if not feeds:
+            print(f"[WARN] Ninguna fuente coincide con --fuente={args.fuente!r}.")
+            return 1
+        for feed in feeds:
+            ok, estado, texto = consultar_portal_oficial(feed)
+            promos = (
+                parsear_promos_con_gemini(
+                    entidad=feed["entidad"],
+                    tipo_entidad=feed["tipo_entidad"],
+                    url_fuente=feed["url"],
+                    texto_web=texto,
+                    hoy_iso=hoy_iso,
+                )
+                if ok
+                else []
+            )
+            print(f"[DRY-RUN] {feed['entidad']}: ok={ok} | {estado} | parseadas={len(promos)}")
+            for p in promos[:5]:
+                print(
+                    f"  - {p['comercio']} [{p['rubro']}] | {p['porcentaje']}% / "
+                    f"{p['cuotas_sin_interes']}c | tope={p['tope_reintegro']} ({p['frecuencia_tope'] or '-'}) | "
+                    f"{p['dias_semana']} | hasta {p['fecha_fin'] or '-'}"
+                )
+        return 0
+
     turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
     turso_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
     cache_clear_url = os.getenv("RENDER_CACHE_CLEAR_URL", RENDER_CACHE_CLEAR_URL_DEFAULT).strip()
