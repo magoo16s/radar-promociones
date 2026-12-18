@@ -3,3 +3,4 @@ __pycache__/
 cron_lunes.log
 .env
 .venv/
+.agents/

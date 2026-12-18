@@ -264,6 +264,137 @@ def normalizar_rubro(rubro: str) -> str:
     return "Otros"
 
 
+def normalizar_vigencia_detalle(vigencia_detalle: Any, fecha_fin: Any) -> str:
+    """
+    Devuelve "" cuando vigencia_detalle coincide únicamente con
+    "hasta YYYY-MM-DD" o "vigente hasta YYYY-MM-DD" (con punto final opcional)
+    y esa fecha es igual a fecha_fin.
+    """
+    texto = " ".join(str(vigencia_detalle or "").split()).strip()
+    if not texto:
+        return ""
+    fecha_fin_limpia = str(fecha_fin or "").strip()[:10]
+    m = re.fullmatch(
+        r"(?:vigente\s+)?hasta\s+(\d{4}-\d{2}-\d{2})\.?",
+        texto,
+        flags=re.IGNORECASE,
+    )
+    if m and fecha_fin_limpia and m.group(1) == fecha_fin_limpia:
+        return ""
+    return texto
+
+
+ESTADO_ACUMULABLE_DEFAULT = "Ver requisitos"
+DETALLE_ACUMULABLE_DEFAULT = (
+    "Verificá en caja o en los legales si acumula con otras ofertas vigentes."
+)
+
+
+def normalizar_estado_acumulable(estado: Any, entidad: str = "") -> str:
+    """Normaliza estado_acumulable evitando 'Condicional' y usando 'Ver requisitos' como default."""
+    es_modo = str(entidad or "").strip().upper() == "MODO"
+    limpio = " ".join(str(estado or "").split()).strip()
+    if not limpio or normalizar_clave(limpio) == "condicional":
+        return "Acumulable · Con bancos adheridos" if es_modo else ESTADO_ACUMULABLE_DEFAULT
+    return limpio
+
+
+def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
+    """
+    Guardrail defensivo previo a insertar/actualizar una promoción en Turso.
+    - Maneja claves faltantes sin lanzar KeyError (incluyendo fecha_fin).
+    - Valida descuento en [0, 100] y cuotas_sin_interes >= 0.
+    - Asegura que estado_acumulable nunca caiga en 'Condicional' (default: 'Ver requisitos').
+    - Limpia vigencia_detalle cuando solo repite fecha_fin.
+    Devuelve un dict normalizado listo para guardar, o None si la promo es inválida/vencida.
+    """
+    if not isinstance(pm, dict):
+        return None
+
+    entidad = " ".join(str(pm.get("entidad") or "").split()).strip()
+    comercio = " ".join(str(pm.get("comercio") or "").split()).strip()
+    if not entidad or not comercio:
+        return None
+
+    porcentaje_raw = pm.get("porcentaje", 0)
+    if isinstance(porcentaje_raw, bool):
+        return None
+    try:
+        porcentaje = int(round(float(0 if porcentaje_raw in (None, "") else porcentaje_raw)))
+    except (TypeError, ValueError):
+        return None
+    if porcentaje < 0 or porcentaje > 100:
+        return None
+
+    tope_raw = pm.get("tope_reintegro", 0)
+    if isinstance(tope_raw, bool):
+        tope_reintegro = 0
+    else:
+        try:
+            tope_reintegro = max(0, int(round(float(0 if tope_raw in (None, "") else tope_raw))))
+        except (TypeError, ValueError):
+            tope_reintegro = 0
+
+    cuotas_raw = pm.get("cuotas_sin_interes", 0)
+    if isinstance(cuotas_raw, bool):
+        return None
+    try:
+        cuotas_sin_interes = int(round(float(0 if cuotas_raw in (None, "") else cuotas_raw)))
+    except (TypeError, ValueError):
+        return None
+    if cuotas_sin_interes < 0:
+        return None
+
+    fecha_fin = str(pm.get("fecha_fin") or "").strip()
+    if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+        return None
+
+    es_modo = entidad.upper() == "MODO"
+    estado_acumulable = normalizar_estado_acumulable(pm.get("estado_acumulable"), entidad=entidad)
+    detalle_acumulable = " ".join(str(pm.get("detalle_acumulable") or "").split()).strip()
+    if not detalle_acumulable:
+        detalle_acumulable = (
+            "Acumula con promociones bancarias vigentes pagando con QR MODO"
+            if es_modo
+            else DETALLE_ACUMULABLE_DEFAULT
+        )
+
+    tipo_entidad = str(pm.get("tipo_entidad") or "").strip() or inferir_tipo_entidad(entidad)
+    segmento = str(pm.get("segmento") or "").strip() or "Cartera General"
+    rubro = normalizar_rubro(str(pm.get("rubro") or "Otros"))
+    dias_semana = str(pm.get("dias_semana") or "").strip() or "Todos los días"
+    frecuencia_tope = str(pm.get("frecuencia_tope") or "").strip() or "Por mes"
+    medio_pago = str(pm.get("medio_pago") or "").strip() or ("QR MODO" if es_modo else "QR MODO / Tarjeta")
+    fuente = str(pm.get("fuente") or "").strip() or "Actualización Automática"
+    exclusiones_criticas = (
+        str(pm.get("exclusiones_criticas") or "").strip()
+        or "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
+    )
+    vigencia_detalle = normalizar_vigencia_detalle(pm.get("vigencia_detalle"), fecha_fin)
+
+    return {
+        "entidad": entidad,
+        "tipo_entidad": tipo_entidad,
+        "segmento": segmento,
+        "rubro": rubro,
+        "comercio": comercio,
+        "dias_semana": dias_semana,
+        "porcentaje": porcentaje,
+        "tope_reintegro": tope_reintegro,
+        "frecuencia_tope": frecuencia_tope,
+        "medio_pago": medio_pago,
+        "cuotas_sin_interes": cuotas_sin_interes,
+        "vigencia_detalle": vigencia_detalle,
+        "fuente": fuente,
+        "fecha_fin": fecha_fin,
+        "url_fuente": str(pm.get("url_fuente") or "").strip(),
+        "exclusiones_criticas": exclusiones_criticas,
+        "estado_acumulable": estado_acumulable,
+        "detalle_acumulable": detalle_acumulable,
+        "solo_actualizar_si_no_es_modo": bool(pm.get("solo_actualizar_si_no_es_modo")),
+    }
+
+
 def resolver_url_fuente(
     entidad: str,
     url_candidata: Optional[str] = None,
@@ -1123,7 +1254,7 @@ Campos de cada objeto:
 - "frecuencia_tope": string ("Por mes", "Por semana", "Por transacción" o "Por día")
 - "medio_pago": string
 - "cuotas_sin_interes": int (0 si no aplica)
-- "vigencia_detalle": string
+- "vigencia_detalle": string (condiciones adicionales de vigencia; dejar "" si no hay condiciones extra, sin repetir fecha_fin)
 - "fecha_fin": string en formato YYYY-MM-DD (o "" si no figura)
 
 Texto extraído:
@@ -1198,7 +1329,7 @@ Texto extraído:
             "dias_semana": normalizar_dias(item.get("dias_semana")),
             "medio_pago": str(item.get("medio_pago") or "QR MODO / Tarjeta").strip() or "QR MODO / Tarjeta",
             "cuotas_sin_interes": cuotas,
-            "vigencia_detalle": str(item.get("vigencia_detalle") or "Vigente según portal oficial").strip(),
+            "vigencia_detalle": normalizar_vigencia_detalle(item.get("vigencia_detalle"), fecha_fin),
             "fuente": "Actualización Automática Gemini",
             "fecha_fin": fecha_fin,
             "url_fuente": resolver_url_fuente(entidad, item.get("url_fuente"), url_fuente),
@@ -1670,38 +1801,44 @@ def ejecutar_actualizacion_turso(
         ids_actualizados = set()
         claves_insertadas = set()
 
-        for pm in candidatas:
-            if (pm.get("fecha_fin") or "") and pm.get("fecha_fin") < hoy_iso:
+        for pm_raw in candidatas:
+            pm = preparar_promo_para_guardado(pm_raw, hoy_iso=hoy_iso)
+            if not pm:
                 continue
 
-            existente = _buscar_promo_existente(existentes, pm.get("entidad", ""), pm.get("comercio", ""))
+            existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
             if existente:
                 pid = existente["id"]
                 if pid in ids_actualizados:
                     continue
                 ids_actualizados.add(pid)
                 preferir_url_existente = (
-                    bool(pm.get("solo_actualizar_si_no_es_modo"))
-                    and pm.get("entidad", "").upper() != "MODO"
+                    pm["solo_actualizar_si_no_es_modo"]
+                    and pm["entidad"].upper() != "MODO"
                 )
                 if preferir_url_existente:
                     url_fuente_actualizada = resolver_url_fuente(
-                        pm.get("entidad", ""),
+                        pm["entidad"],
                         existente.get("url_fuente"),
-                        pm.get("url_fuente"),
+                        pm["url_fuente"],
                     )
                 else:
                     url_fuente_actualizada = resolver_url_fuente(
-                        pm.get("entidad", ""),
-                        pm.get("url_fuente"),
+                        pm["entidad"],
+                        pm["url_fuente"],
                         existente.get("url_fuente"),
                     )
+                fecha_fin_update = pm["fecha_fin"] or "2099-12-31"
+                vig_pm_norm = normalizar_vigencia_detalle(pm["vigencia_detalle"], fecha_fin_update)
+                vig_existente_norm = normalizar_vigencia_detalle(existente.get("vigencia_detalle"), fecha_fin_update)
+                vigencia_detalle_update = vig_existente_norm if vig_existente_norm else vig_pm_norm
                 write_stmts.append((
                     """
                     UPDATE promociones
                     SET porcentaje = ?,
                         tope_reintegro = CASE WHEN ? > 0 THEN ? ELSE tope_reintegro END,
                         dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
+                        vigencia_detalle = ?,
                         fecha_fin = ?,
                         ultima_actualizacion = ?,
                         ultima_verificacion = ?,
@@ -1711,12 +1848,13 @@ def ejecutar_actualizacion_turso(
                     WHERE id = ?
                     """,
                     (
-                        int(pm.get("porcentaje", "")),
-                        int(pm.get("tope_reintegro", "")),
-                        int(pm.get("tope_reintegro", "")),
-                        pm.get("dias_semana", ""),
-                        pm.get("dias_semana", ""),
-                        (pm.get("fecha_fin") or "2099-12-31"),
+                        pm["porcentaje"],
+                        pm["tope_reintegro"],
+                        pm["tope_reintegro"],
+                        pm["dias_semana"],
+                        pm["dias_semana"],
+                        vigencia_detalle_update,
+                        fecha_fin_update,
                         hoy_iso,
                         ahora_str,
                         url_fuente_actualizada,
@@ -1725,27 +1863,24 @@ def ejecutar_actualizacion_turso(
                 ))
                 actualizadas += 1
             else:
-                if pm.get("solo_actualizar_si_no_es_modo") and pm.get("entidad", "").upper() != "MODO":
+                if pm["solo_actualizar_si_no_es_modo"] and pm["entidad"].upper() != "MODO":
                     continue
 
-                clave_ins = (normalizar_clave(pm.get("entidad", "")), normalizar_clave(pm.get("comercio", "")), pm.get("dias_semana", ""))
+                clave_ins = (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
                 if clave_ins in claves_insertadas:
                     continue
                 claves_insertadas.add(clave_ins)
 
-                es_modo = pm.get("entidad", "").upper() == "MODO"
-                estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Ver requisitos"
-                detalle_acum = (
-                    "Acumula con promociones bancarias vigentes pagando con QR MODO"
-                    if es_modo
-                    else "Verificá en caja o en los legales si acumula con otras ofertas vigentes."
-                )
+                es_modo = pm["entidad"].upper() == "MODO"
+                estado_acum = pm["estado_acumulable"]
+                detalle_acum = pm["detalle_acumulable"]
                 rail_pago = (
                     "QR MODO desde app bancaria o app MODO (no usar QR Mercado Pago)"
                     if es_modo
-                    else pm.get("medio_pago", "")
+                    else pm["medio_pago"]
                 )
-                url_fuente_nueva = resolver_url_fuente(pm.get("entidad", ""), pm.get("url_fuente"))
+                url_fuente_nueva = resolver_url_fuente(pm["entidad"], pm["url_fuente"])
+                vigencia_detalle_nueva = pm["vigencia_detalle"]
 
                 write_stmts.append((
                     """
@@ -1772,12 +1907,12 @@ def ejecutar_actualizacion_turso(
                         pm["rubro"],
                         pm["comercio"],
                         pm["dias_semana"],
-                        int(pm["porcentaje"]),
-                        int(pm["tope_reintegro"]),
+                        pm["porcentaje"],
+                        pm["tope_reintegro"],
                         pm["frecuencia_tope"],
                         pm["medio_pago"],
-                        int(pm.get("cuotas_sin_interes") or 0),
-                        pm["vigencia_detalle"],
+                        pm["cuotas_sin_interes"],
+                        vigencia_detalle_nueva,
                         pm["fuente"],
                         hoy_iso,
                         ahora_str,

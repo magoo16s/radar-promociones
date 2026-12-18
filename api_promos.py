@@ -2941,7 +2941,7 @@ def serve_sitemap(request: Request):
 def servir_pwa():
     return FileResponse("mobile_pwa/index.html")
 
-@app.get("/", include_in_schema=False)
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 def serve_root():
     return FileResponse("mobile_pwa/index.html")
 

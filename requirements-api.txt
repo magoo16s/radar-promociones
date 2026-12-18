@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+slowapi
+requests
+google-genai
+anthropic
