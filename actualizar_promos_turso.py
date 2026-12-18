@@ -733,6 +733,54 @@ def parsear_promos_con_gemini(
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
+def _llamar_claude_fallback(prompt: str, entidad: str):
+    """Respaldo usando la API de Claude (sin librerías extra) cuando Gemini falla."""
+    api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    import urllib.request
+    import urllib.error
+
+    model_name = os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022").strip()
+    url = "https://api.anthropic.com/v1/messages"
+    payload = {
+        "model": model_name,
+        "max_tokens": 4096,
+        "temperature": 0.1,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+    }
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            bloques = body.get("content", [])
+            raw = "".join(b.get("text", "") for b in bloques if b.get("type") == "text")
+            raw = raw.strip().replace("```json", "").replace("```", "").strip()
+            if not raw:
+                return None
+            data = json.loads(raw)
+            return data if isinstance(data, list) else None
+    except urllib.error.HTTPError as e:
+        detalle = e.read().decode("utf-8", errors="ignore")
+        print(f"[WARN] Claude HTTP {e.code} para {entidad}: {detalle[:200]}")
+        return None
+    except Exception as exc:
+        print(f"[WARN] Claude falló para {entidad}: {exc}")
+        return None
+
+
 def _parsear_promos_con_gemini_lote(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str, hoy_iso: str) -> List[dict]:
     """Extrae promociones estructuradas usando Gemini si GEMINI_API_KEY está configurada."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -796,7 +844,10 @@ Texto extraído:
                 time.sleep(espera)
                 continue
             print(f"[WARN] Gemini no pudo parsear {entidad}: {exc}")
-            return []
+            if os.getenv("ANTHROPIC_API_KEY", "").strip():
+                print(f"[INFO] Activando fallback a Claude para {entidad}...")
+                data = _llamar_claude_fallback(prompt, entidad)
+            break
     if not data:
         return []
 
