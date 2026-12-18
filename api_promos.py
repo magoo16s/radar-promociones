@@ -831,9 +831,14 @@ def consultar_promos_para_asistente(
             ahorro, neto = 0.0, 0.0
         item["ahorro_simulado"] = ahorro
         item["neto_simulado"] = neto
+        dias_norm = normalizar_texto(item.get("dias_semana", ""))
         item["aplica_dia_referencia"] = bool(
             dia_ref_norm
-            and re.search(rf"\b{re.escape(dia_ref_norm)}\b", normalizar_texto(item.get("dias_semana", "")))
+            and (
+                "todos los dias" in dias_norm
+                or dias_norm == "todos"
+                or re.search(rf"\b{re.escape(dia_ref_norm)}\b", dias_norm)
+            )
         )
         filtradas.append(item)
 
@@ -877,6 +882,14 @@ def consultar_promos_para_asistente(
 
     con_match = [par for par in puntuadas if par[0] > 0]
     seleccion = con_match if con_match else puntuadas
+
+    dia_explicito = bool(dia_pregunta) or bool(
+        dia and normalizar_texto(dia) not in {"todos", "todos los dias"}
+    )
+    if dia_explicito:
+        solo_dia = [par for par in seleccion if par[1].get("aplica_dia_referencia")]
+        if solo_dia:
+            seleccion = solo_dia
 
     if monto_efectivo is not None and monto_efectivo > 0:
         seleccion.sort(
