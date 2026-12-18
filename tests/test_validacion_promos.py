@@ -1,0 +1,216 @@
+"""Tests unitarios con unittest para validaciones y guardrails de actualizar_promos_turso."""
+
+import sys
+import unittest
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import actualizar_promos_turso as apt  # noqa: E402
+
+
+class TestNormalizarVigenciaDetalle(unittest.TestCase):
+    def test_limpia_fechas_duplicadas_y_preserva_condiciones(self):
+        casos = [
+            ("hasta 2026-12-31", "2026-12-31", ""),
+            ("hasta 2026-12-31.", "2026-12-31", ""),
+            ("Vigente hasta 2026-12-31", "2026-12-31", ""),
+            ("  vigente   hasta 2026-12-31. ", "2026-12-31", ""),
+            ("Vigente hasta 2026-11-30", "2026-12-31", "Vigente hasta 2026-11-30"),
+            (
+                "Vigente hasta 2026-12-31 solo con QR MODO",
+                "2026-12-31",
+                "Vigente hasta 2026-12-31 solo con QR MODO",
+            ),
+            ("hasta 2026-02-30", "2026-02-30", "hasta 2026-02-30"),
+            ("hasta 2026-12-31", "", "hasta 2026-12-31"),
+            ("", "2026-12-31", ""),
+            (None, "2026-12-31", ""),
+        ]
+        for vigencia, fecha_fin, esperado in casos:
+            with self.subTest(vigencia=vigencia, fecha_fin=fecha_fin):
+                self.assertEqual(apt.normalizar_vigencia_detalle(vigencia, fecha_fin), esperado)
+
+
+class TestElegirVigenciaDetalleMerge(unittest.TestCase):
+    def test_generica_no_pisa_existente_especifico(self):
+        res = apt.elegir_vigencia_detalle_merge(
+            "Solo con tarjeta Visa Signature en sucursales adheridas",
+            "Vigente según portal oficial",
+            "2026-12-31",
+        )
+        self.assertEqual(res, "Solo con tarjeta Visa Signature en sucursales adheridas")
+
+    def test_nuevo_especifico_reemplaza_existente_generico(self):
+        res = apt.elegir_vigencia_detalle_merge(
+            "Vigente según portal oficial",
+            "Tope mensual por cuenta, válido con QR MODO",
+            "2026-12-31",
+        )
+        self.assertEqual(res, "Tope mensual por cuenta, válido con QR MODO")
+
+    def test_duplicado_en_existente_se_limpia_en_merge(self):
+        res = apt.elegir_vigencia_detalle_merge(
+            "Vigente hasta 2026-12-31.",
+            "hasta 2026-12-31",
+            "2026-12-31",
+        )
+        self.assertEqual(res, "")
+
+
+class TestValidarFechaIsoEstricta(unittest.TestCase):
+    def test_fechas_validas_e_invalidas(self):
+        self.assertEqual(apt.validar_fecha_iso_estricta("2026-12-31"), "2026-12-31")
+        self.assertEqual(apt.validar_fecha_iso_estricta("2028-02-29"), "2028-02-29")
+        for invalida in (
+            "",
+            None,
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "31/12/2026",
+            "2026-12-31T23:59:59Z",
+            "2026-1-5",
+            "sin fecha",
+        ):
+            with self.subTest(invalida=invalida):
+                self.assertEqual(apt.validar_fecha_iso_estricta(invalida), "")
+
+
+class TestNormalizarEstadoAcumulable(unittest.TestCase):
+    def test_default_ver_requisitos_para_bancos(self):
+        self.assertEqual(apt.normalizar_estado_acumulable(None, "Banco Galicia"), "Ver requisitos")
+        self.assertEqual(apt.normalizar_estado_acumulable("", "Banco Nación"), "Ver requisitos")
+
+    def test_startswith_condicional_reemplaza_sin_afectar_otros(self):
+        self.assertEqual(apt.normalizar_estado_acumulable("Condicional", "Banco Macro"), "Ver requisitos")
+        self.assertEqual(
+            apt.normalizar_estado_acumulable("  Condicional · según bases ", "BBVA"),
+            "Ver requisitos",
+        )
+        # No debe usar coincidencia amplia por substring
+        self.assertEqual(
+            apt.normalizar_estado_acumulable("No condicional", "Banco Galicia"),
+            "No condicional",
+        )
+
+    def test_modo_conserva_acumulable_por_defecto(self):
+        self.assertEqual(
+            apt.normalizar_estado_acumulable(None, "MODO"),
+            "Acumulable · Con bancos adheridos",
+        )
+        self.assertEqual(
+            apt.normalizar_estado_acumulable("Condicional · bases", "modo"),
+            "Acumulable · Con bancos adheridos",
+        )
+
+    def test_respeta_otros_estados_validos(self):
+        self.assertEqual(
+            apt.normalizar_estado_acumulable("No acumulable", "Banco Galicia"),
+            "No acumulable",
+        )
+
+
+class TestPrepararPromoParaGuardado(unittest.TestCase):
+    def test_maneja_falta_de_fecha_fin_y_claves_opcionales_sin_keyerror(self):
+        promo_minima = {
+            "entidad": "Banco Galicia",
+            "comercio": "Coto",
+            "porcentaje": 25,
+        }
+        limpia = apt.preparar_promo_para_guardado(promo_minima, hoy_iso="2026-12-18")
+        self.assertIsNotNone(limpia)
+        assert limpia is not None
+        self.assertEqual(limpia["entidad"], "Banco Galicia")
+        self.assertEqual(limpia["comercio"], "Coto")
+        self.assertEqual(limpia["fecha_fin"], "")
+        self.assertEqual(limpia["porcentaje"], 25)
+        self.assertEqual(limpia["tope_reintegro"], 0)
+        self.assertEqual(limpia["cuotas_sin_interes"], 0)
+        self.assertEqual(limpia["estado_acumulable"], "Ver requisitos")
+        self.assertEqual(limpia["vigencia_detalle"], "")
+
+    def test_fecha_fin_invalida_no_se_guarda_ni_rompe_comparacion(self):
+        promo = {
+            "entidad": "Banco Nación",
+            "comercio": "YPF",
+            "porcentaje": 25,
+            "fecha_fin": "2026-02-30",
+            "vigencia_detalle": "hasta 2026-02-30",
+        }
+        limpia = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-18")
+        self.assertIsNotNone(limpia)
+        assert limpia is not None
+        self.assertEqual(limpia["fecha_fin"], "")
+
+    def test_limpia_vigencia_duplicada_y_evita_condicional(self):
+        promo = {
+            "entidad": "Banco Nación",
+            "comercio": "YPF",
+            "porcentaje": 30,
+            "tope_reintegro": 15000,
+            "cuotas_sin_interes": 3,
+            "fecha_fin": "2026-12-31",
+            "vigencia_detalle": "Vigente hasta 2026-12-31.",
+            "estado_acumulable": "Condicional · revisar",
+        }
+        limpia = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-18")
+        self.assertIsNotNone(limpia)
+        assert limpia is not None
+        self.assertEqual(limpia["vigencia_detalle"], "")
+        self.assertEqual(limpia["estado_acumulable"], "Ver requisitos")
+        self.assertEqual(limpia["cuotas_sin_interes"], 3)
+
+    def test_descarta_descuentos_fuera_de_rango_o_invalidos(self):
+        for pct_invalido in (-1, -25, 101, 150, "veinte", True, False):
+            with self.subTest(pct_invalido=pct_invalido):
+                promo = {
+                    "entidad": "Banco Macro",
+                    "comercio": "Carrefour",
+                    "porcentaje": pct_invalido,
+                    "fecha_fin": "2026-12-31",
+                }
+                self.assertIsNone(apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-18"))
+
+    def test_acepta_descuentos_dentro_de_rango_0_a_100(self):
+        for pct_valido in (0, 15, 100):
+            with self.subTest(pct_valido=pct_valido):
+                promo = {
+                    "entidad": "Banco Macro",
+                    "comercio": "Carrefour",
+                    "porcentaje": pct_valido,
+                    "cuotas_sin_interes": 6 if pct_valido == 0 else 0,
+                }
+                limpia = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-18")
+                self.assertIsNotNone(limpia)
+                assert limpia is not None
+                self.assertEqual(limpia["porcentaje"], pct_valido)
+
+    def test_descarta_cuotas_negativas_o_invalidas(self):
+        for cuotas_inv in (-1, -6, "tres", True):
+            with self.subTest(cuotas_inv=cuotas_inv):
+                promo = {
+                    "entidad": "Banco Santander",
+                    "comercio": "Farmacity",
+                    "porcentaje": 20,
+                    "cuotas_sin_interes": cuotas_inv,
+                }
+                self.assertIsNone(apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-18"))
+
+    def test_descarta_promo_vencida_y_sin_entidad_o_comercio(self):
+        vencida = {
+            "entidad": "Banco Galicia",
+            "comercio": "Coto",
+            "porcentaje": 20,
+            "fecha_fin": "2026-11-30",
+        }
+        self.assertIsNone(apt.preparar_promo_para_guardado(vencida, hoy_iso="2026-12-18"))
+        self.assertIsNone(apt.preparar_promo_para_guardado({"entidad": "", "comercio": "Coto", "porcentaje": 20}))
+        self.assertIsNone(apt.preparar_promo_para_guardado({"entidad": "BBVA", "comercio": "", "porcentaje": 20}))
+        self.assertIsNone(apt.preparar_promo_para_guardado(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

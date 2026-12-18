@@ -7,7 +7,7 @@ import re
 import sys
 import time
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import requests
@@ -264,24 +264,61 @@ def normalizar_rubro(rubro: str) -> str:
     return "Otros"
 
 
+def validar_fecha_iso_estricta(valor: Any) -> str:
+    """Valida formato estricto YYYY-MM-DD y fecha real de calendario con date.fromisoformat."""
+    txt = str(valor or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", txt):
+        return ""
+    try:
+        date.fromisoformat(txt)
+    except ValueError:
+        return ""
+    return txt
+
+
 def normalizar_vigencia_detalle(vigencia_detalle: Any, fecha_fin: Any) -> str:
     """
     Devuelve "" cuando vigencia_detalle coincide únicamente con
     "hasta YYYY-MM-DD" o "vigente hasta YYYY-MM-DD" (con punto final opcional)
-    y esa fecha es igual a fecha_fin.
+    y esa fecha es igual a fecha_fin (ISO estricto válido).
     """
     texto = " ".join(str(vigencia_detalle or "").split()).strip()
     if not texto:
         return ""
-    fecha_fin_limpia = str(fecha_fin or "").strip()[:10]
+    fecha_fin_limpia = validar_fecha_iso_estricta(fecha_fin)
     m = re.fullmatch(
         r"(?:vigente\s+)?hasta\s+(\d{4}-\d{2}-\d{2})\.?",
         texto,
         flags=re.IGNORECASE,
     )
-    if m and fecha_fin_limpia and m.group(1) == fecha_fin_limpia:
+    if m and fecha_fin_limpia and validar_fecha_iso_estricta(m.group(1)) == fecha_fin_limpia:
         return ""
     return texto
+
+
+VIGENCIA_DETALLE_GENERICA_CLAVE = normalizar_clave("Vigente según portal oficial")
+
+
+def elegir_vigencia_detalle_merge(
+    vig_existente: Any,
+    vig_nueva: Any,
+    fecha_fin: Any,
+) -> str:
+    """
+    Combina vigencia_detalle en UPDATE evitando que el texto genérico
+    'Vigente según portal oficial' pise un valor más específico ya guardado
+    o un dato nuevo más completo.
+    """
+    ex = normalizar_vigencia_detalle(vig_existente, fecha_fin)
+    nu = normalizar_vigencia_detalle(vig_nueva, fecha_fin)
+    ex_es_gen = normalizar_clave(ex) == VIGENCIA_DETALLE_GENERICA_CLAVE
+    nu_es_gen = normalizar_clave(nu) == VIGENCIA_DETALLE_GENERICA_CLAVE
+
+    if ex and not ex_es_gen:
+        return ex
+    if nu and not nu_es_gen:
+        return nu
+    return ex or nu
 
 
 ESTADO_ACUMULABLE_DEFAULT = "Ver requisitos"
@@ -291,10 +328,10 @@ DETALLE_ACUMULABLE_DEFAULT = (
 
 
 def normalizar_estado_acumulable(estado: Any, entidad: str = "") -> str:
-    """Normaliza estado_acumulable evitando 'Condicional' y usando 'Ver requisitos' como default."""
+    """Normaliza estado_acumulable evitando 'Condicional*' y usando 'Ver requisitos' como default."""
     es_modo = str(entidad or "").strip().upper() == "MODO"
     limpio = " ".join(str(estado or "").split()).strip()
-    if not limpio or normalizar_clave(limpio) == "condicional":
+    if not limpio or normalizar_clave(limpio).startswith("condicional"):
         return "Acumulable · Con bancos adheridos" if es_modo else ESTADO_ACUMULABLE_DEFAULT
     return limpio
 
@@ -345,8 +382,9 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
     if cuotas_sin_interes < 0:
         return None
 
-    fecha_fin = str(pm.get("fecha_fin") or "").strip()
-    if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+    fecha_fin = validar_fecha_iso_estricta(pm.get("fecha_fin"))
+    hoy_valido = validar_fecha_iso_estricta(hoy_iso)
+    if hoy_valido and fecha_fin and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
         return None
 
     es_modo = entidad.upper() == "MODO"
@@ -1311,10 +1349,9 @@ Texto extraído:
         if not comercio or len(comercio) < 2 or porcentaje <= 0 or porcentaje > 80:
             continue
 
-        fecha_fin = str(item.get("fecha_fin") or "").strip()
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha_fin):
-            fecha_fin = "2026-12-31"
-        if fecha_fin < hoy_iso:
+        fecha_fin = validar_fecha_iso_estricta(item.get("fecha_fin")) or "2026-12-31"
+        hoy_valido = validar_fecha_iso_estricta(hoy_iso)
+        if hoy_valido and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
             continue
 
         validas.append({
@@ -1828,10 +1865,12 @@ def ejecutar_actualizacion_turso(
                         pm["url_fuente"],
                         existente.get("url_fuente"),
                     )
-                fecha_fin_update = pm["fecha_fin"] or "2099-12-31"
-                vig_pm_norm = normalizar_vigencia_detalle(pm["vigencia_detalle"], fecha_fin_update)
-                vig_existente_norm = normalizar_vigencia_detalle(existente.get("vigencia_detalle"), fecha_fin_update)
-                vigencia_detalle_update = vig_existente_norm if vig_existente_norm else vig_pm_norm
+                fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or "2099-12-31"
+                vigencia_detalle_update = elegir_vigencia_detalle_merge(
+                    existente.get("vigencia_detalle"),
+                    pm["vigencia_detalle"],
+                    fecha_fin_update,
+                )
                 write_stmts.append((
                     """
                     UPDATE promociones
