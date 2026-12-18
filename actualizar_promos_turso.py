@@ -592,7 +592,7 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
     try:
         r = requests.get(
             api_url,
-            params={"criterioDeOrden": "Ahorro", "page": 1, "pageSize": 25},
+            params={"criterioDeOrden": "Ahorro", "page": 1, "pageSize": 50},
             headers=headers,
             timeout=20,
         )
@@ -629,7 +629,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "modo.com.ar" in url:
             return _consultar_modo_api(limit_total=50)
         if "semananacion.com.ar" in url:
-            return _consultar_bna_api(limit_total=25)
+            return _consultar_bna_api(limit_total=50)
         if "bancociudad.com.ar" in url:
             return _consultar_playwright(url)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
