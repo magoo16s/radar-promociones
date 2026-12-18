@@ -968,6 +968,28 @@
       color: var(--text-secondary);
     }
 
+    .bank-sections {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .bank-section-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+    }
+
+    .bank-section-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin: 0 0 10px;
+    }
+
     .bank-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -1926,7 +1948,16 @@
         </div>
         <button class="text-btn" id="btnLimpiarBancos" style="display:none;">Limpiar</button>
       </div>
-      <div class="bank-grid" id="gridBancos"></div>
+      <div class="bank-sections">
+        <div class="bank-section-box">
+          <h3 class="bank-section-title">Bancos</h3>
+          <div class="bank-grid" id="gridBancos"></div>
+        </div>
+        <div class="bank-section-box">
+          <h3 class="bank-section-title">Fintech y billeteras virtuales</h3>
+          <div class="bank-grid" id="gridBilleteras"></div>
+        </div>
+      </div>
     </section>
 
     <!-- Vista Asistente -->
@@ -2092,10 +2123,31 @@
       "Banco de Santa Cruz": { sigla: "BSC", color: "#1d4ed8", bg: "#dbeafe" },
       "Banco del Neuquén": { sigla: "BPN", color: "#0369a1", bg: "#e0f2fe" },
       "Banco de San Juan": { sigla: "BSJ", color: "#b45309", bg: "#fef3c7" },
-      "Banco de Santiago del Estero": { sigla: "BSE", color: "#7e22ce", bg: "#f3e8ff" }
+      "Banco de Santiago del Estero": { sigla: "BSE", color: "#7e22ce", bg: "#f3e8ff" },
+      "Banco Comafi": { sigla: "COM", color: "#0369a1", bg: "#e0f2fe" },
+      "Banco Credicoop": { sigla: "CRD", color: "#9a3412", bg: "#ffedd5" },
+      "Banco Hipotecario": { sigla: "BHI", color: "#c2410c", bg: "#ffedd5" },
+      "Banco Patagonia": { sigla: "PAT", color: "#1d4ed8", bg: "#dbeafe" },
+      "Banco Supervielle": { sigla: "SUP", color: "#b91c1c", bg: "#fee2e2" },
+      "Brubank": { sigla: "BRU", color: "#6d28d9", bg: "#ede9fe" }
     };
 
     const ENTIDADES = Object.keys(ESTILO_ENTIDADES);
+    const FINTECH_BILLETERAS_SET = new Set([
+      "Brubank",
+      "Cuenta DNI",
+      "Mercado Pago",
+      "MODO",
+      "Naranja X",
+      "Personal Pay",
+      "Ualá"
+    ]);
+    const ENTIDADES_BANCOS = ENTIDADES
+      .filter(e => !FINTECH_BILLETERAS_SET.has(e))
+      .sort((a, b) => a.localeCompare(b, "es"));
+    const ENTIDADES_FINTECH = ENTIDADES
+      .filter(e => FINTECH_BILLETERAS_SET.has(e))
+      .sort((a, b) => a.localeCompare(b, "es"));
 
     let state = {
       vista: "promos", // promos | combos | bancos | asistente
@@ -2297,35 +2349,41 @@
     }
 
     function renderBancosGrid() {
-      const grid = document.getElementById("gridBancos");
-      grid.innerHTML = "";
+      const renderLista = (gridId, lista) => {
+        const grid = document.getElementById(gridId);
+        if (!grid) return;
+        grid.innerHTML = "";
 
-      ENTIDADES.forEach(ent => {
-        const activa = state.bancos.includes(ent);
-        const est = getEstilo(ent);
-        const btn = document.createElement("button");
-        btn.className = "bank-tile" + (activa ? " selected" : "");
-        btn.innerHTML = `
-          <div class="bank-tile-left">
-            <span class="bank-mini" style="background:${est.bg};color:${est.color}">${est.sigla}</span>
-            <span class="bank-name">${escaparHtml(ent)}</span>
-          </div>
-          <span class="check-circle">
-            ${activa ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ""}
-          </span>
-        `;
-        btn.onclick = () => {
-          if (activa) {
-            state.bancos = state.bancos.filter(b => b !== ent);
-          } else {
-            state.bancos = [...state.bancos, ent];
-          }
-          guardarBancos(state.bancos);
-          actualizarBadgeBancos();
-          renderBancosGrid();
-        };
-        grid.appendChild(btn);
-      });
+        lista.forEach(ent => {
+          const activa = state.bancos.includes(ent);
+          const est = getEstilo(ent);
+          const btn = document.createElement("button");
+          btn.className = "bank-tile" + (activa ? " selected" : "");
+          btn.innerHTML = `
+            <div class="bank-tile-left">
+              <span class="bank-mini" style="background:${est.bg};color:${est.color}">${est.sigla}</span>
+              <span class="bank-name">${escaparHtml(ent)}</span>
+            </div>
+            <span class="check-circle">
+              ${activa ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>' : ""}
+            </span>
+          `;
+          btn.onclick = () => {
+            if (activa) {
+              state.bancos = state.bancos.filter(b => b !== ent);
+            } else {
+              state.bancos = [...state.bancos, ent];
+            }
+            guardarBancos(state.bancos);
+            actualizarBadgeBancos();
+            renderBancosGrid();
+          };
+          grid.appendChild(btn);
+        });
+      };
+
+      renderLista("gridBancos", ENTIDADES_BANCOS);
+      renderLista("gridBilleteras", ENTIDADES_FINTECH);
     }
 
     function renderSkeletons() {
