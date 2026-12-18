@@ -788,7 +788,7 @@ def consultar_promos_para_asistente(
     bancos: Optional[List[str]] = None,
     dia: Optional[str] = None,
     monto: Optional[float] = None,
-    max_items: int = 30,
+    max_items: int = 12,
 ):
     pregunta_norm = normalizar_texto(pregunta)
     dia_hoy = DIAS_SEMANA_ES[datetime.now().weekday()]
@@ -903,7 +903,7 @@ def consultar_promos_para_asistente(
         )
 
     # Garantizar cobertura de las mejores opciones de toda la semana Y del día de referencia
-    cupo_hoy = min(8, max_items // 3)
+    cupo_hoy = min(6, max(max_items // 2, 1))
     mejores_dia_ref = [item for _, item in seleccion if item.get("aplica_dia_referencia")][:cupo_hoy]
     ids_incluidos = set()
     items_finales = []
@@ -998,77 +998,86 @@ def consultar_promos_para_asistente(
     }
 
 
+MAX_ITEMS_CONTEXTO_IA = 12
+MAX_CHARS_TEXTO_PROMO = 160
+
+
+def _truncar_texto(valor: Any, max_chars: int = MAX_CHARS_TEXTO_PROMO) -> str:
+    limpio = re.sub(r"\s+", " ", str(valor or "")).strip()
+    if not limpio or len(limpio) <= max_chars:
+        return limpio
+    return limpio[: max_chars - 1].rstrip() + "…"
+
+
 def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
-    bancos_txt = ", ".join(filtros["bancos"]) if filtros["bancos"] else "Todos los bancos y billeteras"
+    bancos_txt = ", ".join(filtros["bancos"]) if filtros["bancos"] else "Todos"
     dia_ref = filtros["dia"] or DIAS_SEMANA_ES[datetime.now().weekday()]
     dia_hoy = filtros.get("dia_hoy") or dia_ref
     monto = filtros["monto"]
     monto_txt = (
         fmt_pesos_ar_exacto(monto)
         if monto and monto > 0
-        else "No especificado (no asumir ni inventar un monto de compra)"
+        else "No especificado"
     )
+    items_ctx = items[:MAX_ITEMS_CONTEXTO_IA]
 
     encabezado = (
-        f"CONTEXTO DEL USUARIO:\n"
-        f"- Bancos/billeteras filtrados: {bancos_txt}\n"
-        f"- Día actual/seleccionado de referencia: {dia_ref} (hoy calendario: {dia_hoy})\n"
-        f"- Alcance de promos consultadas: Toda la semana completa (no filtrado solo al día de referencia)\n"
-        f"- Monto de compra de referencia: {monto_txt}\n"
-        f"- Total de promos vigentes de toda la semana para esos bancos: {filtros['total_disponibles']} "
-        f"(mostrando {len(items)} más relevantes)\n\n"
+        f"CONTEXTO: Bancos={bancos_txt} | Día ref={dia_ref} (hoy={dia_hoy}) | "
+        f"Monto={monto_txt} | Disponibles={filtros['total_disponibles']} (mostrando {len(items_ctx)})\n\n"
     )
 
-    if not items:
+    if not items_ctx:
         return (
             encabezado
             + "PROMOCIONES DISPONIBLES:\n"
-            + "(Ninguna promoción activa en la base coincide con los bancos indicados.)"
+            + "(Ninguna promoción activa coincide con los bancos indicados.)"
         )
 
     lineas = ["PROMOCIONES DISPONIBLES DE TODA LA SEMANA (única fuente válida):"]
-    for p in items:
-        seg = p.get("segmento") or ""
+    for p in items_ctx:
+        seg = str(p.get("segmento") or "").strip()
         ent_label = f"{p['entidad']} ({seg})" if seg and seg != "Cartera General" else p["entidad"]
         porcentaje = float(p.get("porcentaje") or 0)
         tope = float(p.get("tope_reintegro") or 0)
-        tope_txt = f"{fmt_pesos_ar(tope)} ({p.get('frecuencia_tope') or 'según bases'})" if tope > 0 else "Sin tope fijo"
-        pago = p.get("rail_pago") or p.get("medio_pago") or "Según condiciones"
-        marca_dia = f"Vigente {dia_ref}" if p.get("aplica_dia_referencia") else "Otro día de la semana"
+        freq = str(p.get("frecuencia_tope") or "").strip()
+        pago = str(p.get("rail_pago") or p.get("medio_pago") or "").strip()
+        marca_dia = dia_ref if p.get("aplica_dia_referencia") else "Otro día"
+
         partes = [
             f"[{marca_dia}] {ent_label}",
-            f"Rubro: {p['rubro']}",
-            f"Comercio: {p['comercio']}",
-            f"{p['porcentaje']}% OFF",
-            f"Tope: {tope_txt}",
-            f"Días: {p['dias_semana']}",
-            f"Pago: {pago}",
+            str(p.get("rubro") or "").strip(),
+            str(p.get("comercio") or "").strip(),
         ]
-        if tope > 0 and porcentaje > 0:
-            gasto_max_tope = round(tope / (porcentaje / 100.0), 2)
-            partes.append(f"Gasto máx. para aprovechar el tope: {fmt_pesos_ar_exacto(gasto_max_tope)}")
-        programa = (p.get("programa_loyalty") or "").strip()
+        if porcentaje > 0:
+            partes.append(f"{_numero_limpio(porcentaje)}% OFF")
+        if tope > 0:
+            tope_lbl = f"Tope {fmt_pesos_ar(tope)}" + (f" ({freq})" if freq else "")
+            if porcentaje > 0:
+                gasto_max_tope = round(tope / (porcentaje / 100.0), 2)
+                tope_lbl += f", máx {fmt_pesos_ar_exacto(gasto_max_tope)}"
+            partes.append(tope_lbl)
+        dias_txt = str(p.get("dias_semana") or "").strip()
+        if dias_txt:
+            partes.append(f"Días: {dias_txt}")
+        if pago and pago != "Según condiciones":
+            partes.append(f"Pago: {_truncar_texto(pago, 80)}")
+        programa = str(p.get("programa_loyalty") or "").strip()
         if programa and programa != "Descuento Directo":
-            partes.append(f"Programa: {programa}")
+            partes.append(f"Prog: {programa}")
         if p.get("cuotas_sin_interes") and int(p["cuotas_sin_interes"]) > 0:
-            partes.append(f"Cuotas: {int(p['cuotas_sin_interes'])} s/i")
-        if p.get("estado_acumulable"):
-            partes.append(f"Acumulabilidad: {p['estado_acumulable']}")
-        if p.get("exclusiones_criticas"):
-            partes.append(f"Exclusiones: {p['exclusiones_criticas']}")
+            partes.append(f"{int(p['cuotas_sin_interes'])} cuotas s/i")
+        acum = str(p.get("estado_acumulable") or "").strip()
+        if acum:
+            partes.append(acum)
+        excl = _truncar_texto(p.get("exclusiones_criticas"), MAX_CHARS_TEXTO_PROMO)
+        if excl:
+            partes.append(f"Excl: {excl}")
         if monto and monto > 0:
-            bruto = monto * (porcentaje / 100.0)
-            if tope > 0 and bruto >= tope:
-                nota_tope = "alcanza el tope"
-            elif tope > 0:
-                nota_tope = "no alcanza el tope"
-            else:
-                nota_tope = "sin tope fijo"
             partes.append(
-                f"Cálculo para {fmt_pesos_ar_exacto(monto)}: ahorrás {fmt_pesos_ar_exacto(p['ahorro_simulado'])}, "
-                f"pagás {fmt_pesos_ar_exacto(p['neto_simulado'])} ({nota_tope})"
+                f"Para {fmt_pesos_ar_exacto(monto)}: ahorrás {fmt_pesos_ar_exacto(p['ahorro_simulado'])}, "
+                f"pagás {fmt_pesos_ar_exacto(p['neto_simulado'])}"
             )
-        lineas.append("- " + " | ".join(partes))
+        lineas.append("- " + " | ".join(pt for pt in partes if pt))
 
     bloque_division = ""
     division = filtros.get("division_optima")
@@ -1114,6 +1123,8 @@ SYSTEM_PROMPT_ASISTENTE = (
 
 
 AI_TIMEOUT_SECONDS = 12.0
+GEMINI_TIMEOUT_SECONDS = 7.0
+CLAUDE_TIMEOUT_SECONDS = 7.0
 ASISTENTE_CACHE_TTL_SECONDS = 1800  # 30 minutos
 _asistente_cache_lock = threading.Lock()
 _asistente_cache: dict[Tuple[str, str, Tuple[str, ...]], dict[str, Any]] = {}
@@ -1155,6 +1166,8 @@ def _guardar_respuesta_cache_asistente(
     clave: Tuple[str, str, Tuple[str, ...]],
     data: dict,
 ) -> None:
+    if data.get("fallback") or data.get("respaldo") or data.get("provider") == "respaldo_local":
+        return
     ahora = time.monotonic()
     with _asistente_cache_lock:
         expiradas = [k for k, v in _asistente_cache.items() if ahora >= v["expires_at"]]
@@ -1172,6 +1185,102 @@ def clear_asistente_cache() -> None:
         _asistente_cache.clear()
 
 
+def _llamar_claude_http(
+    system_prompt: str,
+    user_prompt: str,
+    api_key: str,
+    timeout: float = CLAUDE_TIMEOUT_SECONDS,
+) -> str:
+    import json as _json
+    import urllib.request as _urllib_req
+
+    claude_model = (
+        os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
+        or "claude-haiku-4-5-20251001"
+    )
+    payload = {
+        "model": claude_model,
+        "max_tokens": 900,
+        "temperature": 0.2,
+        "system": system_prompt,
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
+    req = _urllib_req.Request(
+        "https://api.anthropic.com/v1/messages",
+        data=_json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        },
+        method="POST",
+    )
+    with _urllib_req.urlopen(req, timeout=max(float(timeout), 1.0)) as r:
+        data = _json.loads(r.read().decode("utf-8"))
+    bloques = data.get("content", [])
+    texto_claude = "".join(
+        b.get("text", "") for b in bloques if b.get("type") == "text"
+    ).strip()
+    if not texto_claude:
+        raise RuntimeError("Respuesta vacía del modelo Claude (fallback).")
+    return texto_claude
+
+
+def _llamar_gemini(
+    system_prompt: str,
+    user_prompt: str,
+    timeout: float = GEMINI_TIMEOUT_SECONDS,
+) -> str:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Falta configurar GEMINI_API_KEY en el servidor para usar el proveedor gemini.",
+        )
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        raise HTTPException(
+            status_code=500,
+            detail="Falta instalar el paquete 'google-genai' para usar el proveedor gemini.",
+        )
+
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    timeout_ms = max(int(round(timeout * 1000)), 1000)
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=timeout_ms),
+    )
+    resp = client.models.generate_content(
+        model=model_name,
+        contents=user_prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=0.2,
+            max_output_tokens=900,
+        ),
+    )
+    texto = (resp.text or "").strip()
+    if not texto:
+        raise RuntimeError("Respuesta vacía del modelo Gemini.")
+    return texto
+
+
+def _ejecutar_con_timeout(fn, timeout: float, *args):
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(fn, *args)
+    try:
+        return future.result(timeout=timeout)
+    except FuturesTimeoutError as exc:
+        future.cancel()
+        raise TimeoutError(
+            f"La API de IA externa superó el tiempo máximo de espera de {timeout:g} segundos."
+        ) from exc
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
 def llamar_proveedor_ia(
     system_prompt: str,
     user_prompt: str,
@@ -1180,81 +1289,25 @@ def llamar_proveedor_ia(
     provider = os.getenv("AI_PROVIDER", "gemini").strip().lower() or "gemini"
 
     if provider == "gemini":
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if not api_key:
-            raise HTTPException(
-                status_code=503,
-                detail="Falta configurar GEMINI_API_KEY en el servidor para usar el proveedor gemini.",
-            )
+        timeout_gemini = min(float(timeout), GEMINI_TIMEOUT_SECONDS)
         try:
-            from google import genai
-            from google.genai import types
-        except ImportError:
-            raise HTTPException(
-                status_code=500,
-                detail="Falta instalar el paquete 'google-genai' para usar el proveedor gemini.",
-            )
-
-        model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
-        timeout_ms = max(int(round(timeout * 1000)), 1000)
-        try:
-            client = genai.Client(
-                api_key=api_key,
-                http_options=types.HttpOptions(timeout=timeout_ms),
-            )
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=0.2,
-                    max_output_tokens=900,
-                ),
-            )
-            texto = (resp.text or "").strip()
-            if not texto:
-                raise RuntimeError("Respuesta vacía del modelo Gemini.")
+            texto = _llamar_gemini(system_prompt, user_prompt, timeout_gemini)
             return texto, "gemini"
-        except HTTPException:
-            raise
         except Exception as exc:
             anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
             if anthropic_key:
                 try:
-                    import json as _json
-                    import urllib.request as _urllib_req
-
-                    claude_model = (
-                        os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
-                        or "claude-haiku-4-5-20251001"
+                    texto_claude = _llamar_claude_http(
+                        system_prompt,
+                        user_prompt,
+                        anthropic_key,
+                        timeout=min(float(timeout), CLAUDE_TIMEOUT_SECONDS),
                     )
-                    payload = {
-                        "model": claude_model,
-                        "max_tokens": 900,
-                        "temperature": 0.2,
-                        "system": system_prompt,
-                        "messages": [{"role": "user", "content": user_prompt}],
-                    }
-                    req = _urllib_req.Request(
-                        "https://api.anthropic.com/v1/messages",
-                        data=_json.dumps(payload).encode("utf-8"),
-                        headers={
-                            "Content-Type": "application/json",
-                            "x-api-key": anthropic_key,
-                            "anthropic-version": "2023-06-01",
-                        },
-                        method="POST",
-                    )
-                    with _urllib_req.urlopen(req, timeout=max(float(timeout), 10.0)) as r:
-                        data = _json.loads(r.read().decode("utf-8"))
-                    bloques = data.get("content", [])
-                    texto_claude = "".join(
-                        b.get("text", "") for b in bloques if b.get("type") == "text"
-                    ).strip()
-                    if texto_claude:
-                        return texto_claude, "anthropic_fallback"
+                    return texto_claude, "anthropic_fallback"
                 except Exception as claude_exc:
-                    print(f"[WARN] Fallback Claude también falló: {claude_exc}")
+                    logger.warning("[WARN] Fallback Claude también falló: %s", claude_exc)
+            if isinstance(exc, HTTPException):
+                raise
             raise HTTPException(
                 status_code=502,
                 detail=f"No se pudo obtener respuesta de Gemini: {exc}",
@@ -1312,18 +1365,53 @@ def llamar_proveedor_ia_con_timeout(
     user_prompt: str,
     timeout: float = AI_TIMEOUT_SECONDS,
 ) -> tuple[str, str]:
-    """Ejecuta la llamada a la IA externa con un corte estricto al vencer el timeout."""
-    executor = ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(llamar_proveedor_ia, system_prompt, user_prompt)
-    try:
-        return future.result(timeout=timeout)
-    except FuturesTimeoutError as exc:
-        future.cancel()
-        raise TimeoutError(
-            f"La API de IA externa superó el tiempo máximo de espera de {timeout:g} segundos."
-        ) from exc
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
+    """Ejecuta la llamada a la IA externa con timeouts acotados y fallback Gemini -> Claude."""
+    provider = os.getenv("AI_PROVIDER", "gemini").strip().lower() or "gemini"
+    if provider == "gemini":
+        timeout_gemini = min(float(timeout), GEMINI_TIMEOUT_SECONDS)
+        try:
+            texto = _ejecutar_con_timeout(
+                _llamar_gemini,
+                timeout_gemini,
+                system_prompt,
+                user_prompt,
+                timeout_gemini,
+            )
+            return texto, "gemini"
+        except Exception as exc:
+            anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+            if anthropic_key:
+                timeout_claude = min(float(timeout), CLAUDE_TIMEOUT_SECONDS)
+                try:
+                    texto_claude = _ejecutar_con_timeout(
+                        _llamar_claude_http,
+                        timeout_claude,
+                        system_prompt,
+                        user_prompt,
+                        anthropic_key,
+                        timeout_claude,
+                    )
+                    return texto_claude, "anthropic_fallback"
+                except Exception as claude_exc:
+                    logger.warning(
+                        "[WARN] Fallback Claude tras fallo/timeout de Gemini (%s) también falló: %s",
+                        exc,
+                        claude_exc,
+                    )
+            if isinstance(exc, (TimeoutError, HTTPException)):
+                raise
+            raise HTTPException(
+                status_code=502,
+                detail=f"No se pudo obtener respuesta de Gemini: {exc}",
+            )
+
+    return _ejecutar_con_timeout(
+        llamar_proveedor_ia,
+        float(timeout),
+        system_prompt,
+        user_prompt,
+        float(timeout),
+    )
 
 
 def _limpiar_texto_opcional(valor: Any) -> Optional[str]:
@@ -1480,7 +1568,14 @@ def armar_respuesta_respaldo_local(
     return "\n".join(lineas)
 
 SQL_PROMOS_VIGENTES = (
-    "SELECT * FROM promociones "
+    "SELECT id, entidad, tipo_entidad, segmento, rubro, comercio, dias_semana, "
+    "porcentaje, tope_reintegro, frecuencia_tope, medio_pago, cuotas_sin_interes, "
+    "vigencia_detalle, fuente, activa, ultima_actualizacion, programa_loyalty, "
+    "zona_geografica, estado_acumulable, detalle_acumulable, alerta_vencimiento, "
+    "canal_valido, rail_pago, exclusiones_criticas, demora_acreditacion, "
+    "url_fuente, fecha_fin, estado_auditoria, reportes_count, reportes, "
+    "en_revision, ultima_verificacion "
+    "FROM promociones "
     "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
 )
 TURSO_TIMEOUT_SECONDS = 15.0
@@ -2597,6 +2692,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
     respuesta_cacheada = _obtener_respuesta_cache_asistente(clave_cache)
     if respuesta_cacheada is not None:
         respuesta_cacheada["cached"] = True
+        respuesta_cacheada.setdefault("respaldo", False)
         filtros_cache = respuesta_cacheada.get("filtros_aplicados") or {}
         _registrar_metrica_asistente(
             pregunta=pregunta,
@@ -2653,6 +2749,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
         "promos": promos_estructuradas,
         "provider": provider,
         "fallback": fallback,
+        "respaldo": fallback,
         "cached": False,
         "promos_consultadas": len(items),
         "filtros_aplicados": {

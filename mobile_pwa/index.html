@@ -1393,6 +1393,90 @@
       color: var(--emerald);
     }
 
+    .chat-promos-wrap {
+      width: 100%;
+      margin-top: 8px;
+    }
+
+    .chat-promos-details {
+      width: 100%;
+      margin-top: 8px;
+    }
+
+    .chat-promos-details summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      list-style: none;
+    }
+
+    .chat-promos-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .chat-promos-details[open] summary {
+      margin-bottom: 6px;
+      border-color: var(--emerald-border);
+      background: var(--emerald-soft);
+      color: var(--emerald);
+    }
+
+    .chat-promos-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .chat-promo-mini {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: var(--text);
+    }
+
+    .chat-promo-mini-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .chat-promo-mini-title {
+      font-weight: 700;
+      color: var(--text);
+      min-width: 0;
+    }
+
+    .chat-promo-mini-badge {
+      flex-shrink: 0;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald-border);
+      color: var(--emerald);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .chat-promo-mini-meta {
+      margin-top: 3px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
     .chat-suggestions {
       display: flex;
       flex-wrap: wrap;
@@ -3010,10 +3094,59 @@
               </button>
             </div>
           ` : "";
+          const promosMsg = Array.isArray(msg.promos) ? msg.promos : [];
+          let bloquePromos = "";
+          if (!msg.error && promosMsg.length > 0) {
+            const tarjetasHtml = promosMsg.map(p => {
+              const entidad = escaparHtml(p.entidad || "Entidad");
+              const comercio = escaparHtml(p.comercio || p.rubro || "Comercios adheridos");
+              let badgeTxt = "";
+              if (typeof p.descuento_pct === "number" && p.descuento_pct > 0) {
+                badgeTxt = `${p.descuento_pct}% OFF`;
+              } else if (typeof p.descuento_pct === "string" && p.descuento_pct.trim()) {
+                badgeTxt = p.descuento_pct.trim();
+              } else if (typeof p.cuotas === "number" && p.cuotas > 0) {
+                badgeTxt = `${p.cuotas} cuotas s/i`;
+              }
+              const partesMeta = [];
+              if (typeof p.tope === "number" && p.tope > 0) {
+                const freq = p.frecuencia_tope ? ` (${p.frecuencia_tope})` : "";
+                partesMeta.push(`Tope $${fmtPesos(p.tope)}${freq}`);
+              } else {
+                partesMeta.push("Sin tope fijo");
+              }
+              if (p.dias) partesMeta.push(p.dias);
+              if (typeof p.cuotas === "number" && p.cuotas > 0 && !String(badgeTxt).toLowerCase().includes("cuota")) {
+                partesMeta.push(`${p.cuotas} cuotas s/i`);
+              }
+              if (p.medio_pago) partesMeta.push(p.medio_pago);
+              return `
+                <div class="chat-promo-mini">
+                  <div class="chat-promo-mini-top">
+                    <span class="chat-promo-mini-title">${entidad} · ${comercio}</span>
+                    ${badgeTxt ? `<span class="chat-promo-mini-badge">${escaparHtml(badgeTxt)}</span>` : ""}
+                  </div>
+                  <div class="chat-promo-mini-meta">${escaparHtml(partesMeta.join(" · "))}</div>
+                </div>
+              `;
+            }).join("");
+            if (msg.respaldo === true) {
+              bloquePromos = `<div class="chat-promos-wrap"><div class="chat-promos-list">${tarjetasHtml}</div></div>`;
+            } else {
+              const labelPromos = promosMsg.length === 1 ? "Ver 1 promo" : `Ver ${promosMsg.length} promos`;
+              bloquePromos = `
+                <details class="chat-promos-details">
+                  <summary>${labelPromos}</summary>
+                  <div class="chat-promos-list">${tarjetasHtml}</div>
+                </details>
+              `;
+            }
+          }
           bloques.push(`
             <div class="chat-msg assistant">
               <span class="chat-msg-meta">${metaTxt}</span>
               <div class="chat-bubble${errClass}">${formatearRespuestaChat(msg.text)}</div>
+              ${bloquePromos}
               ${botonCompartir}
             </div>
           `);
@@ -3083,6 +3216,8 @@
           role: "assistant",
           text: data.respuesta || "No recibí una respuesta del asistente.",
           meta,
+          promos: Array.isArray(data.promos) ? data.promos : [],
+          respaldo: Boolean(data.respaldo ?? data.fallback),
           division_optima: data.division_optima || null
         });
       } catch (err) {
