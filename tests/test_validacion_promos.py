@@ -1,7 +1,9 @@
 """Tests unitarios con unittest para validaciones y guardrails de actualizar_promos_turso."""
 
+import inspect
 import json
 import os
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -516,6 +518,95 @@ class TestParsearCiudadDirecto(unittest.TestCase):
         self.assertEqual(promos[1]["comercio"], "Combustible (Haberes y Jubilados)")
         self.assertEqual(promos[1]["tope_reintegro"], 15000)
         self.assertEqual(promos[1]["segmento"], "Plan Sueldo / Jubilados")
+
+
+class TestBuscarPromoExistenteYRubroUpdate(unittest.TestCase):
+    def test_match_exacto_prioriza_sobre_subcadena(self):
+        existentes = [
+            {
+                "id": 531,
+                "activa": 1,
+                "entidad": "Banco Ciudad",
+                "comercio": "Combustible (Haberes y Jubilados)",
+            },
+            {
+                "id": 252,
+                "activa": 1,
+                "entidad": "Banco Ciudad",
+                "comercio": "Combustible",
+            },
+        ]
+        encontrada = apt._buscar_promo_existente(existentes, "Banco Ciudad", "Combustible")
+        self.assertIsNotNone(encontrada)
+        assert encontrada is not None
+        self.assertEqual(encontrada["id"], 252)
+
+    def test_busqueda_combustible_haberes_devuelve_exacto(self):
+        existentes = [
+            {
+                "id": 252,
+                "activa": 1,
+                "entidad": "Banco Ciudad",
+                "comercio": "Combustible",
+            },
+            {
+                "id": 531,
+                "activa": 1,
+                "entidad": "Banco Ciudad",
+                "comercio": "Combustible (Haberes y Jubilados)",
+            },
+        ]
+        encontrada = apt._buscar_promo_existente(
+            existentes, "Banco Ciudad", "Combustible (Haberes y Jubilados)"
+        )
+        self.assertIsNotNone(encontrada)
+        assert encontrada is not None
+        self.assertEqual(encontrada["id"], 531)
+
+    def test_fallback_subcadena_cuando_no_hay_exacto(self):
+        existentes = [
+            {
+                "id": 100,
+                "activa": 1,
+                "entidad": "Banco Galicia",
+                "comercio": "Coto / Coto Digital",
+            },
+        ]
+        encontrada = apt._buscar_promo_existente(existentes, "Banco Galicia", "Coto")
+        self.assertIsNotNone(encontrada)
+        assert encontrada is not None
+        self.assertEqual(encontrada["id"], 100)
+
+    def test_sql_update_incluye_clausula_rubro_conservadora(self):
+        fuente = inspect.getsource(apt.ejecutar_actualizacion_turso)
+        clausula = (
+            "rubro = CASE WHEN COALESCE(NULLIF(TRIM(rubro), ''), 'Otros') = 'Otros' "
+            "AND ? != 'Otros' THEN ? ELSE rubro END,"
+        )
+        self.assertIn("UPDATE promociones", fuente)
+        self.assertIn(clausula, fuente)
+
+        # Verificación en SQLite en memoria de que solo reemplaza Otros/vacío/NULL
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE TABLE promociones (id INTEGER PRIMARY KEY, rubro TEXT)")
+            conn.executemany(
+                "INSERT INTO promociones (id, rubro) VALUES (?, ?)",
+                [(1, "Otros"), (2, ""), (3, None), (4, "Supermercados")],
+            )
+            sql_test = (
+                "UPDATE promociones "
+                "SET rubro = CASE WHEN COALESCE(NULLIF(TRIM(rubro), ''), 'Otros') = 'Otros' "
+                "AND ? != 'Otros' THEN ? ELSE rubro END"
+            )
+            conn.execute(sql_test, ("Combustibles", "Combustibles"))
+            res = dict(conn.execute("SELECT id, rubro FROM promociones").fetchall())
+            self.assertEqual(
+                res,
+                {1: "Combustibles", 2: "Combustibles", 3: "Combustibles", 4: "Supermercados"},
+            )
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

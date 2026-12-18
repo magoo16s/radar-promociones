@@ -1978,6 +1978,14 @@ def _buscar_promo_existente(existentes: List[dict], entidad: str, comercio: str)
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
+        if ent_n in row_ent and com_base == row_com:
+            return row
+
+    for row in existentes:
+        if int(row.get("activa") or 0) != 1:
+            continue
+        row_ent = normalizar_clave(row.get("entidad", ""))
+        row_com = normalizar_clave(row.get("comercio", ""))
         if ent_n in row_ent and com_base in row_com:
             return row
     return None
@@ -2455,6 +2463,7 @@ def ejecutar_actualizacion_turso(
                     SET porcentaje = ?,
                         tope_reintegro = CASE WHEN ? > 0 THEN ? ELSE tope_reintegro END,
                         dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
+                        rubro = CASE WHEN COALESCE(NULLIF(TRIM(rubro), ''), 'Otros') = 'Otros' AND ? != 'Otros' THEN ? ELSE rubro END,
                         vigencia_detalle = ?,
                         fecha_fin = ?,
                         ultima_actualizacion = ?,
@@ -2470,6 +2479,8 @@ def ejecutar_actualizacion_turso(
                         pm["tope_reintegro"],
                         pm["dias_semana"],
                         pm["dias_semana"],
+                        pm["rubro"],
+                        pm["rubro"],
                         vigencia_detalle_update,
                         fecha_fin_update,
                         hoy_iso,
