@@ -1738,7 +1738,7 @@ def ejecutar_actualizacion_turso(
                 detalle_acum = (
                     "Acumula con promociones bancarias vigentes pagando con QR MODO"
                     if es_modo
-                    else ""
+                    else "Verificá en caja o en los legales si acumula con otras ofertas vigentes."
                 )
                 rail_pago = (
                     "QR MODO desde app bancaria o app MODO (no usar QR Mercado Pago)"
