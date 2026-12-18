@@ -1205,6 +1205,43 @@ def llamar_proveedor_ia(
         except HTTPException:
             raise
         except Exception as exc:
+            anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+            if anthropic_key:
+                try:
+                    import json as _json
+                    import urllib.request as _urllib_req
+
+                    claude_model = (
+                        os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
+                        or "claude-haiku-4-5-20251001"
+                    )
+                    payload = {
+                        "model": claude_model,
+                        "max_tokens": 900,
+                        "temperature": 0.2,
+                        "system": system_prompt,
+                        "messages": [{"role": "user", "content": user_prompt}],
+                    }
+                    req = _urllib_req.Request(
+                        "https://api.anthropic.com/v1/messages",
+                        data=_json.dumps(payload).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "x-api-key": anthropic_key,
+                            "anthropic-version": "2023-06-01",
+                        },
+                        method="POST",
+                    )
+                    with _urllib_req.urlopen(req, timeout=max(float(timeout), 10.0)) as r:
+                        data = _json.loads(r.read().decode("utf-8"))
+                    bloques = data.get("content", [])
+                    texto_claude = "".join(
+                        b.get("text", "") for b in bloques if b.get("type") == "text"
+                    ).strip()
+                    if texto_claude:
+                        return texto_claude, "anthropic_fallback"
+                except Exception as claude_exc:
+                    print(f"[WARN] Fallback Claude también falló: {claude_exc}")
             raise HTTPException(
                 status_code=502,
                 detail=f"No se pudo obtener respuesta de Gemini: {exc}",
