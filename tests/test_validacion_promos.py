@@ -747,5 +747,26 @@ class TestNuevosRubrosCanonicos(unittest.TestCase):
                 self.assertEqual(info["nombre_db"], esperado)
 
 
+class TestExtraerJsonObjeto(unittest.TestCase):
+    def test_json_valido_limpio(self):
+        self.assertEqual(
+            apt._extraer_json_objeto('{"Almundo": "Turismo", "Ikeipet": "Mascotas"}'),
+            {"Almundo": "Turismo", "Ikeipet": "Mascotas"},
+        )
+
+    def test_json_valido_seguido_de_texto_extra_con_otra_llave(self):
+        raw = '{"Almundo": "Turismo"}\nNota adicional: formato {"comercio": "rubro"} aplicado.'
+        self.assertEqual(apt._extraer_json_objeto(raw), {"Almundo": "Turismo"})
+
+    def test_json_envuelto_en_markdown_seguido_de_nota(self):
+        raw = '```json\n{"Centro Pet": "Mascotas"}\n```\nNota: el resto queda en Otros.'
+        self.assertEqual(apt._extraer_json_objeto(raw), {"Centro Pet": "Mascotas"})
+
+    def test_texto_sin_json_valido_devuelve_none(self):
+        for caso in ("", "sin llaves aquí", "texto {roto: sin comillas}", "[1, 2, 3]"):
+            with self.subTest(caso=caso):
+                self.assertIsNone(apt._extraer_json_objeto(caso))
+
+
 if __name__ == "__main__":
     unittest.main()

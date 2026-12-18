@@ -1386,6 +1386,27 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
     return promos
 
 
+def _extraer_json_objeto(raw: str) -> Optional[dict]:
+    """Extrae el primer objeto JSON dict válido desde texto libre o con bloques markdown."""
+    texto = str(raw or "").strip()
+    if not texto:
+        return None
+    texto = re.sub(r"```(?:json)?", "", texto, flags=re.IGNORECASE).strip()
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        idx = texto.find("{", pos)
+        if idx < 0:
+            return None
+        try:
+            obj, _ = decoder.raw_decode(texto, idx)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        pos = idx + 1
+
+
 def _reclasificar_otros_con_claude(promos: List[dict]) -> List[dict]:
     if not promos:
         return promos
@@ -1440,10 +1461,13 @@ def _reclasificar_otros_con_claude(promos: List[dict]) -> List[dict]:
             data = json.loads(r.read().decode("utf-8"))
         bloques = data.get("content", [])
         raw = "".join(b.get("text", "") for b in bloques if b.get("type") == "text").strip()
-        m_json = re.search(r"\{.*\}", raw, flags=re.S)
-        if not m_json:
+        mapa_raw = _extraer_json_objeto(raw)
+        if mapa_raw is None:
+            print(
+                "[WARN] No se pudo reclasificar 'Otros' con Claude: "
+                f"sin objeto JSON válido (raw={repr(raw[:120])})"
+            )
             return promos
-        mapa_raw = json.loads(m_json.group(0))
         mapa_norm = {
             str(k).strip().lower(): normalizar_rubro(v)
             for k, v in mapa_raw.items()
