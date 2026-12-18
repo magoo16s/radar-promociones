@@ -276,6 +276,22 @@ def validar_fecha_iso_estricta(valor: Any) -> str:
     return txt
 
 
+def extraer_fecha_fin_desde_texto(*textos: Any) -> str:
+    """
+    Busca patrones '(vigente) hasta YYYY-MM-DD' (case-insensitive) en uno o más textos
+    y devuelve la primera fecha ISO estricta válida, o '' si no hay coincidencia válida.
+    """
+    for texto in textos:
+        s = " ".join(str(texto or "").split()).strip()
+        if not s:
+            continue
+        for m in re.finditer(r"(?:vigente\s+)?hasta\s+(\d{4}-\d{2}-\d{2})\b", s, flags=re.IGNORECASE):
+            valida = validar_fecha_iso_estricta(m.group(1))
+            if valida:
+                return valida
+    return ""
+
+
 def normalizar_vigencia_detalle(vigencia_detalle: Any, fecha_fin: Any) -> str:
     """
     Devuelve "" cuando vigencia_detalle coincide únicamente con
@@ -382,7 +398,10 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
     if cuotas_sin_interes < 0:
         return None
 
-    fecha_fin = validar_fecha_iso_estricta(pm.get("fecha_fin"))
+    fecha_fin = (
+        validar_fecha_iso_estricta(pm.get("fecha_fin"))
+        or extraer_fecha_fin_desde_texto(pm.get("vigencia_detalle"))
+    )
     hoy_valido = validar_fecha_iso_estricta(hoy_iso)
     if hoy_valido and fecha_fin and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
         return None
@@ -546,7 +565,11 @@ def obtener_promos_modo() -> Tuple[List[dict], str]:
             ):
                 continue
 
-            fecha_fin = m.group(3) if (m.lastindex and m.lastindex >= 3 and m.group(3)) else "2027-01-31"
+            fecha_fin = (
+                validar_fecha_iso_estricta(m.group(3))
+                if (m.lastindex and m.lastindex >= 3 and m.group(3))
+                else ""
+            )
             inicio_ctx = max(0, m.start() - 120)
             ctx = texto[inicio_ctx : m.end() + 80]
 
@@ -909,7 +932,7 @@ def _parsear_playdigital_directo(
             "cuotas_sin_interes": cuotas,
             "vigencia_detalle": beneficio or "Vigente según portal oficial",
             "fuente": "API PlayDigital",
-            "fecha_fin": "2026-12-31",
+            "fecha_fin": extraer_fecha_fin_desde_texto(beneficio),
             "url_fuente": url_fuente,
             "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
             "solo_actualizar_si_no_es_modo": False,
@@ -957,13 +980,8 @@ def _parsear_galicia_directo(
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
 
-        fecha_fin = "2026-12-31"
-        for pt in partes[1:]:
-            m_hasta = re.search(r"hasta\s+(\d{4}-\d{2}-\d{2})", pt, flags=re.I)
-            if m_hasta:
-                fecha_fin = m_hasta.group(1)
-                break
-        if hoy_iso and fecha_fin < hoy_iso:
+        fecha_fin = extraer_fecha_fin_desde_texto(*partes[1:])
+        if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
             continue
 
         segmento = "Eminent" if "eminent" in beneficio.lower() else "Cartera General"
@@ -1029,21 +1047,21 @@ def _parsear_bna_directo(
 
         tope = 0
         dias_raw = ""
-        fecha_fin = "2026-12-31"
+        fecha_fin = ""
         for pt in partes[1:]:
             m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", pt, flags=re.I)
-            m_hasta = re.search(r"hasta\s+(\d{4}-\d{2}-\d{2})", pt, flags=re.I)
+            fecha_pt = extraer_fecha_fin_desde_texto(pt)
             if m_tope:
                 try:
                     tope = int(m_tope.group(1).replace(".", ""))
                 except ValueError:
                     tope = 0
-            elif m_hasta:
-                fecha_fin = m_hasta.group(1)
-            elif "banco nación" not in pt.lower() and not dias_raw:
+            elif fecha_pt:
+                fecha_fin = fecha_pt
+            elif "banco nación" not in pt.lower() and not dias_raw and not re.search(r"\bhasta\b", pt, flags=re.I):
                 dias_raw = pt
 
-        if hoy_iso and fecha_fin < hoy_iso:
+        if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
             continue
 
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
@@ -1112,7 +1130,7 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
             "cuotas_sin_interes": cuotas,
             "vigencia_detalle": beneficio or "Vigente según portal oficial",
             "fuente": "API MODO",
-            "fecha_fin": "2026-12-31",
+            "fecha_fin": extraer_fecha_fin_desde_texto(beneficio),
             "url_fuente": url_fuente,
             "exclusiones_criticas": "Verificar comercios adheridos, topes y vigencias en app MODO",
             "solo_actualizar_si_no_es_modo": False,
@@ -1349,9 +1367,12 @@ Texto extraído:
         if not comercio or len(comercio) < 2 or porcentaje <= 0 or porcentaje > 80:
             continue
 
-        fecha_fin = validar_fecha_iso_estricta(item.get("fecha_fin")) or "2026-12-31"
+        fecha_fin = (
+            validar_fecha_iso_estricta(item.get("fecha_fin"))
+            or extraer_fecha_fin_desde_texto(item.get("vigencia_detalle"))
+        )
         hoy_valido = validar_fecha_iso_estricta(hoy_iso)
-        if hoy_valido and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
+        if hoy_valido and fecha_fin and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
             continue
 
         validas.append({
@@ -1738,7 +1759,10 @@ def ejecutar_actualizacion_turso(
         except Exception as exc:
             error_modo = f"{type(exc).__name__}: {exc}"
 
-        promos_modo_vigentes = [p for p in promos_modo if p.get("fecha_fin", "") >= hoy_iso]
+        promos_modo_vigentes = [
+            p for p in promos_modo
+            if not p.get("fecha_fin") or p.get("fecha_fin", "") >= hoy_iso
+        ]
         prev_modo = (
             conteos_por_fuente.get(normalizar_clave("API Pública MODO"), 0)
             or conteos_por_entidad.get(normalizar_clave("MODO"), 0)
@@ -1865,7 +1889,8 @@ def ejecutar_actualizacion_turso(
                         pm["url_fuente"],
                         existente.get("url_fuente"),
                     )
-                fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or "2099-12-31"
+                fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
+                fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
                 vigencia_detalle_update = elegir_vigencia_detalle_merge(
                     existente.get("vigencia_detalle"),
                     pm["vigencia_detalle"],

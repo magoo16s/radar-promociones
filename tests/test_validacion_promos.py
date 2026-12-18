@@ -79,6 +79,82 @@ class TestValidarFechaIsoEstricta(unittest.TestCase):
                 self.assertEqual(apt.validar_fecha_iso_estricta(invalida), "")
 
 
+class TestExtraerFechaFinDesdeTexto(unittest.TestCase):
+    def test_casos_extraccion_fecha_fin(self):
+        casos = [
+            (("hasta 2026-12-31",), "2026-12-31"),
+            (("vigente hasta 2027-10-31",), "2027-10-31"),
+            (("Promo válida · Vigente hasta 2027-10-31.",), "2027-10-31"),
+            (("hasta 2026-02-30",), ""),
+            (("hasta 12 cuotas sin interés",), ""),
+            (("", None), ""),
+            (("Miércoles", "hasta 2027-03-15", "Banco Nación"), "2027-03-15"),
+        ]
+        for textos, esperado in casos:
+            with self.subTest(textos=textos):
+                self.assertEqual(apt.extraer_fecha_fin_desde_texto(*textos), esperado)
+
+
+class TestRescateFechaFinYSinFechaVencida(unittest.TestCase):
+    def test_caso_id_208_rescata_fecha_y_limpia_vigencia_detalle(self):
+        promo = {
+            "entidad": "Banco Galicia",
+            "comercio": "Coto",
+            "porcentaje": 25,
+            "fecha_fin": "",
+            "vigencia_detalle": "vigente hasta 2027-10-31",
+        }
+        limpia = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-18")
+        self.assertIsNotNone(limpia)
+        assert limpia is not None
+        self.assertEqual(limpia["fecha_fin"], "2027-10-31")
+        self.assertEqual(limpia["vigencia_detalle"], "")
+
+    def test_fecha_fin_vacia_no_se_descarta_en_parsers_ni_filtro(self):
+        galicia = apt._parsear_galicia_directo(
+            "Banco Galicia",
+            "Banco",
+            "https://www.galicia.ar/personas/promociones",
+            "- Coto (Supermercados): 25% OFF | Miércoles",
+            hoy_iso="2026-12-18",
+        )
+        self.assertEqual(len(galicia), 1)
+        self.assertEqual(galicia[0]["fecha_fin"], "")
+
+        bna = apt._parsear_bna_directo(
+            "Banco Nación",
+            "Banco",
+            "https://semananacion.com.ar/semananacion",
+            "- YPF [Combustibles]: 25% de descuento | Tope $15.000 | Viernes | Banco Nación",
+            hoy_iso="2026-12-18",
+        )
+        self.assertEqual(len(bna), 1)
+        self.assertEqual(bna[0]["fecha_fin"], "")
+
+        playdigital = apt._parsear_playdigital_directo(
+            "Banco Macro",
+            "Banco",
+            "https://www.macro.com.ar/beneficios",
+            "- Carrefour: 30% OFF y hasta 12 cuotas sin interés | Tope $20.000",
+        )
+        self.assertEqual(len(playdigital), 1)
+        self.assertEqual(playdigital[0]["fecha_fin"], "")
+
+        modo = apt._parsear_modo_directo(
+            "MODO",
+            "Billetera",
+            "https://www.modo.com.ar/promos",
+            "- Jumbo: 20% de reintegro",
+        )
+        self.assertEqual(len(modo), 1)
+        self.assertEqual(modo[0]["fecha_fin"], "")
+
+        # Filtro de vigencia tipo promos_modo_vigentes no descarta fecha_fin=""
+        hoy_iso = "2026-12-18"
+        filtradas = [p for p in modo if not p.get("fecha_fin") or p.get("fecha_fin", "") >= hoy_iso]
+        self.assertEqual(len(filtradas), 1)
+
+
 class TestNormalizarEstadoAcumulable(unittest.TestCase):
     def test_default_ver_requisitos_para_bancos(self):
         self.assertEqual(apt.normalizar_estado_acumulable(None, "Banco Galicia"), "Ver requisitos")
