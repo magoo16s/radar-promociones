@@ -571,7 +571,7 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
             raw_days = it.get("activeDays") or []
             dias = "Todos los días" if len(raw_days) == 7 else ", ".join(dias_map.get(d, d) for d in raw_days)
             hasta = (it.get("endDate") or "")[:10]
-            nombre = f"{titulo} ({slug})" if titulo and titulo.lower() not in slug.lower() else (titulo or slug)
+            nombre = titulo or slug
             lineas.append(f"- {nombre} [{cats}]: {pct}% de descuento{tope_txt} | {dias} | hasta {hasta} | Banco Nación")
             if len(lineas) >= limit_total:
                 break
