@@ -687,40 +687,63 @@ def _inferir_rubro_modo(comercio: str) -> str:
     return "Otros"
 
 
-def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str) -> List[dict]:
+def _parsear_playdigital_directo(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+) -> List[dict]:
     promos: List[dict] = []
     vistos = set()
     for linea in (texto_web or "").splitlines():
         linea = linea.strip().lstrip("-").strip()
         if ":" not in linea:
             continue
-        comercio, beneficio = [x.strip() for x in linea.split(":", 1)]
+        comercio, resto = [x.strip() for x in linea.split(":", 1)]
+        partes = [p.strip() for p in resto.split("|")]
+        beneficio = partes[0] if partes else ""
+
         m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
         if not m_pct:
             continue
         pct = int(m_pct.group(1))
-        if pct <= 0 or pct > 100:
+        if pct <= 0 or pct > 80:
             continue
+
+        tope = 0
+        for p in partes[1:]:
+            m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", p, flags=re.I)
+            if m_tope:
+                tope = int(m_tope.group(1).replace(".", ""))
+                break
+
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
-        clave = (comercio.lower(), pct)
+
+        comercio_limpio = limpiar_comercio(comercio)
+        clave = (comercio_limpio.lower(), pct, tope)
         if clave in vistos:
             continue
         vistos.add(clave)
+
         promos.append({
             "entidad": entidad,
             "tipo_entidad": tipo_entidad,
-            "segmento": "Billetera Virtual",
-            "rubro": _inferir_rubro_modo(comercio),
-            "comercio": comercio,
-            "dias_semana": "Todos los días",
+            "segmento": "Cartera General",
+            "rubro": _inferir_rubro_modo(comercio_limpio),
+            "comercio": comercio_limpio,
+            "dias_semana": normalizar_dias(beneficio),
             "porcentaje": pct,
-            "tope_reintegro": 0,
+            "tope_reintegro": tope,
             "frecuencia_tope": "Por mes",
-            "medio_pago": "MODO",
+            "medio_pago": "QR MODO / Tarjeta",
             "cuotas_sin_interes": cuotas,
-            "condiciones": beneficio,
+            "vigencia_detalle": beneficio or "Vigente según portal oficial",
+            "fuente": "API PlayDigital",
+            "fecha_fin": "2026-12-31",
             "url_fuente": url_fuente,
+            "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            "solo_actualizar_si_no_es_modo": False,
         })
     return promos
 
@@ -734,6 +757,8 @@ def parsear_promos_con_gemini(
 ):
     if "modo.com.ar" in (url_fuente or ""):
         return _parsear_modo_directo(entidad, tipo_entidad, url_fuente, texto_web)
+    if "macro.com.ar" in (url_fuente or "") or "santander.com.ar" in (url_fuente or ""):
+        return _parsear_playdigital_directo(entidad, tipo_entidad, url_fuente, texto_web)
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
