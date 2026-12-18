@@ -908,6 +908,49 @@ def _parsear_bna_directo(
     return promos
 
 
+def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str) -> List[dict]:
+    promos: List[dict] = []
+    vistos = set()
+    for linea in (texto_web or "").splitlines():
+        linea = linea.strip().lstrip("-").strip()
+        if ":" not in linea:
+            continue
+        comercio, beneficio = [x.strip() for x in linea.split(":", 1)]
+        m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
+        if not m_pct:
+            continue
+        pct = int(m_pct.group(1))
+        if pct <= 0 or pct > 80:
+            continue
+        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
+        cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
+        comercio_limpio = limpiar_comercio(comercio)
+        clave = (comercio_limpio.lower(), pct)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        promos.append({
+            "entidad": entidad,
+            "tipo_entidad": tipo_entidad,
+            "segmento": "Billetera Virtual",
+            "rubro": _inferir_rubro_modo(comercio_limpio),
+            "comercio": comercio_limpio,
+            "dias_semana": "Todos los días",
+            "porcentaje": pct,
+            "tope_reintegro": 0,
+            "frecuencia_tope": "Por mes",
+            "medio_pago": "MODO",
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": beneficio or "Vigente según portal oficial",
+            "fuente": "API MODO",
+            "fecha_fin": "2026-12-31",
+            "url_fuente": url_fuente,
+            "exclusiones_criticas": "Verificar comercios adheridos, topes y vigencias en app MODO",
+            "solo_actualizar_si_no_es_modo": False,
+        })
+    return promos
+
+
 def parsear_promos_con_gemini(
     entidad: str,
     tipo_entidad: str,
