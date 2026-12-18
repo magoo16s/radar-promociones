@@ -623,9 +623,9 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "galicia.ar" in url:
             return _consultar_galicia_api(url)
         if "macro.com.ar" in url:
-            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=25)
+            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=60)
         if "santander.com.ar" in url:
-            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=25)
+            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=60)
         if "modo.com.ar" in url:
             return _consultar_modo_api(limit_total=50)
         if "semananacion.com.ar" in url:
@@ -817,7 +817,7 @@ Campos de cada objeto:
 - "fecha_fin": string en formato YYYY-MM-DD (o "" si no figura)
 
 Texto extraído:
-{texto_web[:5500]}"""
+{texto_web[:12000]}"""
 
     import time
     data = None
