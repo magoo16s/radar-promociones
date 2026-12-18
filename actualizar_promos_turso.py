@@ -1734,7 +1734,7 @@ def ejecutar_actualizacion_turso(
                 claves_insertadas.add(clave_ins)
 
                 es_modo = pm.get("entidad", "").upper() == "MODO"
-                estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Condicional"
+                estado_acum = "Acumulable · Con bancos adheridos" if es_modo else "Ver requisitos"
                 detalle_acum = (
                     "Acumula con promociones bancarias vigentes pagando con QR MODO"
                     if es_modo
