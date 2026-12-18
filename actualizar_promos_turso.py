@@ -1234,6 +1234,32 @@ def parsear_promos_con_gemini(
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
+def _rescatar_objetos_json_truncados(raw: str) -> List[dict]:
+    """Extrae únicamente objetos JSON completos cerrados antes de un corte usando raw_decode."""
+    if not raw:
+        return []
+    inicio = raw.find("[")
+    if inicio < 0:
+        return []
+    decoder = json.JSONDecoder()
+    objetos: List[dict] = []
+    pos = inicio + 1
+    n = len(raw)
+    while pos < n:
+        while pos < n and raw[pos] in " \t\r\n,":
+            pos += 1
+        if pos >= n or raw[pos] == "]":
+            break
+        try:
+            obj, fin = decoder.raw_decode(raw, pos)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            objetos.append(obj)
+        pos = fin
+    return objetos
+
+
 def _llamar_claude_fallback(prompt: str, entidad: str):
     """Respaldo usando la API de Claude (sin librerías extra) cuando Gemini falla."""
     api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
@@ -1244,12 +1270,27 @@ def _llamar_claude_fallback(prompt: str, entidad: str):
     import urllib.error
 
     model_name = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
+    max_tokens = 8192
+    raw_max_tokens = os.getenv("ANTHROPIC_MAX_TOKENS", "").strip()
+    if raw_max_tokens:
+        try:
+            parsed_max_tokens = int(raw_max_tokens)
+            if parsed_max_tokens >= 1024:
+                max_tokens = parsed_max_tokens
+        except ValueError:
+            pass
+
+    prompt_claude = (
+        f"{prompt.rstrip()}\n"
+        "Formato obligatorio: devolvé el JSON minificado en una sola línea, "
+        "sin indentación ni saltos de línea innecesarios."
+    )
     url = "https://api.anthropic.com/v1/messages"
     payload = {
         "model": model_name,
-        "max_tokens": 4096,
+        "max_tokens": max_tokens,
         "temperature": 0.1,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [{"role": "user", "content": prompt_claude}],
     }
     headers = {
         "Content-Type": "application/json",
@@ -1264,14 +1305,35 @@ def _llamar_claude_fallback(prompt: str, entidad: str):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=90) as resp:
             body = json.loads(resp.read().decode("utf-8"))
+            stop_reason = body.get("stop_reason")
             bloques = body.get("content", [])
             raw = "".join(b.get("text", "") for b in bloques if b.get("type") == "text")
             raw = raw.strip().replace("```json", "").replace("```", "").strip()
             if not raw:
                 return None
-            data = json.loads(raw)
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                print(
+                    f"[WARN] Claude JSONDecodeError para {entidad}: {exc} | "
+                    f"stop_reason={stop_reason} | len={len(raw)} | tail={repr(raw[-120:])}"
+                )
+                if stop_reason == "max_tokens":
+                    rescatadas = _rescatar_objetos_json_truncados(raw)
+                    if rescatadas:
+                        print(
+                            f"[WARN] Claude truncó respuesta (stop_reason=max_tokens) para {entidad}; "
+                            f"rescatadas {len(rescatadas)} promos completas."
+                        )
+                        return rescatadas
+                return None
+            if stop_reason == "max_tokens":
+                print(
+                    f"[WARN] Claude alcanzó stop_reason=max_tokens para {entidad} "
+                    f"(JSON válido, {len(data) if isinstance(data, list) else 0} items)."
+                )
             return data if isinstance(data, list) else None
     except urllib.error.HTTPError as e:
         detalle = e.read().decode("utf-8", errors="ignore")

@@ -1,8 +1,11 @@
 """Tests unitarios con unittest para validaciones y guardrails de actualizar_promos_turso."""
 
+import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -286,6 +289,91 @@ class TestPrepararPromoParaGuardado(unittest.TestCase):
         self.assertIsNone(apt.preparar_promo_para_guardado({"entidad": "", "comercio": "Coto", "porcentaje": 20}))
         self.assertIsNone(apt.preparar_promo_para_guardado({"entidad": "BBVA", "comercio": "", "porcentaje": 20}))
         self.assertIsNone(apt.preparar_promo_para_guardado(None))
+
+
+class TestLlamarClaudeFallback(unittest.TestCase):
+    @staticmethod
+    def _mock_urlopen_body(body_dict: dict):
+        resp = MagicMock()
+        resp.read.return_value = json.dumps(body_dict).encode("utf-8")
+        cm = MagicMock()
+        cm.__enter__.return_value = resp
+        cm.__exit__.return_value = False
+        return cm
+
+    def test_json_valido_default_y_env_max_tokens_y_timeout_90(self):
+        body = {
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": '[{"comercio":"Coto","porcentaje":25}]'}],
+        }
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fake-key"}, clear=False):
+            os.environ.pop("ANTHROPIC_MAX_TOKENS", None)
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_body(body)) as mock_open:
+                res = apt._llamar_claude_fallback("Prompt base", "Banco Ciudad")
+
+        self.assertEqual(res, [{"comercio": "Coto", "porcentaje": 25}])
+        req_arg, kwargs = mock_open.call_args.args[0], mock_open.call_args.kwargs
+        self.assertEqual(kwargs.get("timeout"), 90)
+        sent = json.loads(req_arg.data.decode("utf-8"))
+        self.assertEqual(sent["max_tokens"], 8192)
+        self.assertIn("una sola línea", sent["messages"][0]["content"].lower())
+
+        with patch.dict(
+            os.environ,
+            {"ANTHROPIC_API_KEY": "fake-key", "ANTHROPIC_MAX_TOKENS": "6144"},
+            clear=False,
+        ):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_body(body)) as mock_open_env:
+                res_env = apt._llamar_claude_fallback("Prompt base", "Banco Ciudad")
+        self.assertEqual(res_env, [{"comercio": "Coto", "porcentaje": 25}])
+        sent_env = json.loads(mock_open_env.call_args.args[0].data.decode("utf-8"))
+        self.assertEqual(sent_env["max_tokens"], 6144)
+
+        for invalido in ("500", "no-entero"):
+            with self.subTest(invalido=invalido):
+                with patch.dict(
+                    os.environ,
+                    {"ANTHROPIC_API_KEY": "fake-key", "ANTHROPIC_MAX_TOKENS": invalido},
+                    clear=False,
+                ):
+                    with patch("urllib.request.urlopen", return_value=self._mock_urlopen_body(body)) as mock_inv:
+                        apt._llamar_claude_fallback("Prompt base", "Banco Ciudad")
+                sent_inv = json.loads(mock_inv.call_args.args[0].data.decode("utf-8"))
+                self.assertEqual(sent_inv["max_tokens"], 8192)
+
+    def test_respuesta_truncada_max_tokens_rescata_objetos_completos(self):
+        raw_truncado = (
+            '[{"comercio":"Coto","porcentaje":25,"tope_reintegro":10000},'
+            '{"comercio":"Farmacity","porcentaje":20,"tope_reintegro":8000},'
+            '{"comercio":"Carrefour","porcentaje":30,"vigencia_detalle":"Válido solo con Buepp y tarje'
+        )
+        body = {
+            "stop_reason": "max_tokens",
+            "content": [{"type": "text", "text": raw_truncado}],
+        }
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fake-key"}, clear=False):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_body(body)):
+                res = apt._llamar_claude_fallback("Prompt Banco Ciudad", "Banco Ciudad")
+
+        self.assertEqual(
+            res,
+            [
+                {"comercio": "Coto", "porcentaje": 25, "tope_reintegro": 10000},
+                {"comercio": "Farmacity", "porcentaje": 20, "tope_reintegro": 8000},
+            ],
+        )
+
+    def test_json_decode_error_con_end_turn_no_rescata_y_devuelve_none(self):
+        raw_roto = '[{"comercio":"Coto","porcentaje":25},{"comercio":"YPF","porcentaje":'
+        body = {
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": raw_roto}],
+        }
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "fake-key"}, clear=False):
+            with patch("urllib.request.urlopen", return_value=self._mock_urlopen_body(body)):
+                res = apt._llamar_claude_fallback("Prompt Banco Ciudad", "Banco Ciudad")
+
+        self.assertIsNone(res)
 
 
 if __name__ == "__main__":
