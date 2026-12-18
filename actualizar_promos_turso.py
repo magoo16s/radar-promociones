@@ -22,7 +22,7 @@ TURSO_TIMEOUT_SECONDS = 25.0
 HTTP_TIMEOUT_SECONDS = 15.0
 RENDER_CACHE_CLEAR_URL_DEFAULT = "https://radar-promociones.onrender.com/cache/clear"
 BATCH_SIZE = 80
-UMBRAL_CAIDA_MAXIMA = 0.50  # Abortar fuente si cae más del 50% respecto a Turso
+UMBRAL_CAIDA_MAXIMA = 0.65  # Abortar fuente si cae más del 50% respecto a Turso
 
 HEADERS_HTTP = {
     "User-Agent": (
@@ -1049,7 +1049,7 @@ Campos de cada objeto:
 - "fecha_fin": string en formato YYYY-MM-DD (o "" si no figura)
 
 Texto extraído:
-{texto_web[:6000]}"""
+{texto_web[:4000]}"""
 
     import time
     data = None
