@@ -1,5 +1,5 @@
-const SHELL_CACHE = "radar-promos-shell-v6";
-const API_CACHE = "radar-promos-api-v6";
+const SHELL_CACHE = "radar-promos-shell-v7";
+const API_CACHE = "radar-promos-api-v7";
 const STATIC_SHELL = [
   "/",
   "/manifest.json",
