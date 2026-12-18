@@ -635,6 +635,10 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}", ""
+        if "macro.com.ar" in url:
+            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=60)
+        if "santander.com.ar" in url:
+            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Santander", limit=60)
 
         raw = resp.text
         promos_detectadas = len(
