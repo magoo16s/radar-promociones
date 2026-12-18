@@ -746,7 +746,7 @@ def _llamar_claude_fallback(prompt: str, entidad: str):
     import urllib.request
     import urllib.error
 
-    model_name = os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-20241022").strip()
+    model_name = os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
     url = "https://api.anthropic.com/v1/messages"
     payload = {
         "model": model_name,
@@ -817,7 +817,7 @@ Campos de cada objeto:
 - "fecha_fin": string en formato YYYY-MM-DD (o "" si no figura)
 
 Texto extraído:
-{texto_web[:12000]}"""
+{texto_web[:6000]}"""
 
     import time
     data = None
