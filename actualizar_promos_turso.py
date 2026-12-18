@@ -1,6 +1,7 @@
 import argparse
 import base64
 import calendar
+import html
 import json
 import os
 import re
@@ -808,6 +809,245 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
         return False, f"API Galicia error ({type(exc).__name__})", ""
 
 
+def _limpiar_html_legales(raw_html: Any, max_chars: int = 1500) -> str:
+    """Elimina tags/estilos HTML y decodifica entidades para dejar texto plano compacto."""
+    s = str(raw_html or "")
+    if not s.strip():
+        return ""
+    s = re.sub(r"<(style|script|noscript)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = html.unescape(s)
+    s = " ".join(s.split()).strip()
+    return s[:max_chars] if max_chars > 0 else s
+
+
+def _consultar_ciudad_api(limit_total: int = 80) -> Tuple[bool, str, str]:
+    """Consulta la API REST pública de Banco Ciudad (inicialización, búsqueda balanceada y detalle)."""
+    base_url = "https://www.bancociudad.com.ar/beneficios_rest/beneficios"
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": HEADERS_HTTP["User-Agent"],
+        "Accept": "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        "Referer": "https://www.bancociudad.com.ar/beneficios/",
+    })
+
+    try:
+        r_init = session.post(f"{base_url}/inicializacion", json={"data": {}, "header": {}}, timeout=15)
+        if not r_init.ok:
+            return False, f"API Banco Ciudad inicializacion HTTP {r_init.status_code}", ""
+        ret_init = (r_init.json() or {}).get("retorno")
+        if not isinstance(ret_init, dict):
+            return False, "API Banco Ciudad inicializacion inválida", ""
+
+        rpc = ret_init.get("rubros_por_cliente") or []
+        persona_rubros = []
+        if isinstance(rpc, list):
+            for entry in rpc:
+                if isinstance(entry, dict) and str(entry.get("tipo_cliente") or "").upper() == "PERSONA":
+                    persona_rubros = entry.get("rubros") or []
+                    break
+        elif isinstance(rpc, dict):
+            persona_rubros = rpc.get("PERSONA") or rpc.get("persona") or []
+
+        mapa_rubros: Dict[int, str] = {}
+        for rub in persona_rubros:
+            if isinstance(rub, dict) and rub.get("id") is not None:
+                try:
+                    mapa_rubros[int(rub["id"])] = str(rub.get("nombre") or "").strip()
+                except (TypeError, ValueError):
+                    continue
+
+        ids_sin_vecinos = [rid for rid in mapa_rubros if rid != 1170]
+        if not ids_sin_vecinos:
+            return False, "API Banco Ciudad sin rubros PERSONA", ""
+
+        r_busq = session.post(
+            f"{base_url}/busqueda",
+            json={
+                "data": {
+                    "rubros": ids_sin_vecinos,
+                    "tamano_pagina": 300,
+                    "numero_pagina": 1,
+                    "destacado": False,
+                    "ordenamiento": "popularidad",
+                    "tipo_cliente": "persona",
+                    "medios_de_pago": [0],
+                    "categoria_shoppings": False,
+                    "comercio": "",
+                    "dias": "",
+                    "distancia": 0,
+                    "limite_descuento": 0,
+                    "latitud": None,
+                    "longitud": None,
+                },
+                "header": {},
+            },
+            timeout=15,
+        )
+        if not r_busq.ok:
+            return False, f"API Banco Ciudad busqueda HTTP {r_busq.status_code}", ""
+        ret_busq = (r_busq.json() or {}).get("retorno")
+        bens = (ret_busq.get("beneficios") or []) if isinstance(ret_busq, dict) else []
+        if not isinstance(bens, list) or not bens:
+            return False, "API Banco Ciudad busqueda sin beneficios", ""
+
+        filtrados: List[dict] = []
+        ids_vistos = set()
+        for b in bens:
+            if not isinstance(b, dict):
+                continue
+            bid = b.get("id")
+            if bid in ids_vistos:
+                continue
+            desc = float(b.get("descuento") or 0)
+            cuotas = int(b.get("cuotas") or 0)
+            dos_por_uno = str(b.get("promoDosPorUno") or "").strip().upper() == "S"
+            if desc <= 0 and cuotas <= 0 and not dos_por_uno:
+                continue
+            ids_vistos.add(bid)
+            filtrados.append(b)
+
+        if not filtrados:
+            return False, "API Banco Ciudad sin beneficios con descuento/cuotas", ""
+
+        topes_rubro = {14: 8, 1171: 18}
+        rubros_prioritarios = [10, 12, 1193, 1157, 1189, 40, 1196, 1188, 1180, 7, 1166, 1168, 6, 2, 4, 11, 1156, 1197, 1]
+        por_rubro: Dict[int, List[dict]] = {}
+        for b in filtrados:
+            rid = int(b.get("rubroId") or 0)
+            por_rubro.setdefault(rid, []).append(b)
+        for lista in por_rubro.values():
+            lista.sort(key=lambda x: int(x.get("visitas") or 0), reverse=True)
+
+        orden_rubros = [rid for rid in rubros_prioritarios if rid in por_rubro]
+        orden_rubros.extend(
+            rid
+            for rid in sorted(
+                por_rubro.keys(),
+                key=lambda r: int(por_rubro[r][0].get("visitas") or 0),
+                reverse=True,
+            )
+            if rid not in orden_rubros
+        )
+
+        seleccionadas: List[dict] = []
+        sel_ids = set()
+        conteo_rubro: Dict[int, int] = {}
+
+        # Ronda 1: asegurar representación de los top de cada rubro con beneficios
+        for rid in orden_rubros:
+            if len(seleccionadas) >= limit_total:
+                break
+            cupo_ronda = min(3, topes_rubro.get(rid, 3))
+            for item in por_rubro[rid][:cupo_ronda]:
+                if len(seleccionadas) >= limit_total:
+                    break
+                if conteo_rubro.get(rid, 0) >= topes_rubro.get(rid, limit_total):
+                    break
+                if item.get("id") in sel_ids:
+                    continue
+                sel_ids.add(item.get("id"))
+                seleccionadas.append(item)
+                conteo_rubro[rid] = conteo_rubro.get(rid, 0) + 1
+
+        # Ronda 2: completar hasta limit_total por visitas desc respetando topes por rubro
+        restantes = sorted(
+            (b for b in filtrados if b.get("id") not in sel_ids),
+            key=lambda x: int(x.get("visitas") or 0),
+            reverse=True,
+        )
+        for item in restantes:
+            if len(seleccionadas) >= limit_total:
+                break
+            rid = int(item.get("rubroId") or 0)
+            if conteo_rubro.get(rid, 0) >= topes_rubro.get(rid, limit_total):
+                continue
+            sel_ids.add(item.get("id"))
+            seleccionadas.append(item)
+            conteo_rubro[rid] = conteo_rubro.get(rid, 0) + 1
+
+        det_ok = 0
+        payload_items: List[dict] = []
+        for item in seleccionadas:
+            bid = item.get("id")
+            rid = int(item.get("rubroId") or 0)
+            registro = {
+                "id": bid,
+                "rubroId": rid,
+                "nombreRubro": mapa_rubros.get(rid, ""),
+                "comercio_nombre": item.get("comercio_nombre") or "",
+                "descuento": item.get("descuento"),
+                "cuotas": item.get("cuotas"),
+                "sin_tope": bool(item.get("sin_tope")),
+                "promoDosPorUno": item.get("promoDosPorUno"),
+                "dias": item.get("dias") or "",
+                "medios_pago": [
+                    str(mp.get("nombre") or "").strip()
+                    for mp in (item.get("medios_pago") or [])
+                    if isinstance(mp, dict) and mp.get("nombre")
+                ],
+                "resumen": str(item.get("resumen") or "").strip(),
+                "visitas": int(item.get("visitas") or 0),
+                "fechaDesde": "",
+                "fechaHasta": "",
+                "legales": "",
+            }
+
+            det_ben = None
+            if bid is not None:
+                for intento in range(2):
+                    try:
+                        r_det = session.post(
+                            f"{base_url}/{bid}",
+                            json={"data": {"latitud": None, "longitud": None}, "header": {}},
+                            timeout=15,
+                        )
+                        if r_det.ok:
+                            ret_det = (r_det.json() or {}).get("retorno") or {}
+                            if isinstance(ret_det, dict) and isinstance(ret_det.get("beneficio"), dict):
+                                det_ben = ret_det["beneficio"]
+                                break
+                    except Exception:
+                        if intento == 0:
+                            time.sleep(0.25)
+
+            if det_ben:
+                det_ok += 1
+                registro["fechaDesde"] = str(det_ben.get("fechaDesde") or "").strip()
+                registro["fechaHasta"] = str(det_ben.get("fechaHasta") or "").strip()
+                if det_ben.get("nombreRubro"):
+                    registro["nombreRubro"] = str(det_ben.get("nombreRubro") or "").strip()
+                if det_ben.get("descuento") is not None:
+                    registro["descuento"] = det_ben.get("descuento")
+                if det_ben.get("cuotas") is not None:
+                    registro["cuotas"] = det_ben.get("cuotas")
+                if det_ben.get("sin_tope") is not None:
+                    registro["sin_tope"] = bool(det_ben.get("sin_tope"))
+                if det_ben.get("dias"):
+                    registro["dias"] = str(det_ben.get("dias") or "").strip()
+                if isinstance(det_ben.get("medios_pago"), list) and det_ben.get("medios_pago"):
+                    registro["medios_pago"] = [
+                        str(mp.get("nombre") or "").strip()
+                        for mp in det_ben["medios_pago"]
+                        if isinstance(mp, dict) and mp.get("nombre")
+                    ]
+                if det_ben.get("resumen"):
+                    registro["resumen"] = str(det_ben.get("resumen") or "").strip()
+                registro["legales"] = _limpiar_html_legales(det_ben.get("legales"), max_chars=1500)
+
+            payload_items.append(registro)
+
+        payload = {"beneficios": payload_items}
+        return (
+            True,
+            f"API Banco Ciudad · {len(seleccionadas)}/{len(bens)} promos (det={det_ok})",
+            json.dumps(payload, ensure_ascii=False),
+        )
+    except Exception as exc:
+        return False, f"API Banco Ciudad error ({type(exc).__name__})", ""
+
+
 def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
     """Consulta un portal oficial, cuenta señales y extrae texto relevante para análisis."""
     url = feed["url"]
@@ -823,7 +1063,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "semananacion.com.ar" in url:
             return _consultar_bna_api(limit_total=50)
         if "bancociudad.com.ar" in url:
-            return _consultar_playwright(url)
+            return _consultar_ciudad_api(limit_total=80)
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}", ""
@@ -1216,6 +1456,255 @@ def _reclasificar_otros_con_claude(promos: List[dict]) -> List[dict]:
     return promos
 
 
+_DIAS_CIUDAD_POS = (
+    ("L", "Lunes"),
+    ("M", "Martes"),
+    ("M", "Miércoles"),
+    ("J", "Jueves"),
+    ("V", "Viernes"),
+    ("S", "Sábado"),
+    ("D", "Domingo"),
+)
+
+_MAPA_RUBROS_CIUDAD = {
+    "supermercados": "Supermercados",
+    "combustible": "Combustibles",
+    "combustibles": "Combustibles",
+    "farmacias": "Farmacias y Perfumerías",
+    "perfumerias": "Farmacias y Perfumerías",
+    "cuidado personal": "Farmacias y Perfumerías",
+    "gastronomia": "Gastronomía",
+    "comercios gastronomicos": "Gastronomía",
+    "moda y accesorios": "Indumentaria y Shoppings",
+    "electro": "Electro y Tecnología",
+    "gaming": "Electro y Tecnología",
+    "hogar y decoracion": "Hogar y Construcción",
+    "entretenimiento": "Cines, Librerías y Ocio",
+    "librerias y jugueterias": "Cines, Librerías y Ocio",
+    "bicicleterias": "Deportes y Calzado",
+}
+
+
+def _decodificar_dias_ciudad(mascara: Any) -> str:
+    """Decodifica la máscara fija de 7 posiciones LMMJVSD; devuelve '' si falta o es inválida."""
+    s = str(mascara or "").strip().upper()
+    if len(s) != 7:
+        return ""
+    activos: List[str] = []
+    for idx, (letra_esperada, nombre_dia) in enumerate(_DIAS_CIUDAD_POS):
+        ch = s[idx]
+        if ch == letra_esperada:
+            activos.append(nombre_dia)
+        elif ch != "-":
+            return ""
+    if not activos:
+        return ""
+    if len(activos) == 7:
+        return "Todos los días"
+    return ", ".join(activos)
+
+
+def _parsear_fecha_ciudad_art(valor: Any) -> str:
+    """Convierte ISO UTC/offset de Banco Ciudad a fecha YYYY-MM-DD en ART (UTC-3), o '' si inválida."""
+    s = str(valor or "").strip()
+    if not s:
+        return ""
+    valida_simple = validar_fecha_iso_estricta(s)
+    if valida_simple:
+        return valida_simple
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(TZ_AR)
+        return dt.strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+def _extraer_tope_ciudad(legales: str, resumen: str = "") -> Tuple[int, str]:
+    """Extrae monto de tope numérico y frecuencia de forma conservadora desde legales/resumen."""
+    for fuente_txt in (legales, resumen):
+        txt = _limpiar_html_legales(fuente_txt, max_chars=0)
+        if not txt:
+            continue
+        m = re.search(
+            r"tope(?:\s+m[aá]ximo)?(?:\s+de\s+(?:reintegro|devoluci[oó]n|descuento|ahorro))?"
+            r"(?:[^.$\n]{0,60}?)\$\s*([\d.]+)",
+            txt,
+            flags=re.IGNORECASE,
+        )
+        if not m:
+            continue
+        num_str = m.group(1).replace(".", "")
+        if not num_str.isdigit():
+            continue
+        val = int(num_str)
+        if not (100 <= val <= 5_000_000):
+            continue
+        ventana = txt[max(0, m.start() - 25) : min(len(txt), m.end() + 45)].lower()
+        if "semanal" in ventana or "por semana" in ventana:
+            freq = "Por semana"
+        elif "por transacci" in ventana or "por compra" in ventana:
+            freq = "Por transacción"
+        elif "diario" in ventana or "por día" in ventana or "por dia" in ventana:
+            freq = "Por día"
+        else:
+            freq = "Por mes"
+        return val, freq
+    return 0, ""
+
+
+def _mapear_rubro_ciudad(nombre_rubro: str, comercio: str, resumen: str) -> str:
+    clave = normalizar_clave(nombre_rubro)
+    if clave in _MAPA_RUBROS_CIUDAD:
+        return _MAPA_RUBROS_CIUDAD[clave]
+    inferido = _inferir_rubro_modo(f"{comercio} {resumen}")
+    if inferido != "Otros":
+        return inferido
+    return normalizar_rubro(nombre_rubro)
+
+
+def _formatear_medios_pago_ciudad(medios_raw: Any) -> str:
+    if isinstance(medios_raw, str):
+        return medios_raw.strip() or "Tarjeta / Buepp / App Ciudad"
+    nombres: List[str] = []
+    if isinstance(medios_raw, list):
+        for mp in medios_raw:
+            nom = mp.get("nombre") if isinstance(mp, dict) else mp
+            limpio = " ".join(str(nom or "").split()).strip()
+            if not limpio:
+                continue
+            bonito = limpio.title() if limpio.isupper() else limpio
+            if bonito not in nombres:
+                nombres.append(bonito)
+    return ", ".join(nombres) if nombres else "Tarjeta / Buepp / App Ciudad"
+
+
+def _parsear_ciudad_directo(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+    hoy_iso: str = "",
+) -> List[dict]:
+    """Parsea el JSON estructurado devuelto por _consultar_ciudad_api al esquema estándar de promos."""
+    if not texto_web or not str(texto_web).strip():
+        return []
+    try:
+        parsed = json.loads(texto_web)
+    except json.JSONDecodeError:
+        return []
+
+    if isinstance(parsed, dict):
+        items = parsed.get("beneficios") or []
+    elif isinstance(parsed, list):
+        items = parsed
+    else:
+        return []
+
+    hoy_valido = validar_fecha_iso_estricta(hoy_iso)
+    url_oficial = "https://www.bancociudad.com.ar/beneficios/"
+    if url_fuente and "bancociudad.com.ar" in url_fuente:
+        url_oficial = url_fuente.strip()
+
+    promos: List[dict] = []
+    claves_comercio_dia = set()
+    ids_vistos = set()
+
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        bid = it.get("id")
+        if bid is not None:
+            if bid in ids_vistos:
+                continue
+            ids_vistos.add(bid)
+
+        raw_comercio = str(it.get("comercio_nombre") or it.get("comercio") or "").strip()
+        raw_comercio = re.sub(r"\.\s*$", "", raw_comercio).strip()
+        if not raw_comercio:
+            continue
+        comercio_limpio = limpiar_comercio(raw_comercio)
+
+        try:
+            pct = max(0, int(round(float(it.get("descuento") or 0))))
+            cuotas = max(0, int(round(float(it.get("cuotas") or 0))))
+        except (TypeError, ValueError):
+            continue
+        dos_por_uno = str(it.get("promoDosPorUno") or "").strip().upper() == "S"
+        if pct <= 0 and cuotas <= 0 and not dos_por_uno:
+            continue
+        if pct > 100:
+            continue
+
+        fecha_inicio = _parsear_fecha_ciudad_art(it.get("fechaDesde"))
+        fecha_fin = _parsear_fecha_ciudad_art(it.get("fechaHasta"))
+        if hoy_valido and fecha_fin and date.fromisoformat(fecha_fin) < date.fromisoformat(hoy_valido):
+            continue
+
+        dias_semana = _decodificar_dias_ciudad(it.get("dias"))
+        resumen = " ".join(str(it.get("resumen") or "").split()).strip()
+        legales = _limpiar_html_legales(it.get("legales"), max_chars=1500)
+        resumen_norm = normalizar_clave(resumen)
+
+        if any(kw in resumen_norm for kw in ("haberes", "jubilados", "plan sueldo")):
+            segmento = "Plan Sueldo / Jubilados"
+        else:
+            segmento = "Cartera General"
+
+        # Evitar colisión en upsert cuando coexisten dos promos con nombre genérico (ej. Combustible 10% y 20%)
+        clave_cd = (normalizar_clave(comercio_limpio), dias_semana)
+        if clave_cd in claves_comercio_dia or (
+            normalizar_clave(comercio_limpio) == "combustible" and segmento != "Cartera General"
+        ):
+            if segmento != "Cartera General":
+                comercio_limpio = f"{comercio_limpio} (Haberes y Jubilados)"
+            elif pct > 0:
+                comercio_limpio = f"{comercio_limpio} ({pct}%)"
+            elif cuotas > 0:
+                comercio_limpio = f"{comercio_limpio} ({cuotas} cuotas)"
+        claves_comercio_dia.add((normalizar_clave(comercio_limpio), dias_semana))
+
+        sin_tope = bool(it.get("sin_tope"))
+        if sin_tope:
+            tope_reintegro = 0
+            frecuencia_tope = "Sin tope"
+        else:
+            tope_reintegro, frecuencia_tope = _extraer_tope_ciudad(legales, resumen)
+
+        nombre_rubro = str(it.get("nombreRubro") or "").strip()
+        rubro = _mapear_rubro_ciudad(nombre_rubro, comercio_limpio, resumen)
+        medio_pago = _formatear_medios_pago_ciudad(it.get("medios_pago"))
+        vigencia_detalle = normalizar_vigencia_detalle(resumen[:280], fecha_fin)
+        exclusiones = (
+            legales[:280]
+            if legales
+            else "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
+        )
+
+        promos.append({
+            "entidad": entidad,
+            "tipo_entidad": tipo_entidad,
+            "segmento": segmento,
+            "rubro": rubro,
+            "comercio": comercio_limpio,
+            "dias_semana": dias_semana,
+            "porcentaje": pct,
+            "tope_reintegro": tope_reintegro,
+            "frecuencia_tope": frecuencia_tope,
+            "medio_pago": medio_pago,
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": vigencia_detalle,
+            "fuente": "API Banco Ciudad",
+            "fecha_inicio": fecha_inicio,
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_oficial,
+            "exclusiones_criticas": exclusiones,
+            "solo_actualizar_si_no_es_modo": False,
+        })
+    return promos
+
+
 def parsear_promos_con_gemini(
     entidad: str,
     tipo_entidad: str,
@@ -1231,6 +1720,8 @@ def parsear_promos_con_gemini(
         return _parsear_galicia_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     if "semananacion.com.ar" in (url_fuente or ""):
         return _parsear_bna_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
+    if "bancociudad.com.ar" in (url_fuente or ""):
+        return _parsear_ciudad_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 

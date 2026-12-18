@@ -376,5 +376,147 @@ class TestLlamarClaudeFallback(unittest.TestCase):
         self.assertIsNone(res)
 
 
+class TestParsearCiudadDirecto(unittest.TestCase):
+    URL_CIUDAD = "https://www.bancociudad.com.ar/beneficios/"
+
+    def test_mascara_dias_ciudad(self):
+        casos = [
+            ("L----SD", "Lunes, Sábado, Domingo"),
+            ("---J---", "Jueves"),
+            ("------D", "Domingo"),
+            ("LMMJVSD", "Todos los días"),
+            ("", ""),
+            ("-------", ""),
+            ("INVALID", ""),
+        ]
+        for mascara, esperado in casos:
+            with self.subTest(mascara=mascara):
+                self.assertEqual(apt._decodificar_dias_ciudad(mascara), esperado)
+
+    def test_rouge_16057_cuotas_sin_tope_y_fechas_art(self):
+        payload = {
+            "beneficios": [
+                {
+                    "id": 16057,
+                    "nombreRubro": "Navidad",
+                    "comercio_nombre": "Rouge",
+                    "descuento": 30,
+                    "cuotas": 12,
+                    "sin_tope": True,
+                    "dias": "L----SD",
+                    "medios_pago": [{"nombre": "VISA"}, {"nombre": "MASTERCARD"}, {"nombre": "BUEPP"}],
+                    "resumen": "Especial Navidad -30% SIN TOPE y hasta 10 cuotas sin interés en perfumerías Rouge.",
+                    "fechaDesde": "2026-12-19T03:00:00.000+00:00",
+                    "fechaHasta": "2026-12-21T03:00:00.000+00:00",
+                    "legales": "<p>Promoción válida en perfumerías Rouge.</p>",
+                }
+            ]
+        }
+        promos = apt._parsear_ciudad_directo(
+            "Banco Ciudad", "Banco", self.URL_CIUDAD, json.dumps(payload), hoy_iso="2026-12-18"
+        )
+        self.assertEqual(len(promos), 1)
+        p = promos[0]
+        self.assertEqual(p["comercio"], "Rouge")
+        self.assertEqual(p["porcentaje"], 30)
+        self.assertEqual(p["cuotas_sin_interes"], 12)
+        self.assertEqual(p["tope_reintegro"], 0)
+        self.assertEqual(p["frecuencia_tope"], "Sin tope")
+        self.assertEqual(p["dias_semana"], "Lunes, Sábado, Domingo")
+        self.assertEqual(p["fecha_inicio"], "2026-12-19")
+        self.assertEqual(p["fecha_fin"], "2026-12-21")
+        self.assertEqual(p["rubro"], "Farmacias y Perfumerías")
+        self.assertEqual(p["url_fuente"], self.URL_CIUDAD)
+
+    def test_promo_vencida_se_omite(self):
+        payload = {
+            "beneficios": [
+                {
+                    "id": 999,
+                    "nombreRubro": "Supermercados",
+                    "comercio_nombre": "Coto",
+                    "descuento": 20,
+                    "cuotas": 0,
+                    "sin_tope": False,
+                    "dias": "L------",
+                    "fechaDesde": "2026-11-01T03:00:00.000+00:00",
+                    "fechaHasta": "2026-12-01T03:00:00.000+00:00",
+                    "legales": "Tope de reintegro de $10.000 mensual.",
+                }
+            ]
+        }
+        promos = apt._parsear_ciudad_directo(
+            "Banco Ciudad", "Banco", self.URL_CIUDAD, json.dumps(payload), hoy_iso="2026-12-18"
+        )
+        self.assertEqual(promos, [])
+
+    def test_promo_sin_fecha_hasta_deja_fecha_fin_vacia(self):
+        payload = {
+            "beneficios": [
+                {
+                    "id": 1001,
+                    "nombreRubro": "Electro",
+                    "comercio_nombre": "Frávega",
+                    "descuento": 15,
+                    "cuotas": 6,
+                    "sin_tope": False,
+                    "dias": "---J---",
+                    "fechaDesde": "",
+                    "fechaHasta": "",
+                    "legales": "",
+                }
+            ]
+        }
+        promos = apt._parsear_ciudad_directo(
+            "Banco Ciudad", "Banco", self.URL_CIUDAD, json.dumps(payload), hoy_iso="2026-12-18"
+        )
+        self.assertEqual(len(promos), 1)
+        self.assertEqual(promos[0]["fecha_fin"], "")
+        self.assertNotIn(promos[0]["fecha_fin"], ("2026-12-31", "2099-12-31"))
+
+    def test_extraccion_tope_desde_legales_y_diferenciacion_combustible(self):
+        payload = {
+            "beneficios": [
+                {
+                    "id": 15787,
+                    "nombreRubro": "Combustible",
+                    "comercio_nombre": "Combustible.",
+                    "descuento": 10,
+                    "cuotas": 0,
+                    "sin_tope": False,
+                    "dias": "------D",
+                    "resumen": "10% en estaciones YPF, SHELL y AXION los domingos.",
+                    "fechaDesde": "2026-07-01T03:00:00.000+00:00",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                    "legales": "<p>Con un tope m&aacute;ximo de devoluci&oacute;n mensual por cliente de $10.000.</p>",
+                },
+                {
+                    "id": 15981,
+                    "nombreRubro": "Combustible",
+                    "comercio_nombre": "Combustible.",
+                    "descuento": 20,
+                    "cuotas": 0,
+                    "sin_tope": False,
+                    "dias": "------D",
+                    "resumen": "¡Exclusivo para clientes con acreditación haberes y jubilados! 20% en combustible.",
+                    "fechaDesde": "2026-10-01T03:00:00.000+00:00",
+                    "fechaHasta": "2026-12-31T03:00:00.000+00:00",
+                    "legales": "<p>Tope de reintegro mensual por cliente de $15.000.</p>",
+                },
+            ]
+        }
+        promos = apt._parsear_ciudad_directo(
+            "Banco Ciudad", "Banco", self.URL_CIUDAD, json.dumps(payload), hoy_iso="2026-12-18"
+        )
+        self.assertEqual(len(promos), 2)
+        self.assertEqual(promos[0]["comercio"], "Combustible")
+        self.assertEqual(promos[0]["tope_reintegro"], 10000)
+        self.assertEqual(promos[0]["frecuencia_tope"], "Por mes")
+        self.assertEqual(promos[0]["rubro"], "Combustibles")
+        self.assertEqual(promos[1]["comercio"], "Combustible (Haberes y Jubilados)")
+        self.assertEqual(promos[1]["tope_reintegro"], 15000)
+        self.assertEqual(promos[1]["segmento"], "Plan Sueldo / Jubilados")
+
+
 if __name__ == "__main__":
     unittest.main()
