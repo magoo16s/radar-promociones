@@ -951,6 +951,84 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
     return promos
 
 
+def _reclasificar_otros_con_claude(promos: List[dict]) -> List[dict]:
+    if not promos:
+        return promos
+    api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    if not api_key:
+        return promos
+
+    pendientes = {}
+    for pr in promos:
+        if pr.get("rubro") == "Otros":
+            com = str(pr.get("comercio") or "").strip()
+            if com and com.lower() not in pendientes:
+                pendientes[com.lower()] = com
+
+    if not pendientes:
+        return promos
+
+    rubros_lista = ", ".join(sorted(RUBROS_VALIDOS))
+    comercios_lista = list(pendientes.values())[:60]
+    prompt = (
+        "Clasificá cada comercio argentino en UNO de estos rubros exactos: "
+        f"[{rubros_lista}].\n"
+        "Si no podés determinarlo con seguridad, devolvé \"Otros\".\n"
+        "Respondé SOLO un objeto JSON válido con formato {\"comercio\": \"rubro\"} sin texto extra.\n\n"
+        f"Comercios: {json.dumps(comercios_lista, ensure_ascii=False)}"
+    )
+
+    try:
+        import urllib.request as _urllib_req
+
+        model_name = (
+            os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
+            or "claude-haiku-4-5-20251001"
+        )
+        payload = {
+            "model": model_name,
+            "max_tokens": 1024,
+            "temperature": 0.0,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        req = _urllib_req.Request(
+            "https://api.anthropic.com/v1/messages",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+            },
+            method="POST",
+        )
+        with _urllib_req.urlopen(req, timeout=25) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        bloques = data.get("content", [])
+        raw = "".join(b.get("text", "") for b in bloques if b.get("type") == "text").strip()
+        m_json = re.search(r"\{.*\}", raw, flags=re.S)
+        if not m_json:
+            return promos
+        mapa_raw = json.loads(m_json.group(0))
+        mapa_norm = {
+            str(k).strip().lower(): normalizar_rubro(v)
+            for k, v in mapa_raw.items()
+            if isinstance(k, str)
+        }
+        reclasificadas = 0
+        for pr in promos:
+            if pr.get("rubro") == "Otros":
+                clave = str(pr.get("comercio") or "").strip().lower()
+                nuevo = mapa_norm.get(clave, "Otros")
+                if nuevo and nuevo != "Otros":
+                    pr["rubro"] = nuevo
+                    reclasificadas += 1
+        if reclasificadas:
+            print(f"[INFO] Claude reclasificó {reclasificadas} promos que estaban en 'Otros'.")
+    except Exception as exc:
+        print(f"[WARN] No se pudo reclasificar 'Otros' con Claude: {exc}")
+    return promos
+
+
 def parsear_promos_con_gemini(
     entidad: str,
     tipo_entidad: str,
@@ -1546,6 +1624,7 @@ def ejecutar_actualizacion_turso(
                         texto_web=texto_limpio,
                         hoy_iso=hoy_iso,
                     )
+                    extraidas = _reclasificar_otros_con_claude(extraidas)
                     time.sleep(6)  # pausa anti-rate-limit Gemini
                 except Exception as exc:
                     error_gemini = f"{type(exc).__name__}: {exc}"
