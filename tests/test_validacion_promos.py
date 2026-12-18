@@ -734,6 +734,10 @@ class TestNuevosRubrosCanonicos(unittest.TestCase):
     def test_seo_resuelve_slugs_nuevos_rubros(self):
         import seo_paginas
 
+        xml = seo_paginas.generar_sitemap_xml(
+            base_url="https://radar-promociones.onrender.com",
+            fecha_iso="2026-12-18",
+        )
         for slug, esperado in (
             ("turismo", "Turismo"),
             ("mascotas", "Mascotas"),
@@ -745,6 +749,7 @@ class TestNuevosRubrosCanonicos(unittest.TestCase):
                 self.assertIsNotNone(info)
                 assert info is not None
                 self.assertEqual(info["nombre_db"], esperado)
+                self.assertIn(f"/promos/{slug}/", xml)
 
 
 class TestExtraerJsonObjeto(unittest.TestCase):

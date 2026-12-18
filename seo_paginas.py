@@ -135,6 +135,10 @@ SITEMAP_RUBROS_PRINCIPALES = [
     "hogar",
     "cines-y-ocio",
     "comercios-de-barrio",
+    "turismo",
+    "transporte-y-movilidad",
+    "mascotas",
+    "educacion",
 ]
 
 
