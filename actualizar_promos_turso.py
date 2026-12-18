@@ -2486,14 +2486,14 @@ def validar_integridad_fuente(
         return (
             False,
             f"{nombre_fuente}: error en scraping ({error_scraping}) — "
-            f"escritura abortada (se conservan {cantidad_actual_turso} vigentes en Turso)",
+            f"fuente omitida (se conservan {cantidad_actual_turso} vigentes en Turso)",
         )
 
     if cantidad_nueva <= 0:
         return (
             False,
             f"{nombre_fuente}: devolvió 0 registros "
-            f"(Turso tiene {cantidad_actual_turso} vigentes) — escritura abortada",
+            f"(Turso tiene {cantidad_actual_turso} vigentes) — fuente omitida (se conservan vigentes)",
         )
 
     if cantidad_actual_turso > 0:
@@ -2503,7 +2503,7 @@ def validar_integridad_fuente(
             return (
                 False,
                 f"{nombre_fuente}: caída anormal del {caida_pct:.1f}% "
-                f"({cantidad_nueva} vs {cantidad_actual_turso} vigentes en Turso) — escritura abortada",
+                f"({cantidad_nueva} vs {cantidad_actual_turso} vigentes en Turso) — fuente omitida",
             )
 
     return True, None
@@ -2746,13 +2746,12 @@ def ejecutar_actualizacion_turso(
         for feed in feeds_activos:
             ent_clave_feed = normalizar_clave(feed["entidad"])
             prev_entidad = conteos_por_entidad.get(ent_clave_feed, 0)
-            ok, msg, texto_limpio = consultar_portal_oficial(feed)
+            try:
+                ok, msg, texto_limpio = consultar_portal_oficial(feed)
+            except Exception as exc:
+                ok, msg, texto_limpio = False, f"{type(exc).__name__}: {exc}", ""
+
             if ok:
-                ok_count += 1
-                portales_verificados[ent_clave_feed] = feed["url"]
-                entidades_fallidas.discard(ent_clave_feed)
-                if ent_clave_feed == "cuenta dni":
-                    portales_verificados[normalizar_clave("Banco Provincia")] = feed["url"]
                 error_gemini = ""
                 extraidas: List[dict] = []
                 try:
@@ -2775,6 +2774,12 @@ def ejecutar_actualizacion_turso(
                     error_scraping=error_gemini,
                 )
                 if fuente_valida:
+                    ok_count += 1
+                    portales_verificados[ent_clave_feed] = feed["url"]
+                    entidades_fallidas.discard(ent_clave_feed)
+                    if ent_clave_feed == "cuenta dni":
+                        portales_verificados[normalizar_clave("Banco Provincia")] = feed["url"]
+                        entidades_fallidas.discard(normalizar_clave("Banco Provincia"))
                     extraidas_aplicables = (
                         [p for p in extraidas if _es_promo_mediodia(p)] if mediodia else extraidas
                     )
@@ -2782,13 +2787,19 @@ def ejecutar_actualizacion_turso(
                     candidatas.extend(extraidas_aplicables)
                     msg = f"{msg} · Gemini: {len(extraidas_aplicables)} promos"
                 else:
+                    if ent_clave_feed not in portales_verificados:
+                        entidades_fallidas.add(ent_clave_feed)
+                    if ent_clave_feed == "cuenta dni" and normalizar_clave("Banco Provincia") not in portales_verificados:
+                        entidades_fallidas.add(normalizar_clave("Banco Provincia"))
                     assert adv_feed is not None
                     fuentes_protegidas.append(adv_feed)
                     print(f"[WARN] {adv_feed}")
-                    msg = f"{msg} · PROTEGIDA ({adv_feed})"
+                    msg = f"{msg} · OMITIDA ({adv_feed})"
             else:
                 if ent_clave_feed not in portales_verificados:
                     entidades_fallidas.add(ent_clave_feed)
+                if ent_clave_feed == "cuenta dni" and normalizar_clave("Banco Provincia") not in portales_verificados:
+                    entidades_fallidas.add(normalizar_clave("Banco Provincia"))
                 _, adv_feed = validar_integridad_fuente(
                     nombre_fuente=feed["nombre"],
                     cantidad_nueva=0,
@@ -2798,7 +2809,7 @@ def ejecutar_actualizacion_turso(
                 if adv_feed:
                     fuentes_protegidas.append(adv_feed)
                     print(f"[WARN] {adv_feed}")
-                msg = f"{msg} · PROTEGIDA"
+                msg = f"{msg} · OMITIDA"
             logs.append(f"{feed['nombre']}: {msg}")
 
         # 4. Armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)

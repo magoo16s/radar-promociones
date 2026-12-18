@@ -882,5 +882,166 @@ class TestParsearSupervielleDirecto(unittest.TestCase):
         self.assertEqual(encontrada["id"], 12)
 
 
+class TestAislamientoFalloFuente(unittest.TestCase):
+    def test_fuente_con_cero_registros_se_omite_sin_abortar_upsert_de_otras_fuentes(self):
+        feeds_prueba = [
+            {
+                "entidad": "Cuenta DNI",
+                "tipo_entidad": "Billetera",
+                "nombre": "Cuenta DNI / Banco Provincia",
+                "url": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
+            },
+            {
+                "entidad": "Banco Supervielle",
+                "tipo_entidad": "Banco",
+                "nombre": "Banco Supervielle Beneficios",
+                "url": "https://www.supervielle.com.ar/personas/beneficios",
+            },
+        ]
+        existentes_turso = [
+            {
+                "id": 1,
+                "entidad": "Cuenta DNI",
+                "rubro": "Supermercados",
+                "comercio": "Comercios de Barrio",
+                "porcentaje": 20,
+                "tope_reintegro": 6000,
+                "dias_semana": "Lunes, Martes",
+                "fecha_fin": "2026-12-31",
+                "vigencia_detalle": "Promo vigente",
+                "frecuencia_tope": "Por semana",
+                "alerta_vencimiento": "",
+                "estado_auditoria": "Verificada",
+                "activa": 1,
+                "url_fuente": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
+                "ultima_verificacion": "10/12/2026 04:00",
+            },
+            {
+                "id": 2,
+                "entidad": "Banco Supervielle",
+                "rubro": "Supermercados",
+                "comercio": "Coto",
+                "porcentaje": 20,
+                "tope_reintegro": 10000,
+                "dias_semana": "Martes",
+                "fecha_fin": "2026-12-31",
+                "vigencia_detalle": "",
+                "frecuencia_tope": "Por mes",
+                "alerta_vencimiento": "",
+                "estado_auditoria": "Verificada",
+                "activa": 1,
+                "url_fuente": "https://www.supervielle.com.ar/personas/beneficios",
+                "ultima_verificacion": "10/12/2026 04:00",
+            },
+        ]
+
+        promos_supervielle = [
+            {
+                "entidad": "Banco Supervielle",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Supermercados",
+                "comercio": "Coto",
+                "dias_semana": "Martes",
+                "porcentaje": 25,
+                "tope_reintegro": 0,
+                "frecuencia_tope": "Sin tope",
+                "medio_pago": "QR MODO / Tarjeta de Crédito y Débito",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "25% de ahorro los martes en Coto",
+                "fuente": "Portal Supervielle",
+                "fecha_fin": "2027-01-31",
+                "url_fuente": "https://www.supervielle.com.ar/personas/beneficios",
+                "exclusiones_criticas": "Verificar topes en portal",
+                "solo_actualizar_si_no_es_modo": False,
+            },
+            {
+                "entidad": "Banco Supervielle",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Supermercados",
+                "comercio": "ChangoMás",
+                "dias_semana": "Todos los días",
+                "porcentaje": 0,
+                "tope_reintegro": 0,
+                "frecuencia_tope": "",
+                "medio_pago": "Tarjeta de Crédito",
+                "cuotas_sin_interes": 3,
+                "vigencia_detalle": "3 cuotas sin interés en ChangoMás",
+                "fuente": "Portal Supervielle",
+                "fecha_fin": "2027-01-31",
+                "url_fuente": "https://www.supervielle.com.ar/personas/beneficios",
+                "exclusiones_criticas": "Verificar topes en portal",
+                "solo_actualizar_si_no_es_modo": False,
+            },
+        ]
+
+        stmts_escritos = []
+
+        def fake_consultar(feed):
+            if "bancoprovincia" in feed["url"]:
+                return True, "HTTP 200 · 0 reglas", ""
+            return True, "Portal Supervielle · 2 promos vigentes", json.dumps({"promos": promos_supervielle})
+
+        def fake_parsear(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso=""):
+            if "bancoprovincia" in url_fuente:
+                return []  # Simula Cuenta DNI devolviendo 0 registros
+            return list(promos_supervielle)
+
+        def fake_ejecutar_lotes(pipeline_url, auth_token, stmts):
+            stmts_escritos.extend(stmts)
+
+        def fake_pipeline(pipeline_url, auth_token, stmts):
+            if any("SELECT COUNT(*)" in sql for sql, _ in stmts):
+                return [[{"total": 3}], [{"total": 0}]]
+            return []
+
+        with (
+            patch.object(apt, "FEEDS_OFICIALES", feeds_prueba),
+            patch.object(apt, "turso_execute_pipeline", side_effect=fake_pipeline),
+            patch.object(apt, "asegurar_columnas_promociones_turso"),
+            patch.object(
+                apt,
+                "consultar_conteos_vigentes_turso",
+                return_value=({"cuenta dni": 1, "banco supervielle": 1}, {}, 2),
+            ),
+            patch.object(apt, "turso_query", return_value=existentes_turso),
+            patch.object(apt, "obtener_promos_modo", return_value=([], "")),
+            patch.object(apt, "consultar_portal_oficial", side_effect=fake_consultar),
+            patch.object(apt, "parsear_promos_con_gemini", side_effect=fake_parsear),
+            patch.object(apt, "_reclasificar_otros_con_claude", side_effect=lambda x: x),
+            patch.object(apt, "_ejecutar_en_lotes", side_effect=fake_ejecutar_lotes),
+            patch.object(apt, "limpiar_cache_render", return_value=True),
+            patch.object(apt, "enviar_notificacion_telegram", return_value=False),
+            patch.object(apt.time, "sleep"),
+        ):
+            res = apt.ejecutar_actualizacion_turso(
+                turso_url="libsql://fake.turso.io",
+                turso_token="fake-token",
+            )
+
+        # Solo Banco Supervielle contó como fuente OK y se upserteó completo
+        self.assertEqual(res["fuentes_ok"], 1)
+        self.assertEqual(res["actualizadas"], 1)
+        self.assertEqual(res["insertadas"], 1)
+        self.assertTrue(any("Cuenta DNI" in adv for adv in res["fuentes_protegidas"]))
+
+        # La fila existente de Cuenta DNI (id=1) NO fue tocada ni dada de baja
+        stmts_id_1 = [
+            (sql, params)
+            for sql, params in stmts_escritos
+            if params and params[-1] == 1
+        ]
+        self.assertEqual(stmts_id_1, [])
+
+        # Confirmar que se emitió UPDATE para id=2 (Coto) e INSERT para ChangoMás
+        self.assertTrue(
+            any("UPDATE promociones" in sql and params and params[-1] == 2 for sql, params in stmts_escritos)
+        )
+        self.assertTrue(
+            any("INSERT INTO promociones" in sql and "ChangoMás" in params for sql, params in stmts_escritos)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
