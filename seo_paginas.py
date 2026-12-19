@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DEFAULT_PUBLIC_BASE_URL = "https://radar-promociones.onrender.com"
 DEFAULT_SUPPORT_EMAIL = "soporte@radardepromociones.com.ar"
-PRIVACIDAD_FECHA_ACTUALIZACION = "15 de diciembre de 2026"
+PRIVACIDAD_FECHA_ACTUALIZACION = "19 de diciembre de 2026"
 
 DIAS_SEMANA_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 DIAS_SLUGS: List[Tuple[str, str]] = [
@@ -576,6 +576,9 @@ BASE_CSS = """
     font-size: 18px;
     letter-spacing: -0.015em;
   }
+  .prose h2:not(:first-child) {
+    margin-top: 24px;
+  }
   .prose p, .prose li {
     color: var(--text-secondary);
     font-size: 15px;
@@ -930,8 +933,8 @@ def render_pagina_privacidad(base_url: str) -> str:
     canonical_url = f"{base_url}/privacidad"
     title = "Política de Privacidad — Radar de Promociones"
     description = (
-        "Conocé cómo funciona la privacidad en Radar de Promociones: sin registro ni credenciales bancarias, "
-        "preferencias guardadas localmente en tu dispositivo y métricas técnicas anónimas."
+        "Conocé la política de privacidad y aviso legal de Radar de Promociones: agregador independiente sin registro "
+        "ni credenciales bancarias, propiedad de marcas, enlaces externos oficiales y uso futuro de publicidad o referidos."
     )
 
     body_html = f"""
@@ -939,9 +942,11 @@ def render_pagina_privacidad(base_url: str) -> str:
       <span class="eyebrow">Última actualización: {_esc(PRIVACIDAD_FECHA_ACTUALIZACION)}</span>
       <h1>Política de Privacidad</h1>
       <p class="hero-lead">
-        En <strong>Radar de Promociones</strong> respetamos tu privacidad. Esta política explica de forma clara y
-        transparente qué datos se utilizan (y cuáles <strong>nunca</strong> recopilamos) cuando usás nuestra web
-        o aplicación instalable (PWA).
+        En <strong>Radar de Promociones</strong> respetamos tu privacidad y buscamos ser totalmente transparentes
+        sobre cómo funciona el servicio. En esta página te explicamos qué datos se utilizan (y cuáles
+        <strong>nunca</strong> recopilamos) cuando usás nuestra web o aplicación instalable (PWA), así como nuestra
+        independencia respecto de bancos y comercios, la titularidad de las marcas, los enlaces externos y el posible
+        uso futuro de publicidad o enlaces de referidos.
       </p>
       <div class="hero-actions">
         <a class="btn-primary" href="/">Abrir Radar interactivo</a>
@@ -949,17 +954,32 @@ def render_pagina_privacidad(base_url: str) -> str:
     </article>
 
     <section class="section-box prose">
-      <h2>1. Sin registro ni credenciales bancarias</h2>
+      <h2>1. Agregador independiente y titularidad de marcas</h2>
       <p>
-        Radar de Promociones es un servicio de consulta informativa de descuentos y beneficios bancarios en Argentina.
-        <strong>No solicitamos creación de cuenta, registro de usuario, DNI, correo electrónico ni contraseñas.</strong>
+        <strong>Radar de Promociones</strong> es un agregador informativo independiente de promociones, descuentos y
+        beneficios disponibles en Argentina. <strong>No estamos afiliados, asociados, patrocinados ni respaldados por
+        ninguno de los bancos, entidades financieras, emisores de tarjetas, billeteras virtuales, programas de
+        beneficios ni comercios mencionados</strong> en el sitio o en la aplicación.
+      </p>
+      <p>
+        Todos los nombres comerciales, marcas registradas, logotipos, signos distintivos y denominaciones de bancos,
+        billeteras virtuales, tarjetas y comercios que aparecen en la plataforma <strong>pertenecen exclusivamente a
+        sus respectivos titulares</strong> y se muestran únicamente con fines informativos y de referencia para
+        identificar cada beneficio. La vigencia, el alcance, los topes y las condiciones de cada promoción dependen
+        exclusivamente de la entidad emisora o del comercio correspondiente.
+      </p>
+
+      <h2>2. Sin registro ni credenciales bancarias</h2>
+      <p>
+        Radar de Promociones es un servicio de consulta informativa. <strong>No solicitamos creación de cuenta,
+        registro de usuario, DNI, correo electrónico ni contraseñas.</strong>
       </p>
       <p>
         <strong>Nunca te pediremos credenciales bancarias</strong>, números de tarjetas de crédito o débito, códigos de
         seguridad (CVV), CBU/CVU, claves de home banking ni acceso a tus billeteras virtuales.
       </p>
 
-      <h2>2. Datos guardados localmente en tu dispositivo</h2>
+      <h2>3. Datos guardados localmente en tu dispositivo</h2>
       <p>
         Para que no tengas que volver a configurar tus preferencias en cada visita, la selección de
         <strong>Mis Bancos y billeteras</strong> y el <strong>control local de topes</strong> se almacenan
@@ -970,7 +990,7 @@ def render_pagina_privacidad(base_url: str) -> str:
         <li>Podés modificarla o borrarla en cualquier momento desde la app o limpiando los datos del sitio en tu navegador.</li>
       </ul>
 
-      <h2>3. Eventos anónimos de uso y reportes técnicos de errores</h2>
+      <h2>4. Eventos anónimos de uso y reportes técnicos de errores</h2>
       <p>
         Con el único objetivo de mantener actualizada la base de promociones, detectar caídas y mejorar el servicio,
         registramos únicamente información agregada y técnica <strong>sin datos personales</strong>:
@@ -981,26 +1001,46 @@ def render_pagina_privacidad(base_url: str) -> str:
         <li><strong>Reportes comunitarios de promociones:</strong> cuando avisás que una promoción venció o cambió sus condiciones, solo se guarda el identificador de la promoción y el motivo indicado.</li>
       </ul>
       <p>
-        No vendemos, alquilamos ni compartimos datos personales con terceros con fines publicitarios.
+        No vendemos ni alquilamos datos personales a terceros.
       </p>
 
-      <h2>4. Enlaces a sitios oficiales de bancos y comercios</h2>
+      <h2>5. Enlaces externos a bases y legales oficiales</h2>
       <p>
-        Las tarjetas de promociones incluyen enlaces directos a los portales oficiales de bancos, billeteras y
-        programas de beneficios para que puedas verificar los términos y condiciones vigentes. Al salir hacia esos
-        sitios externos, rigen las políticas de privacidad propias de cada entidad.
+        Las fichas de promociones incluyen enlaces directos hacia <strong>sitios web externos</strong> correspondientes
+        a los portales, bases, términos y condiciones y textos legales oficiales de bancos, billeteras virtuales,
+        programas de beneficios y comercios, para que puedas verificar las condiciones vigentes directamente en la
+        fuente original.
+      </p>
+      <p>
+        Dichos enlaces te redirigen a plataformas de terceros completamente ajenas a <strong>Radar de Promociones</strong>.
+        No controlamos ni asumimos responsabilidad por el contenido, la disponibilidad, las modificaciones ni las
+        prácticas de privacidad de esos sitios externos; al acceder a ellos, rigen los términos, condiciones y
+        políticas de privacidad propios de cada entidad.
       </p>
 
-      <h2>5. Cambios en esta política</h2>
+      <h2>6. Publicidad y enlaces de referidos (uso futuro)</h2>
       <p>
-        Podemos actualizar esta Política de Privacidad cuando incorporemos mejoras al servicio. Siempre publicaremos
-        la versión vigente en esta misma página indicando la fecha de última actualización.
+        Con el objetivo de sostener y seguir mejorando la plataforma de forma gratuita, <strong>Radar de Promociones</strong>
+        podrá incorporar en el futuro espacios publicitarios (propios o mediante redes publicitarias de terceros) y/o
+        <strong>enlaces de referidos o afiliados</strong> hacia productos, servicios, plataformas o comercios externos.
+      </p>
+      <ul>
+        <li>Estos anuncios o enlaces de referidos podrían generar una compensación económica para el mantenimiento del proyecto, <strong>sin costo adicional para vos</strong> y sin comprometer el carácter informativo e independiente de la app.</li>
+        <li>En caso de habilitarse proveedores externos de publicidad o programas de afiliados, esos terceros podrían utilizar cookies, identificadores de dispositivo o tecnologías similares —sujetas a sus propias políticas de privacidad— para medir clics, atribuir referencias o mostrar anuncios.</li>
+        <li>Cuando corresponda, los contenidos patrocinados o enlaces de referidos serán identificados con claridad y esta Política de Privacidad será actualizada para informar los proveedores utilizados y las opciones disponibles para el usuario.</li>
+      </ul>
+
+      <h2>7. Cambios en esta política</h2>
+      <p>
+        Podemos actualizar esta Política de Privacidad cuando incorporemos nuevas funcionalidades, integraciones o
+        mejoras al servicio. Siempre publicaremos la versión vigente en esta misma página indicando la fecha de
+        última actualización.
       </p>
 
-      <h2>6. Contacto y soporte</h2>
+      <h2>8. Contacto y soporte</h2>
       <p>
-        Si tenés dudas sobre esta Política de Privacidad, querés reportar un inconveniente o sugerir mejoras, podés
-        escribirnos a nuestro correo de soporte:
+        Si tenés dudas sobre esta Política de Privacidad, sos titular de una marca y querés solicitar una corrección o
+        remoción, o deseás reportar un inconveniente o sugerir mejoras, podés escribirnos a nuestro correo de soporte:
       </p>
       <p>
         <strong>Correo de soporte:</strong>
