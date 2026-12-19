@@ -3054,13 +3054,33 @@ def serve_sitemap(request: Request):
     return Response(content=xml_body, media_type="application/xml; charset=utf-8")
 
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_DIST_DIR = os.path.join(BASE_DIR, "web_dist")
+WEB_DIST_INDEX = os.path.join(WEB_DIST_DIR, "index.html")
+WEB_DIST_FAVICON = os.path.join(WEB_DIST_DIR, "favicon.ico")
+WEB_DIST_EXPO_DIR = os.path.join(WEB_DIST_DIR, "_expo")
+WEB_DIST_ASSETS_DIR = os.path.join(WEB_DIST_DIR, "assets")
+
+
 @app.get("/app")
 def servir_pwa():
     return FileResponse("mobile_pwa/index.html")
 
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 def serve_root():
+    if os.path.isfile(WEB_DIST_INDEX):
+        return FileResponse(
+            WEB_DIST_INDEX,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
     return FileResponse("mobile_pwa/index.html")
+
+@app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+def serve_favicon():
+    if os.path.isfile(WEB_DIST_FAVICON):
+        return FileResponse(WEB_DIST_FAVICON, media_type="image/x-icon")
+    return FileResponse("mobile_pwa/icons/favicon.png", media_type="image/png")
 
 @app.get("/manifest.json", include_in_schema=False)
 def serve_manifest():
@@ -3093,6 +3113,12 @@ def serve_icon_512():
 @app.get("/icon.svg", include_in_schema=False)
 def serve_icon():
     return FileResponse("mobile_pwa/icon.svg", media_type="image/svg+xml")
+
+if os.path.isdir(WEB_DIST_EXPO_DIR):
+    app.mount("/_expo", StaticFiles(directory=WEB_DIST_EXPO_DIR), name="expo_static")
+
+if os.path.isdir(WEB_DIST_ASSETS_DIR):
+    app.mount("/assets", StaticFiles(directory=WEB_DIST_ASSETS_DIR), name="web_assets")
 
 app.mount("/pwa", StaticFiles(directory="mobile_pwa"), name="pwa")
 
