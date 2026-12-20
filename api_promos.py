@@ -2617,6 +2617,20 @@ def listar_promociones(
         item["url_fuente_es_generica"] = normalizar_url_fuente_es_generica(
             item.get("url_fuente_es_generica")
         )
+        texto_tope = " ".join(
+            str(item.get(k) or "") for k in ("vigencia_detalle", "exclusiones_criticas", "condiciones")
+        ).lower()
+        tope_val = float(item.get("tope_reintegro") or 0)
+        sin_tope_confirmado = (
+            tope_val == 0
+            and any(frase in texto_tope for frase in ("sin tope", "sin límite", "sin limite"))
+        )
+        item["sin_tope_confirmado"] = sin_tope_confirmado
+        item["tope_label"] = (
+            f"Tope ${int(round(tope_val)):,}".replace(",", ".")
+            if tope_val > 0
+            else ("Sin tope" if sin_tope_confirmado else "Consultar tope en legales")
+        )
         item["url_comercio_oficial"] = normalizar_url_comercio_oficial(
             item.get("url_comercio_oficial")
         )
