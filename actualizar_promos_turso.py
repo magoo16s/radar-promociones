@@ -1251,13 +1251,24 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
         motivos.append("tope_0_sin_confirmar_en_legales")
 
     cuotas = int(out.get("cuotas_sin_interes") or 0)
+    tiene_respaldo_cuotas = (
+        "sin cuotas" not in texto_legal
+        and bool(re.search(r"(?:hasta\s+)?\d{1,2}\s*(?:cuotas?(?:\s+sin\s+inter[eé]s)?|csi)\b", texto_legal, re.I))
+    )
+    if cuotas > 0 and not tiene_respaldo_cuotas:
+        motivos.append(f"cuotas_sin_respaldo_texto_{cuotas}")
+
     if cuotas >= 12 and pct >= 25 and not es_cine_2x1:
         motivos.append("cuotas_12_mas_pct_alto")
 
     es_llm = "gemini" in fuente.lower() or "claude" in fuente.lower()
+    texto_generico = any(
+        k in texto_legal
+        for k in ("vigente según portal oficial", "verificar topes, tarjetas participantes")
+    )
     contradiccion_dura = any(
         m.startswith(("pct_contradice_texto", "cuotas_12_mas_pct_alto")) for m in motivos
-    )
+    ) or (cuotas > 0 and not tiene_respaldo_cuotas and (not texto_legal.strip() or texto_generico))
     if contradiccion_dura and es_llm:
         out["en_revision"] = 1
     elif "en_revision" not in out:
