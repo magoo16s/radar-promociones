@@ -1198,6 +1198,8 @@ _PALABRAS_CINE_2X1 = ("cine", "cinema", "2x1", "dos por uno")
 def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
     """Valida y sanea porcentaje, tope y rubro antes de persistir en Turso."""
     motivos: list[str] = []
+    if not isinstance(promo, dict):
+        return {}, ["promo_no_dict"]
     out = dict(promo)
 
     comercio = str(out.get("comercio") or "").strip()
@@ -1706,10 +1708,13 @@ def desdoblar_promos_agrupadas(promos: list[dict]) -> list[dict]:
             _anotar_exclusiones(fila)
             resultado.append(fila)
 
-    resultado, _motivos_saneamiento = sanear_promo_antes_de_turso(resultado)
-    if _motivos_saneamiento:
-        print(f"[SANEAMIENTO] { resultado.get('comercio') }: {','.join(_motivos_saneamiento)}")
-    return resultado
+    resultado_saneado: list[dict] = []
+    for item in resultado:
+        item_saneado, motivos_item = sanear_promo_antes_de_turso(item)
+        if motivos_item:
+            print(f"[SANEAMIENTO] {item_saneado.get('comercio')}: {','.join(motivos_item)}")
+        resultado_saneado.append(item_saneado)
+    return resultado_saneado
 
 
 def calcular_alerta_vencimiento(hoy: datetime, vig_detalle: str, freq_tope: str) -> str:
