@@ -11,6 +11,7 @@ on:
 jobs:
   actualizar-promos:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repositorio
         uses: actions/checkout@v4
@@ -34,4 +35,38 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
+          CACHE_REFRESH_TOKEN: ${{ secrets.CACHE_REFRESH_TOKEN }}
         run: ${{ github.event.schedule == '30 15 * * *' && 'python actualizar_promos_turso.py --mediodia' || 'python actualizar_promos_turso.py' }}
+
+      - name: Verificar y limpiar caché de Render (respaldo)
+        if: success()
+        env:
+          ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
+          CACHE_REFRESH_TOKEN: ${{ secrets.CACHE_REFRESH_TOKEN }}
+        run: |
+          TOKEN="${ADMIN_SECRET:-$CACHE_REFRESH_TOKEN}"
+          URL="https://radar-promociones.onrender.com/cache/clear"
+          HTTP_CODE="000"
+          for intento in 1 2 3; do
+            if [ -n "$TOKEN" ]; then
+              HTTP_CODE=$(curl -s -o /tmp/cache_clear.txt -w "%{http_code}" \
+                --max-time 45 -X POST "$URL" \
+                -H "X-Admin-Secret: $TOKEN" \
+                -H "Authorization: Bearer $TOKEN" || echo "000")
+            else
+              HTTP_CODE=$(curl -s -o /tmp/cache_clear.txt -w "%{http_code}" \
+                --max-time 45 -X POST "$URL" || echo "000")
+            fi
+            echo "Intento $intento -> HTTP $HTTP_CODE"
+            if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+              break
+            fi
+            sleep 10
+          done
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Caché limpiada correctamente."
+          else
+            echo "::warning::Cache clear devolvió HTTP $HTTP_CODE (los cambios en Turso ya están guardados y expirarán por TTL)."
+            cat /tmp/cache_clear.txt 2>/dev/null || true
+          fi
