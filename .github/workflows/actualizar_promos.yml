@@ -1,11 +1,11 @@
-name: Actualizar Promociones en Turso
+# name: Actualizar Promociones en Turso
 
 on:
   schedule:
     # Todos los días a las 07:00 UTC (04:00 AM hora Argentina, UTC-3) — corrida completa
-    - cron: '0 7 * * *'
+- cron: '0 7 * * *'
     # Todos los días a las 15:30 UTC (12:30 PM hora Argentina, UTC-3) — corrida mediodía (billeteras y combustibles)
-    - cron: '30 15 * * *'
+- cron: '30 15 * * *'
   workflow_dispatch:
 
 jobs:
@@ -13,21 +13,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Checkout repositorio
+- name: Checkout repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar Python
+- name: Configurar Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Instalar dependencias
+- name: Instalar dependencias
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Actualizar promociones en Turso y limpiar caché en Render
+- name: Actualizar promociones en Turso y limpiar caché en Render
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
@@ -39,7 +39,7 @@ jobs:
           CACHE_REFRESH_TOKEN: ${{ secrets.CACHE_REFRESH_TOKEN }}
         run: ${{ github.event.schedule == '30 15 * * *' && 'python actualizar_promos_turso.py --mediodia' || 'python actualizar_promos_turso.py' }}
 
-      - name: Verificar y limpiar caché de Render (respaldo)
+- name: Verificar y limpiar caché de Render (respaldo)
         if: success()
         env:
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
@@ -71,12 +71,33 @@ jobs:
             cat /tmp/cache_clear.txt 2>/dev/null || true
           fi
 
-      - name: Verificar paridad post-scraping (Turso y Render)
+- name: Verificar paridad post-scraping (Turso y Render)
         if: always()
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           RADAR_BASE_URL: https://radar-promociones.onrender.com
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           sleep 5
-          python verificar_post_scraping.py --allow-en-revision
+          set +e
+          python verificar_post_scraping.py --allow-en-revision | tee /tmp/verify_post_scraping.log
+          RC=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$RC" -ne 0 ]; then
+            RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            RESUMEN=$(tail -n 12 /tmp/verify_post_scraping.log | tr -d '\r')
+            MSG=$(printf "⚠️ *Radar Promociones*: falló la verificación post-scraping (exit %s)\n• Workflow: %s\n• Run: %s\n\n\`\`\`\n%s\n\`\`\`" \
+              "$RC" "$GITHUB_WORKFLOW" "$RUN_URL" "$RESUMEN")
+
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+                --data-urlencode "text=${MSG}" \
+                --data-urlencode "parse_mode=Markdown" \
+                --data-urlencode "disable_web_page_preview=true" >/dev/null || true
+            fi
+            exit "$RC"
+          fi
