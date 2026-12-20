@@ -1191,6 +1191,81 @@ def normalizar_estado_acumulable(estado: Any, entidad: str = "") -> str:
     return limpio
 
 
+_FRASES_SIN_TOPE = ("sin tope", "sin límite", "sin limite")
+_PALABRAS_CINE_2X1 = ("cine", "cinema", "2x1", "dos por uno")
+
+
+def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
+    """Valida y sanea porcentaje, tope y rubro antes de persistir en Turso."""
+    motivos: list[str] = []
+    out = dict(promo)
+
+    comercio = str(out.get("comercio") or "").strip()
+    rubro = str(out.get("rubro") or "").strip()
+    fuente = str(out.get("fuente") or "").strip()
+    texto_legal = " ".join(
+        str(out.get(k) or "")
+        for k in ("vigencia_detalle", "exclusiones_criticas", "condiciones", "forma_pago")
+    ).lower()
+
+    com_l = comercio.lower()
+    if rubro.lower() == "supermercados":
+        if any(k in com_l for k in ("transporte", "telepase", "subte", "colectivo", "movilidad")):
+            out["rubro"] = "Transporte y Movilidad"
+            motivos.append("rubro_corregido_transporte")
+        elif any(k in com_l for k in ("47 street", "tienda nova", "ver", "indumentaria", "shopping")):
+            out["rubro"] = "Indumentaria y Shoppings"
+            motivos.append("rubro_corregido_indumentaria")
+
+    pct_raw = out.get("porcentaje", 0)
+    try:
+        pct = float(0 if pct_raw in (None, "", False) else pct_raw)
+    except (TypeError, ValueError):
+        pct = 0.0
+    pct = max(0.0, min(100.0, pct))
+
+    es_cine_2x1 = ("cine" in str(out.get("rubro") or "").lower()) or any(
+        k in texto_legal for k in _PALABRAS_CINE_2X1
+    )
+    pcts_texto = [int(m) for m in re.findall(r"(?<!\d)(\d{1,2})\s*%", texto_legal) if int(m) > 0]
+    if pct > 0 and not es_cine_2x1 and pcts_texto:
+        max_pct = max(pcts_texto)
+        if pct > max_pct and (pct - max_pct) >= 5:
+            if "gemini" in fuente.lower() or "portal" in fuente.lower():
+                pct = float(max_pct)
+                motivos.append(f"pct_ajustado_a_texto_{max_pct}")
+            else:
+                motivos.append(f"pct_contradice_texto_{int(pct)}_vs_{pcts_texto}")
+
+    out["porcentaje"] = int(pct) if pct.is_integer() else pct
+
+    tope_raw = out.get("tope_reintegro", 0)
+    try:
+        tope = max(0, int(round(float(0 if tope_raw in (None, "", False) else tope_raw))))
+    except (TypeError, ValueError):
+        tope = 0
+    out["tope_reintegro"] = tope
+
+    sin_tope_ok = tope == 0 and any(f in texto_legal for f in _FRASES_SIN_TOPE)
+    if tope == 0 and not sin_tope_ok and pct > 0:
+        motivos.append("tope_0_sin_confirmar_en_legales")
+
+    cuotas = int(out.get("cuotas_sin_interes") or 0)
+    if cuotas >= 12 and pct >= 25 and not es_cine_2x1:
+        motivos.append("cuotas_12_mas_pct_alto")
+
+    es_llm = "gemini" in fuente.lower() or "claude" in fuente.lower()
+    contradiccion_dura = any(
+        m.startswith(("pct_contradice_texto", "cuotas_12_mas_pct_alto")) for m in motivos
+    )
+    if contradiccion_dura and es_llm:
+        out["en_revision"] = 1
+    elif "en_revision" not in out:
+        out["en_revision"] = 0
+
+    return out, motivos
+
+
 def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
     """
     Guardrail defensivo previo a insertar/actualizar una promoción en Turso.
@@ -1615,6 +1690,9 @@ def desdoblar_promos_agrupadas(promos: list[dict]) -> list[dict]:
             _anotar_exclusiones(fila)
             resultado.append(fila)
 
+    resultado, _motivos_saneamiento = sanear_promo_antes_de_turso(resultado)
+    if _motivos_saneamiento:
+        print(f"[SANEAMIENTO] { resultado.get('comercio') }: {','.join(_motivos_saneamiento)}")
     return resultado
 
 
