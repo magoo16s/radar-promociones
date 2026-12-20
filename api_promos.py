@@ -282,6 +282,33 @@ def resolver_url_fuente(entidad: str, url_fuente: Any = None) -> str:
     return "https://www.modo.com.ar/promos"
 
 
+def normalizar_url_fuente_es_generica(valor: Any) -> bool:
+    """Normaliza url_fuente_es_generica a booleano (False si es None/vacío/0)."""
+    if valor is None:
+        return False
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, (int, float)):
+        return valor != 0
+    texto = str(valor).strip().lower()
+    if not texto or texto in {"0", "false", "f", "no", "n", "none", "null"}:
+        return False
+    if texto in {"1", "true", "t", "si", "sí", "yes", "y"}:
+        return True
+    try:
+        return int(texto) != 0
+    except ValueError:
+        return False
+
+
+def normalizar_url_comercio_oficial(valor: Any) -> Optional[str]:
+    """Normaliza url_comercio_oficial a str no vacío o None."""
+    if valor is None:
+        return None
+    limpia = str(valor).strip()
+    return limpia if limpia else None
+
+
 def _normalizar_fecha_verificacion(valor: Any) -> str:
     texto = str(valor or "").strip()
     if not texto:
@@ -1587,6 +1614,18 @@ def armar_respuesta_respaldo_local(
 
     return "\n".join(lineas)
 
+SQL_PROMOS_VIGENTES_FALLBACK = (
+    "SELECT id, entidad, tipo_entidad, segmento, rubro, comercio, dias_semana, "
+    "porcentaje, tope_reintegro, frecuencia_tope, medio_pago, cuotas_sin_interes, "
+    "vigencia_detalle, fuente, activa, ultima_actualizacion, programa_loyalty, "
+    "zona_geografica, estado_acumulable, detalle_acumulable, alerta_vencimiento, "
+    "canal_valido, rail_pago, exclusiones_criticas, demora_acreditacion, "
+    "url_fuente, fecha_fin, estado_auditoria, reportes_count, reportes, "
+    "en_revision, ultima_verificacion, "
+    "0 AS url_fuente_es_generica, NULL AS url_comercio_oficial "
+    "FROM promociones "
+    "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
+)
 SQL_PROMOS_VIGENTES = (
     "SELECT id, entidad, tipo_entidad, segmento, rubro, comercio, dias_semana, "
     "porcentaje, tope_reintegro, frecuencia_tope, medio_pago, cuotas_sin_interes, "
@@ -1594,7 +1633,8 @@ SQL_PROMOS_VIGENTES = (
     "zona_geografica, estado_acumulable, detalle_acumulable, alerta_vencimiento, "
     "canal_valido, rail_pago, exclusiones_criticas, demora_acreditacion, "
     "url_fuente, fecha_fin, estado_auditoria, reportes_count, reportes, "
-    "en_revision, ultima_verificacion "
+    "en_revision, ultima_verificacion, "
+    "url_fuente_es_generica, url_comercio_oficial "
     "FROM promociones "
     "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
 )
@@ -2111,11 +2151,24 @@ def obtener_resumen_metricas(dias: int = 7, limite_top: int = 10, limite_errores
     }
 
 
+def _es_error_solo_lectura_o_permisos(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return any(
+        kw in msg
+        for kw in ("readonly", "read-only", "read only", "permission", "unauthorized", "forbidden")
+    )
+
+
+def _es_error_columna_inexistente(exc: BaseException) -> bool:
+    return "no such column" in str(exc).lower()
+
+
 def asegurar_columnas_reportes() -> None:
     """
     Asegura de forma segura (idempotente) que la tabla promociones tenga las columnas
     reportes (INTEGER DEFAULT 0), en_revision (INTEGER DEFAULT 0),
-    ultima_verificacion (TEXT DEFAULT '') y url_fuente (TEXT DEFAULT ''),
+    ultima_verificacion (TEXT DEFAULT ''), url_fuente (TEXT DEFAULT ''),
+    url_fuente_es_generica (INTEGER DEFAULT 0) y url_comercio_oficial (TEXT DEFAULT ''),
     además de la tabla reportes_usuarios para auditoría.
     """
     backend = "turso" if usar_turso() else "sqlite"
@@ -2147,38 +2200,56 @@ def asegurar_columnas_reportes() -> None:
                 alter_stmts.append(("ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''", ()))
             if "url_fuente" not in existentes:
                 alter_stmts.append(("ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''", ()))
+            if "url_fuente_es_generica" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN url_fuente_es_generica INTEGER DEFAULT 0", ()))
+            if "url_comercio_oficial" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN url_comercio_oficial TEXT DEFAULT ''", ()))
 
             for sql, params in alter_stmts:
                 try:
                     turso_execute_pipeline([(sql, params)])
                 except RuntimeError as exc:
-                    if "duplicate column name" not in str(exc).lower():
-                        raise
+                    if "duplicate column name" in str(exc).lower():
+                        continue
+                    if _es_error_solo_lectura_o_permisos(exc):
+                        logger.warning("Entorno Turso solo lectura al asegurar columnas: %s", exc)
+                        break
+                    raise
         else:
             conn = get_db()
             try:
                 cur = conn.cursor()
-                cur.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS reportes_usuarios (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        promo_id INTEGER,
-                        motivo TEXT,
-                        fecha_hora TEXT
+                try:
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS reportes_usuarios (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            promo_id INTEGER,
+                            motivo TEXT,
+                            fecha_hora TEXT
+                        )
+                        """
                     )
-                    """
-                )
-                cols = cur.execute("PRAGMA table_info(promociones)").fetchall()
-                existentes = {str(c["name"]).lower() for c in cols}
-                if "reportes" not in existentes:
-                    cur.execute("ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0")
-                if "en_revision" not in existentes:
-                    cur.execute("ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0")
-                if "ultima_verificacion" not in existentes:
-                    cur.execute("ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''")
-                if "url_fuente" not in existentes:
-                    cur.execute("ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''")
-                conn.commit()
+                    cols = cur.execute("PRAGMA table_info(promociones)").fetchall()
+                    existentes = {str(c["name"]).lower() for c in cols}
+                    if "reportes" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN reportes INTEGER DEFAULT 0")
+                    if "en_revision" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0")
+                    if "ultima_verificacion" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''")
+                    if "url_fuente" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''")
+                    if "url_fuente_es_generica" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN url_fuente_es_generica INTEGER DEFAULT 0")
+                    if "url_comercio_oficial" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN url_comercio_oficial TEXT DEFAULT ''")
+                    conn.commit()
+                except sqlite3.OperationalError as exc:
+                    if _es_error_solo_lectura_o_permisos(exc):
+                        logger.warning("Entorno SQLite solo lectura al asegurar columnas: %s", exc)
+                    else:
+                        raise
             finally:
                 conn.close()
 
@@ -2414,7 +2485,17 @@ def get_promos_vigentes() -> List[dict]:
         if usar_turso():
             try:
                 asegurar_columnas_reportes()
-                data = turso_query(SQL_PROMOS_VIGENTES)
+                try:
+                    data = turso_query(SQL_PROMOS_VIGENTES)
+                except RuntimeError as exc:
+                    if _es_error_columna_inexistente(exc):
+                        logger.warning(
+                            "Columnas opcionales aún ausentes en Turso; usando SELECT de respaldo: %s",
+                            exc,
+                        )
+                        data = turso_query(SQL_PROMOS_VIGENTES_FALLBACK)
+                    else:
+                        raise
             except (requests.RequestException, RuntimeError, ValueError) as exc:
                 raise HTTPException(
                     status_code=502,
@@ -2425,7 +2506,17 @@ def get_promos_vigentes() -> List[dict]:
             conn = get_db()
             try:
                 cur = conn.cursor()
-                rows = cur.execute(SQL_PROMOS_VIGENTES).fetchall()
+                try:
+                    rows = cur.execute(SQL_PROMOS_VIGENTES).fetchall()
+                except sqlite3.OperationalError as exc:
+                    if _es_error_columna_inexistente(exc):
+                        logger.warning(
+                            "Columnas opcionales aún ausentes en SQLite; usando SELECT de respaldo: %s",
+                            exc,
+                        )
+                        rows = cur.execute(SQL_PROMOS_VIGENTES_FALLBACK).fetchall()
+                    else:
+                        raise
                 data = [dict(r) for r in rows]
             finally:
                 conn.close()
@@ -2489,6 +2580,12 @@ def listar_promociones(
         item["url_fuente"] = resolver_url_fuente(
             str(item.get("entidad") or ""),
             item.get("url_fuente"),
+        )
+        item["url_fuente_es_generica"] = normalizar_url_fuente_es_generica(
+            item.get("url_fuente_es_generica")
+        )
+        item["url_comercio_oficial"] = normalizar_url_comercio_oficial(
+            item.get("url_comercio_oficial")
         )
         if solo_verificadas and (en_revision or item.get("estado_auditoria") != "Verificada"):
             continue
