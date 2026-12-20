@@ -4179,6 +4179,15 @@ def ejecutar_actualizacion_turso(
                         ultima_actualizacion = ?,
                         ultima_verificacion = ?,
                         url_fuente = ?,
+                        fuente = CASE
+                            WHEN ? != '' AND (
+                                COALESCE(fuente, '') = ''
+                                OR fuente LIKE 'Actualización Automática Gemini%'
+                                OR ? LIKE 'API %'
+                                OR ? = 'MODO'
+                            ) THEN ?
+                            ELSE fuente
+                        END,
                         clave_externa = CASE WHEN ? != '' THEN ? ELSE clave_externa END,
                         url_fuente_es_generica = ?,
                         url_comercio_oficial = CASE WHEN ? != '' THEN ? ELSE url_comercio_oficial END,
@@ -4202,6 +4211,10 @@ def ejecutar_actualizacion_turso(
                         hoy_iso,
                         ahora_str,
                         url_fuente_actualizada,
+                        pm.get("fuente", ""),
+                        pm.get("fuente", ""),
+                        pm.get("fuente", ""),
+                        pm.get("fuente", ""),
                         pm["clave_externa"],
                         pm["clave_externa"],
                         1 if url_es_generica_update else 0,
