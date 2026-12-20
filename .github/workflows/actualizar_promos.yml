@@ -70,3 +70,13 @@ jobs:
             echo "::warning::Cache clear devolvió HTTP $HTTP_CODE (los cambios en Turso ya están guardados y expirarán por TTL)."
             cat /tmp/cache_clear.txt 2>/dev/null || true
           fi
+
+      - name: Verificar paridad post-scraping (Turso y Render)
+        if: always()
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          RADAR_BASE_URL: https://radar-promociones.onrender.com
+        run: |
+          sleep 5
+          python verificar_post_scraping.py --allow-en-revision
