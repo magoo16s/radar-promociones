@@ -1217,6 +1217,11 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
             out["rubro"] = "Indumentaria y Shoppings"
             motivos.append("rubro_corregido_indumentaria")
 
+    rubro_l = rubro.lower()
+    if rubro_l in ("libreria", "librería", "librerias", "librerías"):
+        out["rubro"] = "Cines, Librerías y Ocio"
+        motivos.append("rubro_corregido_libreria")
+
     pct_raw = out.get("porcentaje", 0)
     try:
         pct = float(0 if pct_raw in (None, "", False) else pct_raw)
