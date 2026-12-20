@@ -908,6 +908,279 @@ DETALLE_ACUMULABLE_DEFAULT = (
     "Verificá en caja o en los legales si acumula con otras ofertas vigentes."
 )
 
+EXCLUSIONES_HABITUALES_SUPER_TEXTO = (
+    "Habitualmente quedan excluidos electrodomésticos, bebidas alcohólicas, "
+    "ciertos cortes de carne y leches maternizadas; verificá en legales."
+)
+
+_PATRON_DISPARADOR_EXCLUSION = re.compile(
+    r"\b(?:"
+    r"excluy(?:e|en|endo|ese|ense)"
+    r"|excluid[oa]s?"
+    r"|exclusi(?:on|ones)"
+    r"|excepto"
+    r"|exceptu(?:a|an|ando|ad[oa]s?)"
+    r"|a\s+excepcion\s+de"
+    r"|salvo"
+    r"|sin\s+incluir"
+    r"|fuera\s+de\s+(?:la\s+)?promocion"
+    r"|no\s+(?:incluye|incluyen|aplica(?:\s+(?:a|en|para))?|valido\s+para|valida\s+para|participa(?:n)?|abarca|comprende|alcanza|rige\s+para|estan\s+incluid[oa]s?)"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+_PATRON_EXCLUSION_SUJETO_PREVIO = re.compile(
+    r"\b(?:"
+    r"(?:quedan|estan|se\s+encuentran|resultan)\s+excluid[oa]s?"
+    r"|no\s+(?:participa(?:n)?|estan\s+incluid[oa]s?|aplica(?:n)?\s+(?:en|para|a)\s+esta\s+promocion)"
+    r"|quedan\s+fuera\s+de\s+(?:la\s+)?promocion"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+_PATRON_CONTEXTO_POSITIVO_BENEFICIO = re.compile(
+    r"(?:%|\b(?:descuento|reintegro|ahorro|cuotas?\s+sin\s+interes|valido\s+en|aplica\s+en|beneficio\s+en)\b)",
+    flags=re.IGNORECASE,
+)
+
+_PATRON_FIN_CLAUSULA_EXCLUSION = re.compile(
+    r"\b(?:"
+    r"aplica\s+(?:solo|unicamente|exclusivamente)"
+    r"|valido\s+(?:solo|unicamente|exclusivamente|en|para)"
+    r"|valida\s+(?:solo|unicamente|exclusivamente|en|para)"
+    r"|vigente\s+(?:del|desde|hasta)"
+    r"|tope\s+de\s+reintegro"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+_REGLAS_EXCLUSIONES_TAGS: Tuple[Tuple[str, re.Pattern], ...] = (
+    (
+        "Electrodomésticos",
+        re.compile(
+            r"\b(?:electrodomesticos?|electro|linea\s+blanca|aires?\s+acondicionados?|heladeras?|lavarropas?|televisores?|tv|pequenos\s+electro)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Bebidas alcohólicas",
+        re.compile(
+            r"\b(?:bebidas?\s+alcoholicas?|alcohol(?:es|icas?)?|bodegas?|vinos?|espumantes?|cervezas?|fernet|whisk(?:y|ies)|destilad[oa]s?|licores?)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Carnicería",
+        re.compile(
+            r"\b(?:carnicerias?|cortes?\s+de\s+carne|carne\s+vacuna|carnes?|frigorificos?|achuras)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Leches infantiles",
+        re.compile(
+            r"\b(?:leches?\s+(?:infantiles?|maternizadas?|de\s+formula|en\s+polvo\s+infantiles?|para\s+bebes?|lactantes?)|formulas?\s+(?:infantiles?|lacteas?|maternizadas?)|nutricion\s+infantil)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Tecnología",
+        re.compile(
+            r"\b(?:tecnologia|celulares?|telefonia|smartphones?|informatica|computacion|notebooks?|tablets?|consolas?|videojuegos?|electronica)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Precios Cuidados / Diferenciados",
+        re.compile(
+            r"\b(?:precios?\s+(?:cuidados?|justos?|diferenciados?|maximos?|esenciales?|claros?|transparentes?|corajudos?|congelados?|controlados?)|canasta\s+basica)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Cigarrillos y tabaco",
+        re.compile(r"\b(?:cigarrillos?|tabaco)\b", flags=re.IGNORECASE),
+    ),
+    (
+        "Compras mayoristas",
+        re.compile(r"\b(?:compras?\s+mayoristas?|venta\s+mayorista|mayoristas?)\b", flags=re.IGNORECASE),
+    ),
+    (
+        "Gift cards y recargas",
+        re.compile(
+            r"\b(?:gift\s*cards?|tarjetas?\s+(?:de\s+)?regalo|recargas?\s+(?:de\s+)?(?:sube|celular|saldo))\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+)
+
+_ORDEN_TAGS_CANONICOS: Dict[str, int] = {
+    etiqueta: idx for idx, (etiqueta, _) in enumerate(_REGLAS_EXCLUSIONES_TAGS)
+}
+
+
+def _deduplicar_y_ordenar_tags_exclusiones(tags: Sequence[str]) -> List[str]:
+    canonicos: set = set()
+    extras: List[str] = []
+    vistos_extra: set = set()
+    for tag in tags:
+        limpio = " ".join(str(tag or "").split()).strip()
+        if not limpio:
+            continue
+        if limpio in _ORDEN_TAGS_CANONICOS:
+            canonicos.add(limpio)
+        else:
+            clave = normalizar_clave(limpio)
+            if clave and clave not in vistos_extra:
+                vistos_extra.add(clave)
+                extras.append(limpio)
+    ordenados = [etiqueta for etiqueta, _ in _REGLAS_EXCLUSIONES_TAGS if etiqueta in canonicos]
+    return ordenados + extras
+
+
+def _mapear_tag_exclusion_canonico(texto: str) -> List[str]:
+    norm = normalizar_clave(texto)
+    if not norm:
+        return []
+    encontrados = [
+        etiqueta for etiqueta, patron in _REGLAS_EXCLUSIONES_TAGS if patron.search(norm)
+    ]
+    return encontrados
+
+
+def normalizar_exclusiones_tags(valor: Any) -> List[str]:
+    """
+    Normaliza un campo `exclusiones_tags` (lista, JSON array string o texto separado por comas)
+    a una lista limpia y deduplicada de etiquetas canónicas sin inventar datos.
+    """
+    if valor is None:
+        return []
+    elementos: List[str] = []
+    if isinstance(valor, (list, tuple, set)):
+        elementos = [str(x) for x in valor if x is not None]
+    elif isinstance(valor, str):
+        texto = valor.strip()
+        if not texto or texto == "[]":
+            return []
+        if texto.startswith("["):
+            try:
+                parsed = json.loads(texto)
+                if isinstance(parsed, list):
+                    elementos = [str(x) for x in parsed if x is not None]
+                else:
+                    elementos = [texto]
+            except (ValueError, TypeError):
+                elementos = re.split(r"[,;|]+", texto)
+        else:
+            elementos = re.split(r"[,;|]+", texto)
+    else:
+        return []
+
+    resultado: List[str] = []
+    for elem in elementos:
+        limpio = " ".join(str(elem or "").split()).strip(" -·•")
+        if not limpio:
+            continue
+        canonicos = _mapear_tag_exclusion_canonico(limpio)
+        if canonicos:
+            resultado.extend(canonicos)
+        else:
+            resultado.append(limpio)
+    return _deduplicar_y_ordenar_tags_exclusiones(resultado)
+
+
+_PATRON_SPLIT_CLAUSULAS_EXCLUSION = re.compile(
+    r"(?:\r?\n+|;|\||·|(?<!\bej)(?<!\bart)(?<!\bnro)(?<!\binc)(?<!\bcap)(?<!\bcuit)\.\s+)",
+    flags=re.IGNORECASE,
+)
+
+
+def extraer_exclusiones_tags(*textos: Any) -> List[str]:
+    """
+    Extrae etiquetas normalizadas únicamente cuando los textos (legales, descripción,
+    exclusiones_criticas) declaran exclusiones explícitas. No infiere ni inventa
+    exclusiones a partir de descripciones positivas del beneficio.
+    """
+    encontrados: List[str] = []
+    for raw in textos:
+        if raw is None:
+            continue
+        texto = str(raw).strip()
+        if not texto:
+            continue
+        clausulas = _PATRON_SPLIT_CLAUSULAS_EXCLUSION.split(texto)
+        for clausula in clausulas:
+            clausula_norm = normalizar_clave(clausula).strip(" .,:;")
+            if not clausula_norm:
+                continue
+            m_disp = _PATRON_DISPARADOR_EXCLUSION.search(clausula_norm)
+            if not m_disp:
+                continue
+
+            fragmentos: List[str] = []
+            posterior = clausula_norm[m_disp.start() :]
+            m_fin = _PATRON_FIN_CLAUSULA_EXCLUSION.search(posterior[m_disp.end() - m_disp.start() :])
+            if m_fin:
+                corte = (m_disp.end() - m_disp.start()) + m_fin.start()
+                posterior = posterior[:corte]
+            fragmentos.append(posterior)
+
+            m_suj = _PATRON_EXCLUSION_SUJETO_PREVIO.search(clausula_norm)
+            if m_suj and m_suj.start() > 0:
+                previo = clausula_norm[: m_suj.start()].strip(" ,:-")
+                if previo and not _PATRON_CONTEXTO_POSITIVO_BENEFICIO.search(previo):
+                    fragmentos.append(previo)
+
+            for frag in fragmentos:
+                encontrados.extend(_mapear_tag_exclusion_canonico(frag))
+
+    return _deduplicar_y_ordenar_tags_exclusiones(encontrados)
+
+
+def serializar_exclusiones_tags(tags: Sequence[str]) -> str:
+    limpios = normalizar_exclusiones_tags(list(tags))
+    if not limpios:
+        return ""
+    return json.dumps(limpios, ensure_ascii=False)
+
+
+def resolver_exclusiones_promo(
+    promo: dict,
+    rubro_override: Optional[str] = None,
+) -> Tuple[List[str], bool, str]:
+    """
+    Devuelve `(exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto)`:
+    - Extrae y normaliza exclusiones explícitas desde `exclusiones_tags`, `legales`,
+      `descripcion`/`descripción`, `exclusiones_criticas` y `vigencia_detalle`.
+    - Solo activa `exclusiones_habituales_super=True` (con leyenda orientativa) cuando
+      `rubro == 'Supermercados'` y no existen exclusiones explícitas confirmadas.
+    """
+    tags_previos = normalizar_exclusiones_tags(promo.get("exclusiones_tags"))
+    tags_texto = extraer_exclusiones_tags(
+        promo.get("legales"),
+        promo.get("descripcion"),
+        promo.get("descripción"),
+        promo.get("exclusiones_criticas"),
+        promo.get("vigencia_detalle"),
+    )
+    tags = _deduplicar_y_ordenar_tags_exclusiones(tags_previos + tags_texto)
+
+    rubro_efectivo = rubro_override if rubro_override is not None else promo.get("rubro")
+    es_supermercados = normalizar_clave(str(rubro_efectivo or "")) == "supermercados"
+    habituales_super = bool(es_supermercados and not tags)
+    habituales_texto = EXCLUSIONES_HABITUALES_SUPER_TEXTO if habituales_super else ""
+    return tags, habituales_super, habituales_texto
+
+
+def _anotar_exclusiones(promo: dict, rubro_override: Optional[str] = None) -> None:
+    tags, habituales_super, habituales_texto = resolver_exclusiones_promo(
+        promo,
+        rubro_override=rubro_override,
+    )
+    promo["exclusiones_tags"] = tags
+    promo["exclusiones_habituales_super"] = habituales_super
+    promo["exclusiones_habituales_texto"] = habituales_texto
+
 
 def normalizar_estado_acumulable(estado: Any, entidad: str = "") -> str:
     """Normaliza estado_acumulable evitando 'Condicional*' y usando 'Ver requisitos' como default."""
@@ -1005,6 +1278,9 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
     url_comercio_oficial = str(pm.get("url_comercio_oficial") or "").strip()
     if not url_comercio_oficial and url_fuente_es_generica:
         url_comercio_oficial = resolver_dominio_oficial_comercio(comercio)
+    exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto = (
+        resolver_exclusiones_promo(pm, rubro_override=rubro)
+    )
 
     return {
         "entidad": entidad,
@@ -1026,6 +1302,9 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         "url_fuente_es_generica": url_fuente_es_generica,
         "url_comercio_oficial": url_comercio_oficial,
         "exclusiones_criticas": exclusiones_criticas,
+        "exclusiones_tags": exclusiones_tags,
+        "exclusiones_habituales_super": exclusiones_habituales_super,
+        "exclusiones_habituales_texto": exclusiones_habituales_texto,
         "estado_acumulable": estado_acumulable,
         "detalle_acumulable": detalle_acumulable,
         "solo_actualizar_si_no_es_modo": bool(pm.get("solo_actualizar_si_no_es_modo")),
@@ -1299,6 +1578,7 @@ def desdoblar_promos_agrupadas(promos: list[dict]) -> list[dict]:
         if not comercios_extraidos:
             fila = dict(pm)
             _anotar_trazabilidad_url(fila, comercio_orig)
+            _anotar_exclusiones(fila)
             id_actual = fila.get("id")
             clave_dedup = str(fila.get("clave_externa") or (id_actual if isinstance(id_actual, str) else "")).strip()
             if clave_dedup:
@@ -1332,6 +1612,7 @@ def desdoblar_promos_agrupadas(promos: list[dict]) -> list[dict]:
                     fila["vigencia_detalle"] = f"{vig_actual} · {nota_grupal}"
 
             _anotar_trazabilidad_url(fila, comercio_ind)
+            _anotar_exclusiones(fila)
             resultado.append(fila)
 
     return resultado
@@ -2943,6 +3224,7 @@ def _parsear_ciudad_directo(
             "fecha_fin": fecha_fin,
             "url_fuente": url_oficial,
             "exclusiones_criticas": exclusiones,
+            "legales": legales,
             "solo_actualizar_si_no_es_modo": False,
         })
     return promos
@@ -3298,6 +3580,9 @@ def asegurar_columnas_promociones_turso(pipeline_url: str, auth_token: str) -> N
         ("clave_externa", "ALTER TABLE promociones ADD COLUMN clave_externa TEXT DEFAULT ''"),
         ("url_fuente_es_generica", "ALTER TABLE promociones ADD COLUMN url_fuente_es_generica INTEGER DEFAULT 0"),
         ("url_comercio_oficial", "ALTER TABLE promociones ADD COLUMN url_comercio_oficial TEXT DEFAULT ''"),
+        ("exclusiones_tags", "ALTER TABLE promociones ADD COLUMN exclusiones_tags TEXT DEFAULT ''"),
+        ("exclusiones_habituales_super", "ALTER TABLE promociones ADD COLUMN exclusiones_habituales_super INTEGER DEFAULT 0"),
+        ("exclusiones_habituales_texto", "ALTER TABLE promociones ADD COLUMN exclusiones_habituales_texto TEXT DEFAULT ''"),
     ):
         if col_name not in existentes:
             try:
@@ -3574,7 +3859,8 @@ def ejecutar_actualizacion_turso(
             turso_token,
             "SELECT id, entidad, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
             "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa, "
-            "url_fuente, ultima_verificacion, clave_externa, url_fuente_es_generica, url_comercio_oficial "
+            "url_fuente, ultima_verificacion, clave_externa, url_fuente_es_generica, url_comercio_oficial, "
+            "exclusiones_criticas, exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto "
             "FROM promociones",
         )
         print(f"Promociones cargadas desde Turso: {len(existentes)}")
@@ -3759,6 +4045,24 @@ def ejecutar_actualizacion_turso(
                     pm["vigencia_detalle"],
                     fecha_fin_update,
                 )
+                rubro_existente = str(existente.get("rubro") or "").strip() or "Otros"
+                rubro_final_update = (
+                    pm["rubro"]
+                    if rubro_existente == "Otros" and pm["rubro"] != "Otros"
+                    else rubro_existente
+                )
+                tags_existentes = normalizar_exclusiones_tags(existente.get("exclusiones_tags"))
+                tags_update, excl_hab_super_update, excl_hab_texto_update = resolver_exclusiones_promo(
+                    {
+                        "rubro": rubro_final_update,
+                        "exclusiones_tags": _deduplicar_y_ordenar_tags_exclusiones(
+                            tags_existentes + list(pm.get("exclusiones_tags") or [])
+                        ),
+                        "exclusiones_criticas": pm.get("exclusiones_criticas") or existente.get("exclusiones_criticas"),
+                        "vigencia_detalle": vigencia_detalle_update,
+                    },
+                    rubro_override=rubro_final_update,
+                )
                 write_stmts.append((
                     """
                     UPDATE promociones
@@ -3774,6 +4078,9 @@ def ejecutar_actualizacion_turso(
                         clave_externa = CASE WHEN ? != '' THEN ? ELSE clave_externa END,
                         url_fuente_es_generica = ?,
                         url_comercio_oficial = CASE WHEN ? != '' THEN ? ELSE url_comercio_oficial END,
+                        exclusiones_tags = ?,
+                        exclusiones_habituales_super = ?,
+                        exclusiones_habituales_texto = ?,
                         estado_auditoria = 'Verificada',
                         activa = 1
                     WHERE id = ?
@@ -3796,6 +4103,9 @@ def ejecutar_actualizacion_turso(
                         1 if url_es_generica_update else 0,
                         url_comercio_update,
                         url_comercio_update,
+                        serializar_exclusiones_tags(tags_update),
+                        1 if excl_hab_super_update else 0,
+                        excl_hab_texto_update,
                         pid,
                     ),
                 ))
@@ -3838,7 +4148,8 @@ def ejecutar_actualizacion_turso(
                         ultima_actualizacion, ultima_verificacion, zona_geografica, estado_acumulable,
                         detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
                         demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count,
-                        clave_externa, url_fuente_es_generica, url_comercio_oficial
+                        clave_externa, url_fuente_es_generica, url_comercio_oficial,
+                        exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -3846,6 +4157,7 @@ def ejecutar_actualizacion_turso(
                         ?, ?, 'Todo el país', ?,
                         ?, 'Presencial y tienda online oficial', ?, ?,
                         'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0,
+                        ?, ?, ?,
                         ?, ?, ?
                     )
                     """,
@@ -3874,6 +4186,9 @@ def ejecutar_actualizacion_turso(
                         pm["clave_externa"],
                         1 if url_es_generica_nueva else 0,
                         url_comercio_nueva,
+                        serializar_exclusiones_tags(pm["exclusiones_tags"]),
+                        1 if pm["exclusiones_habituales_super"] else 0,
+                        pm["exclusiones_habituales_texto"],
                     ),
                 ))
                 insertadas += 1

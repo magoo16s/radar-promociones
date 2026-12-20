@@ -18,6 +18,11 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from actualizar_promos_turso import (
+    EXCLUSIONES_HABITUALES_SUPER_TEXTO,
+    normalizar_exclusiones_tags,
+    resolver_exclusiones_promo,
+)
 from seo_paginas import (
     DIA_NOMBRE_A_SLUG,
     generar_robots_txt,
@@ -307,6 +312,20 @@ def normalizar_url_comercio_oficial(valor: Any) -> Optional[str]:
         return None
     limpia = str(valor).strip()
     return limpia if limpia else None
+
+
+def serializar_exclusiones_respuesta(item: dict) -> Tuple[List[str], bool, Optional[str]]:
+    """
+    Normaliza para respuesta JSON de GET /promos:
+    - exclusiones_tags: list[str]
+    - exclusiones_habituales_super: bool
+    - exclusiones_habituales_texto: Optional[str] (None cuando no aplica)
+    """
+    tags, habituales_super, habituales_texto = resolver_exclusiones_promo(item)
+    if habituales_super:
+        texto_guardado = str(item.get("exclusiones_habituales_texto") or "").strip()
+        return tags, True, (texto_guardado or habituales_texto or EXCLUSIONES_HABITUALES_SUPER_TEXTO)
+    return tags, False, None
 
 
 def _normalizar_fecha_verificacion(valor: Any) -> str:
@@ -1622,7 +1641,8 @@ SQL_PROMOS_VIGENTES_FALLBACK = (
     "canal_valido, rail_pago, exclusiones_criticas, demora_acreditacion, "
     "url_fuente, fecha_fin, estado_auditoria, reportes_count, reportes, "
     "en_revision, ultima_verificacion, "
-    "0 AS url_fuente_es_generica, NULL AS url_comercio_oficial "
+    "0 AS url_fuente_es_generica, NULL AS url_comercio_oficial, "
+    "'' AS exclusiones_tags, 0 AS exclusiones_habituales_super, NULL AS exclusiones_habituales_texto "
     "FROM promociones "
     "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
 )
@@ -1634,7 +1654,8 @@ SQL_PROMOS_VIGENTES = (
     "canal_valido, rail_pago, exclusiones_criticas, demora_acreditacion, "
     "url_fuente, fecha_fin, estado_auditoria, reportes_count, reportes, "
     "en_revision, ultima_verificacion, "
-    "url_fuente_es_generica, url_comercio_oficial "
+    "url_fuente_es_generica, url_comercio_oficial, "
+    "exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto "
     "FROM promociones "
     "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
 )
@@ -2204,6 +2225,12 @@ def asegurar_columnas_reportes() -> None:
                 alter_stmts.append(("ALTER TABLE promociones ADD COLUMN url_fuente_es_generica INTEGER DEFAULT 0", ()))
             if "url_comercio_oficial" not in existentes:
                 alter_stmts.append(("ALTER TABLE promociones ADD COLUMN url_comercio_oficial TEXT DEFAULT ''", ()))
+            if "exclusiones_tags" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN exclusiones_tags TEXT DEFAULT ''", ()))
+            if "exclusiones_habituales_super" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN exclusiones_habituales_super INTEGER DEFAULT 0", ()))
+            if "exclusiones_habituales_texto" not in existentes:
+                alter_stmts.append(("ALTER TABLE promociones ADD COLUMN exclusiones_habituales_texto TEXT DEFAULT ''", ()))
 
             for sql, params in alter_stmts:
                 try:
@@ -2244,6 +2271,12 @@ def asegurar_columnas_reportes() -> None:
                         cur.execute("ALTER TABLE promociones ADD COLUMN url_fuente_es_generica INTEGER DEFAULT 0")
                     if "url_comercio_oficial" not in existentes:
                         cur.execute("ALTER TABLE promociones ADD COLUMN url_comercio_oficial TEXT DEFAULT ''")
+                    if "exclusiones_tags" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN exclusiones_tags TEXT DEFAULT ''")
+                    if "exclusiones_habituales_super" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN exclusiones_habituales_super INTEGER DEFAULT 0")
+                    if "exclusiones_habituales_texto" not in existentes:
+                        cur.execute("ALTER TABLE promociones ADD COLUMN exclusiones_habituales_texto TEXT DEFAULT ''")
                     conn.commit()
                 except sqlite3.OperationalError as exc:
                     if _es_error_solo_lectura_o_permisos(exc):
@@ -2587,6 +2620,10 @@ def listar_promociones(
         item["url_comercio_oficial"] = normalizar_url_comercio_oficial(
             item.get("url_comercio_oficial")
         )
+        excl_tags, excl_hab_super, excl_hab_texto = serializar_exclusiones_respuesta(item)
+        item["exclusiones_tags"] = excl_tags
+        item["exclusiones_habituales_super"] = excl_hab_super
+        item["exclusiones_habituales_texto"] = excl_hab_texto
         if solo_verificadas and (en_revision or item.get("estado_auditoria") != "Verificada"):
             continue
         if ent_list and item["entidad"].lower() not in ent_list:
