@@ -1,6 +1,7 @@
 import argparse
 import base64
 import calendar
+import hashlib
 import html
 import json
 import os
@@ -10,6 +11,7 @@ import time
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlparse
 
 import requests
 
@@ -94,6 +96,8 @@ RUBROS_VALIDOS = {
     "Carnicerías y Granjas",
     "Indumentaria y Shoppings",
     "Deportes y Calzado",
+    "Cine",
+    "Librería",
     "Cines, Librerías y Ocio",
     "Electro y Tecnología",
     "Hogar y Construcción",
@@ -104,6 +108,562 @@ RUBROS_VALIDOS = {
     "Educación",
     "Transporte y Movilidad",
     "Otros",
+}
+
+# ---------------------------------------------------------------------------
+# Desdoble de promos agrupadas: mapas de rubros, dominios oficiales y reglas
+# ---------------------------------------------------------------------------
+# Contrato de `url_fuente` y campos auxiliares para la app / API:
+# - `url_fuente`: conserva SIEMPRE la URL oficial de trazabilidad de la entidad
+#   o de la promoción sin inventar deep-links que puedan devolver 404.
+# - `url_fuente_es_generica` (bool en dict, INTEGER 0/1 en Turso): True cuando
+#   `url_fuente` apunta a la home/portal genérico de beneficios de la entidad
+#   (p. ej. https://www.macro.com.ar/beneficios) y False cuando apunta a una
+#   landing específica de la promo.
+# - `url_comercio_oficial` (str, TEXT en Turso): cuando `url_fuente_es_generica`
+#   es True y el comercio tiene un dominio/landing oficial conocido en
+#   `DOMINIOS_OFICIALES_COMERCIOS`, expone esa URL oficial como enlace auxiliar
+#   opcional para la UI; en caso contrario queda "".
+
+MAPA_RUBRO_POR_COMERCIO: Dict[str, str] = {
+    # Cine
+    "hoyts": "Cine",
+    "cinemark": "Cine",
+    "cinemark hoyts": "Cine",
+    "cinepolis": "Cine",
+    "showcase": "Cine",
+    "showcase cinemas": "Cine",
+    "multiplex": "Cine",
+    "cines multiplex": "Cine",
+    "atlas": "Cine",
+    "atlas cines": "Cine",
+    "village cines": "Cine",
+    "cinema la plata": "Cine",
+    "cinema paradiso": "Cine",
+    "cinema adrogue": "Cine",
+    "cinema devoto": "Cine",
+    "imax": "Cine",
+    "imax showcase": "Cine",
+    "sunstar": "Cine",
+    "cines sunstar": "Cine",
+    "las tipas": "Cine",
+    # Librería
+    "yenny": "Librería",
+    "el ateneo": "Librería",
+    "yenny el ateneo": "Librería",
+    "cuspide": "Librería",
+    "cuspide libros": "Librería",
+    "kel": "Librería",
+    "kel ediciones": "Librería",
+    "sbs": "Librería",
+    "sbs libreria": "Librería",
+    "distal": "Librería",
+    "boutique del libro": "Librería",
+    "libreria hernandez": "Librería",
+    "eterna cadencia": "Librería",
+    "waldhuter": "Librería",
+    "libreria santa fe": "Librería",
+    "tematika": "Librería",
+    # Combustibles (nota: "puma" sin "energy" se resuelve por rubro original para no colisionar con deportes)
+    "ypf": "Combustibles",
+    "ypf serviclub": "Combustibles",
+    "axion": "Combustibles",
+    "axion energy": "Combustibles",
+    "shell": "Combustibles",
+    "shell box": "Combustibles",
+    "puma energy": "Combustibles",
+    "gulf": "Combustibles",
+    "dapsa": "Combustibles",
+    "refinor": "Combustibles",
+    "voy": "Combustibles",
+    "voy con energia": "Combustibles",
+    # Supermercados
+    "carrefour": "Supermercados",
+    "carrefour express": "Supermercados",
+    "carrefour market": "Supermercados",
+    "carrefour maxi": "Supermercados",
+    "coto": "Supermercados",
+    "coto digital": "Supermercados",
+    "jumbo": "Supermercados",
+    "disco": "Supermercados",
+    "vea": "Supermercados",
+    "dia": "Supermercados",
+    "supermercados dia": "Supermercados",
+    "supermercado dia": "Supermercados",
+    "changomas": "Supermercados",
+    "chango mas": "Supermercados",
+    "hiper changomas": "Supermercados",
+    "makro": "Supermercados",
+    "diarco": "Supermercados",
+    "vital": "Supermercados",
+    "libertad": "Supermercados",
+    "hiper libertad": "Supermercados",
+    "toledo": "Supermercados",
+    "cooperativa obrera": "Supermercados",
+    "yaguar": "Supermercados",
+    "la anonima": "Supermercados",
+    "josimar": "Supermercados",
+    "la gallega": "Supermercados",
+    "la reina": "Supermercados",
+    "cordiez": "Supermercados",
+    "mariano max": "Supermercados",
+    "super mami": "Supermercados",
+    "nini": "Supermercados",
+    "maxiconsumo": "Supermercados",
+    # Farmacias y Perfumerías
+    "farmacity": "Farmacias y Perfumerías",
+    "simplicity": "Farmacias y Perfumerías",
+    "openfarma": "Farmacias y Perfumerías",
+    "farmaplus": "Farmacias y Perfumerías",
+    "pigmento": "Farmacias y Perfumerías",
+    "juleriaque": "Farmacias y Perfumerías",
+    "leloir": "Farmacias y Perfumerías",
+    "farmacia leloir": "Farmacias y Perfumerías",
+    "rouge": "Farmacias y Perfumerías",
+    "selma": "Farmacias y Perfumerías",
+    "dr ahorro": "Farmacias y Perfumerías",
+    "dr. ahorro": "Farmacias y Perfumerías",
+    "farmacias lider": "Farmacias y Perfumerías",
+    "farmavita": "Farmacias y Perfumerías",
+    "get the look": "Farmacias y Perfumerías",
+    "parfumerie": "Farmacias y Perfumerías",
+    # Electro y Tecnología
+    "fravega": "Electro y Tecnología",
+    "cetrogar": "Electro y Tecnología",
+    "megatone": "Electro y Tecnología",
+    "naldo": "Electro y Tecnología",
+    "on city": "Electro y Tecnología",
+    "musimundo": "Electro y Tecnología",
+    "samsung": "Electro y Tecnología",
+    "motorola": "Electro y Tecnología",
+    "casa del audio": "Electro y Tecnología",
+    "start_": "Electro y Tecnología",
+    "philips": "Electro y Tecnología",
+    "tienda bna+": "Electro y Tecnología",
+    "provincia compras": "Electro y Tecnología",
+    "icbc mall": "Electro y Tecnología",
+    "tienda macro": "Electro y Tecnología",
+    "compumundo": "Electro y Tecnología",
+    "macstation": "Electro y Tecnología",
+    "ipoint": "Electro y Tecnología",
+    "bidcom": "Electro y Tecnología",
+    "hendel": "Electro y Tecnología",
+    "pardo": "Electro y Tecnología",
+    # Hogar y Construcción
+    "easy": "Hogar y Construcción",
+    "sodimac": "Hogar y Construcción",
+    "blaisten": "Hogar y Construcción",
+    "arredo": "Hogar y Construcción",
+    "simmons": "Hogar y Construcción",
+    "morph": "Hogar y Construcción",
+    "pinturerias prestigio": "Hogar y Construcción",
+    "rex pinturerias": "Hogar y Construcción",
+    "pinturerias rex": "Hogar y Construcción",
+    "pinturerias del centro": "Hogar y Construcción",
+    "sommiercenter": "Hogar y Construcción",
+    "piero": "Hogar y Construcción",
+    "cannon": "Hogar y Construcción",
+    "la cardeuse": "Hogar y Construcción",
+    # Deportes y Calzado
+    "dexter": "Deportes y Calzado",
+    "stock center": "Deportes y Calzado",
+    "moov": "Deportes y Calzado",
+    "sporting": "Deportes y Calzado",
+    "adidas": "Deportes y Calzado",
+    "nike": "Deportes y Calzado",
+    "topper": "Deportes y Calzado",
+    "open sports": "Deportes y Calzado",
+    "solo deportes": "Deportes y Calzado",
+    "grid": "Deportes y Calzado",
+    "sportline": "Deportes y Calzado",
+    "fila": "Deportes y Calzado",
+    "reebok": "Deportes y Calzado",
+    "converse": "Deportes y Calzado",
+    "vans": "Deportes y Calzado",
+    "new balance": "Deportes y Calzado",
+    "under armour": "Deportes y Calzado",
+    "montagne": "Deportes y Calzado",
+    "grimoldi": "Deportes y Calzado",
+    "hush puppies": "Deportes y Calzado",
+    # Indumentaria y Shoppings
+    "alto palermo": "Indumentaria y Shoppings",
+    "abasto": "Indumentaria y Shoppings",
+    "abasto shopping": "Indumentaria y Shoppings",
+    "dot": "Indumentaria y Shoppings",
+    "dot baires": "Indumentaria y Shoppings",
+    "unicenter": "Indumentaria y Shoppings",
+    "alcorta": "Indumentaria y Shoppings",
+    "alcorta shopping": "Indumentaria y Shoppings",
+    "patio bullrich": "Indumentaria y Shoppings",
+    "galerias pacifico": "Indumentaria y Shoppings",
+    "palmas del pilar": "Indumentaria y Shoppings",
+    "alto rosario": "Indumentaria y Shoppings",
+    "alto avellaneda": "Indumentaria y Shoppings",
+    "distrito arcos": "Indumentaria y Shoppings",
+    "zara": "Indumentaria y Shoppings",
+    "cheeky": "Indumentaria y Shoppings",
+    "bowen": "Indumentaria y Shoppings",
+    "prune": "Indumentaria y Shoppings",
+    "mimo & co": "Indumentaria y Shoppings",
+    "bensimon": "Indumentaria y Shoppings",
+    "portsaid": "Indumentaria y Shoppings",
+    "key biscayne": "Indumentaria y Shoppings",
+    "grisino": "Indumentaria y Shoppings",
+    "lazaro": "Indumentaria y Shoppings",
+    "lacoste": "Indumentaria y Shoppings",
+    "levis": "Indumentaria y Shoppings",
+    "levi's": "Indumentaria y Shoppings",
+    "kevingston": "Indumentaria y Shoppings",
+    "rapsodia": "Indumentaria y Shoppings",
+    "jazmin chebar": "Indumentaria y Shoppings",
+    "kosiuko": "Indumentaria y Shoppings",
+    "wanama": "Indumentaria y Shoppings",
+    "vitamina": "Indumentaria y Shoppings",
+    "maria cher": "Indumentaria y Shoppings",
+    "penguin": "Indumentaria y Shoppings",
+    "cardon": "Indumentaria y Shoppings",
+    "etiqueta negra": "Indumentaria y Shoppings",
+    # Gastronomía
+    "pedidosya": "Gastronomía",
+    "rappi": "Gastronomía",
+    "mcdonalds": "Gastronomía",
+    "mcdonald's": "Gastronomía",
+    "burger king": "Gastronomía",
+    "mostaza": "Gastronomía",
+    "starbucks": "Gastronomía",
+    "havanna": "Gastronomía",
+    "grido": "Gastronomía",
+    "freddo": "Gastronomía",
+    "luccianos": "Gastronomía",
+    "lucciano's": "Gastronomía",
+    "cafe martinez": "Gastronomía",
+    "tienda de cafe": "Gastronomía",
+    "tostado": "Gastronomía",
+    "le pain quotidien": "Gastronomía",
+    "kentucky": "Gastronomía",
+    "la continental": "Gastronomía",
+    "wendys": "Gastronomía",
+    "wendy's": "Gastronomía",
+    "rapanui": "Gastronomía",
+    "bonafide": "Gastronomía",
+    # Cines, Librerías y Ocio (jugueterías, parques y espectáculos)
+    "el mundo del juguete": "Cines, Librerías y Ocio",
+    "giro didactico": "Cines, Librerías y Ocio",
+    "cebra": "Cines, Librerías y Ocio",
+    "citykids": "Cines, Librerías y Ocio",
+    "temaiken": "Cines, Librerías y Ocio",
+    "parque de la costa": "Cines, Librerías y Ocio",
+    "plateanet": "Cines, Librerías y Ocio",
+    "ticketek": "Cines, Librerías y Ocio",
+    "allaccess": "Cines, Librerías y Ocio",
+    # Turismo
+    "aerolineas argentinas": "Turismo",
+    "almundo": "Turismo",
+    "despegar": "Turismo",
+    "plataforma 10": "Turismo",
+    "plataforma10": "Turismo",
+    "flybondi": "Turismo",
+    "jetsmart": "Turismo",
+    "buquebus": "Turismo",
+    "colonia express": "Turismo",
+    "smiles": "Turismo",
+    # Mascotas
+    "ikeipet": "Mascotas",
+    "centro pet": "Mascotas",
+    "puppis": "Mascotas",
+    "natural life": "Mascotas",
+    "petba": "Mascotas",
+    "nutrican": "Mascotas",
+    # Transporte y Movilidad
+    "sube": "Transporte y Movilidad",
+    "telepase": "Transporte y Movilidad",
+    "cabify": "Transporte y Movilidad",
+    "uber": "Transporte y Movilidad",
+    "didi": "Transporte y Movilidad",
+    "subte": "Transporte y Movilidad",
+}
+
+_HEURISTICAS_RUBRO_COMERCIO: Tuple[Tuple[str, re.Pattern], ...] = (
+    ("Cine", re.compile(r"\b(?:cine|cines|cinema|cinemas|hoyts|cinemark|cinepolis|showcase|multiplex|imax)\b", re.I)),
+    ("Librería", re.compile(r"\b(?:libreria|librerias|libros|yenny|el ateneo|cuspide|editorial)\b", re.I)),
+    ("Combustibles", re.compile(r"\b(?:ypf|shell|axion|puma energy|gulf|dapsa|refinor|combustible|combustibles|nafta|estacion(?:es)? de servicio)\b", re.I)),
+    ("Supermercados", re.compile(r"\b(?:supermercado|supermercados|hipermercado|mayorista|carrefour|coto|jumbo|disco|vea|changomas|makro|diarco|vital|toledo)\b", re.I)),
+    ("Farmacias y Perfumerías", re.compile(r"\b(?:farmacia|farmacias|perfumeria|perfumerias|farmacity|simplicity|openfarma|farmaplus|pigmento|juleriaque)\b", re.I)),
+    ("Electro y Tecnología", re.compile(r"\b(?:fravega|cetrogar|megatone|naldo|musimundo|electrodomesticos|tecnologia)\b", re.I)),
+    ("Hogar y Construcción", re.compile(r"\b(?:pintureria|pinturerias|ferreteria|colchoneria|sodimac|easy|blaisten)\b", re.I)),
+    ("Deportes y Calzado", re.compile(r"\b(?:deportes|calzado|zapatillas|dexter|sporting|sportline)\b", re.I)),
+    ("Gastronomía", re.compile(r"\b(?:restaurante|restaurantes|cafeteria|heladeria|pizzeria|hamburgueseria|cerveceria|gastronomia)\b", re.I)),
+    ("Indumentaria y Shoppings", re.compile(r"\b(?:shopping|indumentaria|outlet)\b", re.I)),
+    ("Turismo", re.compile(r"\b(?:aerolineas|turismo|viajes|hoteles|pasajes)\b", re.I)),
+    ("Mascotas", re.compile(r"\b(?:veterinaria|pet\s?shop|mascotas)\b", re.I)),
+    ("Educación", re.compile(r"\b(?:universidad|facultad|colegio|instituto|educacion)\b", re.I)),
+    ("Transporte y Movilidad", re.compile(r"\b(?:subte|colectivo|telepase|peaje|transporte|movilidad)\b", re.I)),
+)
+
+DOMINIOS_OFICIALES_COMERCIOS: Dict[str, str] = {
+    # Cines
+    "hoyts": "https://www.cinemarkhoyts.com.ar/",
+    "cinemark": "https://www.cinemarkhoyts.com.ar/",
+    "cinemark hoyts": "https://www.cinemarkhoyts.com.ar/",
+    "cinepolis": "https://www.cinepolis.com.ar/",
+    "showcase": "https://todoshowcase.com/",
+    "showcase cinemas": "https://todoshowcase.com/",
+    "multiplex": "https://cinesmultiplex.com.ar/",
+    "cines multiplex": "https://cinesmultiplex.com.ar/",
+    # Librerías
+    "yenny": "https://www.yenny-elateneo.com/",
+    "el ateneo": "https://www.yenny-elateneo.com/",
+    "yenny el ateneo": "https://www.yenny-elateneo.com/",
+    "cuspide": "https://www.cuspide.com/",
+    "cuspide libros": "https://www.cuspide.com/",
+    "sbs": "https://www.sbs.com.ar/",
+    "kel": "https://www.kelediciones.com/",
+    # Combustibles
+    "ypf": "https://www.ypf.com/",
+    "axion": "https://www.axionenergy.com/",
+    "axion energy": "https://www.axionenergy.com/",
+    "shell": "https://www.shell.com.ar/",
+    "puma energy": "https://www.pumaenergyarg.com.ar/",
+    # Supermercados
+    "carrefour": "https://www.carrefour.com.ar/",
+    "carrefour express": "https://www.carrefour.com.ar/",
+    "coto": "https://www.coto.com.ar/",
+    "coto digital": "https://www.cotodigital3.com.ar/",
+    "jumbo": "https://www.jumbo.com.ar/",
+    "disco": "https://www.disco.com.ar/",
+    "vea": "https://www.vea.com.ar/",
+    "dia": "https://diaonline.supermercadosdia.com.ar/",
+    "supermercados dia": "https://diaonline.supermercadosdia.com.ar/",
+    "changomas": "https://www.masonline.com.ar/",
+    "chango mas": "https://www.masonline.com.ar/",
+    "makro": "https://www.makro.com.ar/",
+    "diarco": "https://www.diarco.com.ar/",
+    "vital": "https://www.vital.com.ar/",
+    "cooperativa obrera": "https://www.cooperativaobrera.coop/",
+    "la anonima": "https://www.laanonima.com.ar/",
+    # Farmacias y Perfumerías
+    "farmacity": "https://www.farmacity.com/",
+    "simplicity": "https://www.simplicity.com.ar/",
+    "openfarma": "https://www.openfarma.com.ar/",
+    "farmaplus": "https://www.farmaplus.com.ar/",
+    "pigmento": "https://www.perfumeriaspigmento.com.ar/",
+    "juleriaque": "https://www.juleriaque.com.ar/",
+    # Electro y Tecnología
+    "fravega": "https://www.fravega.com/",
+    "cetrogar": "https://www.cetrogar.com.ar/",
+    "megatone": "https://www.megatone.net/",
+    "naldo": "https://www.naldo.com.ar/",
+    "musimundo": "https://www.musimundo.com/",
+    "samsung": "https://shop.samsung.com/ar/",
+    "motorola": "https://www.motorola.com.ar/",
+    # Hogar y Construcción
+    "easy": "https://www.easy.com.ar/",
+    "sodimac": "https://www.sodimac.com.ar/",
+    "blaisten": "https://www.blaisten.com.ar/",
+    "arredo": "https://www.arredo.com.ar/",
+    # Deportes y Calzado
+    "dexter": "https://www.dexter.com.ar/",
+    "stock center": "https://www.stockcenter.com.ar/",
+    "moov": "https://www.moov.com.ar/",
+    "sporting": "https://www.sporting.com.ar/",
+    "solo deportes": "https://www.solodeportes.com.ar/",
+    "open sports": "https://www.opensports.com.ar/",
+    "adidas": "https://www.adidas.com.ar/",
+    "nike": "https://www.nike.com.ar/",
+    "topper": "https://www.topper.com.ar/",
+    # Indumentaria y Shoppings
+    "zara": "https://www.zara.com/ar/",
+    "unicenter": "https://www.unicenter.com.ar/",
+    "alto palermo": "https://www.altopalermo.com.ar/",
+    "abasto": "https://www.abasto-shopping.com.ar/",
+    "abasto shopping": "https://www.abasto-shopping.com.ar/",
+    # Gastronomía
+    "pedidosya": "https://www.pedidosya.com.ar/",
+    "rappi": "https://www.rappi.com.ar/",
+    "starbucks": "https://www.starbucks.com.ar/",
+    "havanna": "https://www.havanna.com.ar/",
+    "grido": "https://www.gridohelado.com/",
+    "freddo": "https://www.freddo.com.ar/",
+    # Turismo
+    "aerolineas argentinas": "https://www.aerolineas.com.ar/",
+    "despegar": "https://www.despegar.com.ar/",
+    "almundo": "https://almundo.com.ar/",
+    "plataforma 10": "https://www.plataforma10.com.ar/",
+}
+
+_PATRON_BARRA_NO_SEPARADOR = re.compile(
+    r"(?:"
+    r"\b\d+\s*/\s*\d+(?:\s*/\s*\d+)?\b"  # 24/7, 3/6, 31/12/2026
+    r"|\b[a-záéíóúñ]/[a-záéíóúñ]\b"     # s/i, c/u, y/o, s/t, s/c, s/n, a/c, p/p, b/n
+    r"|\b(?:c/iva|s/iva|hs/d[ií]a|km/h)\b"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+_COMERCIOS_GENERICOS_EXACTOS = {
+    "marcas de moda",
+    "marcas seleccionadas",
+    "marcas adheridas",
+    "marcas participantes",
+    "todas las marcas",
+    "universidades",
+    "universidad",
+    "facu",
+    "facultad",
+    "facultades",
+    "institutos",
+    "colegios",
+    "educacion",
+    "cursos",
+    "comercios",
+    "comercios adheridos",
+    "comercios de barrio",
+    "comercios participantes",
+    "locales",
+    "locales adheridos",
+    "locales caba",
+    "locales seleccionados",
+    "todos los comercios",
+    "todos los rubros",
+    "varios comercios",
+    "tiendas adheridas",
+    "tiendas seleccionadas",
+    "supermercados",
+    "supermercados adheridos",
+    "hipermercados",
+    "mayoristas",
+    "almacenes",
+    "autoservicios",
+    "combustibles",
+    "combustible",
+    "estaciones de servicio",
+    "estaciones adheridas",
+    "nafta",
+    "naftas",
+    "farmacias",
+    "farmacias adheridas",
+    "perfumerias",
+    "perfumerias adheridas",
+    "restaurantes",
+    "restaurantes adheridos",
+    "restaurantes seleccionados",
+    "bares",
+    "cafeterias",
+    "cafeterias adheridas",
+    "gastronomia",
+    "heladerias",
+    "delivery",
+    "fast food",
+    "comida rapida",
+    "cines",
+    "cines adheridos",
+    "teatros",
+    "librerias",
+    "librerias adheridas",
+    "jugueterias",
+    "entretenimiento",
+    "ocio",
+    "indumentaria",
+    "ropa",
+    "moda",
+    "shoppings",
+    "shoppings adheridos",
+    "centros comerciales",
+    "calzado",
+    "deportes",
+    "casa de deportes",
+    "casas de deportes",
+    "hogar",
+    "construccion",
+    "pinturerias",
+    "ferreterias",
+    "decoracion",
+    "electro",
+    "electrodomesticos",
+    "tecnologia",
+    "carnicerias",
+    "granjas",
+    "pescaderias",
+    "verdulerias",
+    "panaderias",
+    "dieteticas",
+    "kioscos",
+    "ferias",
+    "mercados",
+    "turismo",
+    "viajes",
+    "hoteles",
+    "pasajes",
+    "aerolineas",
+    "vuelos",
+    "mascotas",
+    "veterinarias",
+    "pet shop",
+    "pet shops",
+    "petshops",
+    "transporte",
+    "movilidad",
+    "subte",
+    "colectivos",
+    "peajes",
+    "credito",
+    "debito",
+    "tarjeta",
+    "tarjetas",
+    "online",
+    "presencial",
+    "sucursales",
+    "web",
+    "app",
+    "tienda online",
+    "ecommerce",
+    "e-commerce",
+}
+
+_PATRONES_COMERCIO_GENERICO: Tuple[re.Pattern, ...] = (
+    re.compile(r"^marcas\s+de\s+", re.I),
+    re.compile(r"^tod[oa]s\s+l[oa]s?\s+", re.I),
+    re.compile(
+        r"^(?:locales|comercios|marcas|tiendas|farmacias|supermercados|restaurantes|"
+        r"librerias|cines|shoppings|estaciones|sucursales|casas|centros)\b.*"
+        r"\b(?:adherid[oa]s?|seleccionad[oa]s?|participantes|caba|gba|pba|cercania|pais)\b",
+        re.I,
+    ),
+)
+
+_PATRON_NOTA_GRUPAL_PARENTESIS = re.compile(
+    r"^(?P<base>.+?)\s*\((?P<nota>[^()]+)\)\s*$"
+)
+_KEYWORDS_NOTA_GRUPAL = (
+    "canje",
+    "voucher",
+    "puntos",
+    "ahorro",
+    "consumos",
+    "premia",
+    "quiero",
+    "superclub",
+    "uala+",
+    "modo",
+)
+
+_PATHS_PORTAL_GENERICO = {
+    "",
+    "/",
+    "/beneficios",
+    "/beneficios.html",
+    "/beneficios.php",
+    "/promos",
+    "/promociones",
+    "/personas",
+    "/personas/beneficios",
+    "/personas/beneficios.html",
+    "/personas/beneficios.php",
+    "/personas/promos",
+    "/personas/promociones",
+    "/banco/online/personas/beneficios",
+    "/semananacion",
+    "/cuentadni/contenidos/cdnibeneficios",
 }
 
 ALIAS_COMERCIOS = {
@@ -434,6 +994,17 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         or "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
     )
     vigencia_detalle = normalizar_vigencia_detalle(pm.get("vigencia_detalle"), fecha_fin)
+    url_fuente = str(pm.get("url_fuente") or "").strip()
+    clave_externa = str(pm.get("clave_externa") or "").strip()
+    if not clave_externa and isinstance(pm.get("id"), str) and "::" in pm["id"]:
+        clave_externa = pm["id"].strip()
+    if "url_fuente_es_generica" in pm:
+        url_fuente_es_generica = bool(pm.get("url_fuente_es_generica"))
+    else:
+        url_fuente_es_generica = es_url_fuente_generica(url_fuente, entidad)
+    url_comercio_oficial = str(pm.get("url_comercio_oficial") or "").strip()
+    if not url_comercio_oficial and url_fuente_es_generica:
+        url_comercio_oficial = resolver_dominio_oficial_comercio(comercio)
 
     return {
         "entidad": entidad,
@@ -450,7 +1021,10 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         "vigencia_detalle": vigencia_detalle,
         "fuente": fuente,
         "fecha_fin": fecha_fin,
-        "url_fuente": str(pm.get("url_fuente") or "").strip(),
+        "url_fuente": url_fuente,
+        "clave_externa": clave_externa,
+        "url_fuente_es_generica": url_fuente_es_generica,
+        "url_comercio_oficial": url_comercio_oficial,
         "exclusiones_criticas": exclusiones_criticas,
         "estado_acumulable": estado_acumulable,
         "detalle_acumulable": detalle_acumulable,
@@ -475,6 +1049,292 @@ def resolver_url_fuente(
         if ent_key in clave or clave in ent_key:
             return url
     return "https://www.modo.com.ar/promos"
+
+
+def _normalizar_url_comparacion(url: Any) -> Tuple[str, str, str]:
+    raw = str(url or "").strip()
+    if not raw or not raw.startswith(("http://", "https://")):
+        return "", "", ""
+    parsed = urlparse(raw)
+    host = (parsed.netloc or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = (parsed.path or "").rstrip("/").lower()
+    query = (parsed.query or "").strip()
+    return host, path, query
+
+
+_URLS_GENERICAS_CONOCIDAS = {
+    (_normalizar_url_comparacion(u)[0], _normalizar_url_comparacion(u)[1])
+    for u in (
+        *URLS_OFICIALES_ENTIDAD.values(),
+        *(f["url"] for f in FEEDS_OFICIALES),
+        "https://www.galicia.ar/personas/beneficios",
+        "https://beneficios.galicia.ar/",
+        "https://www.bna.com.ar/Personas/Beneficios",
+        "https://promoshub.modo.com.ar/promos",
+    )
+    if _normalizar_url_comparacion(u)[0]
+}
+
+
+def es_url_fuente_generica(url_fuente: Any, entidad: str = "") -> bool:
+    """
+    Devuelve True si `url_fuente` está vacía o apunta a una home/portal genérico
+    de beneficios de la entidad en lugar de una landing específica de la promo.
+    """
+    host, path, query = _normalizar_url_comparacion(url_fuente)
+    if not host:
+        return True
+    if query:
+        return False
+    if (host, path) in _URLS_GENERICAS_CONOCIDAS:
+        return True
+    if path in _PATHS_PORTAL_GENERICO:
+        return True
+    if entidad:
+        ent_url = resolver_url_fuente(entidad)
+        ent_host, ent_path, _ = _normalizar_url_comparacion(ent_url)
+        if ent_host and host == ent_host and path == ent_path:
+            return True
+    return False
+
+
+def resolver_dominio_oficial_comercio(comercio: str) -> str:
+    """Devuelve el dominio/landing oficial conocido del comercio o '' si no está en el mapa."""
+    base = re.sub(r"\s*\([^)]*\)\s*", " ", str(comercio or "")).strip()
+    for candidato in (comercio, base):
+        clave = normalizar_clave(candidato)
+        if clave in DOMINIOS_OFICIALES_COMERCIOS:
+            return DOMINIOS_OFICIALES_COMERCIOS[clave]
+    return ""
+
+
+def inferir_rubro_por_comercio(comercio: str, rubro_original: str = "") -> str:
+    """
+    Reasigna rubro por comercio usando `MAPA_RUBRO_POR_COMERCIO` y heurísticas explícitas.
+    Si no hay match seguro, conserva `rubro_original` (o 'Otros' si está vacío).
+    """
+    base = re.sub(r"\s*\([^)]*\)\s*", " ", str(comercio or "")).strip()
+    for candidato in (comercio, base):
+        clave = normalizar_clave(candidato)
+        if clave in MAPA_RUBRO_POR_COMERCIO:
+            return MAPA_RUBRO_POR_COMERCIO[clave]
+
+    clave_base = normalizar_clave(base or comercio)
+    if clave_base:
+        for rubro, patron in _HEURISTICAS_RUBRO_COMERCIO:
+            if patron.search(clave_base):
+                return rubro
+
+    rubro_limpio = " ".join(str(rubro_original or "").split()).strip()
+    return rubro_limpio or "Otros"
+
+
+def _es_comercio_generico(texto: str) -> bool:
+    clave = normalizar_clave(texto)
+    if not clave or len(clave) < 2 or clave.isdigit():
+        return True
+    if clave in _COMERCIOS_GENERICOS_EXACTOS:
+        return True
+    return any(pat.search(clave) for pat in _PATRONES_COMERCIO_GENERICO)
+
+
+def _split_barra_fuera_parentesis(texto: str) -> List[str]:
+    """Divide por '/' fuera de paréntesis respetando tokens protegidos (24/7, s/i, c/u, etc.)."""
+    placeholders: List[str] = []
+
+    def _mask(match: re.Match) -> str:
+        idx = len(placeholders)
+        placeholders.append(match.group(0))
+        return f"\x00MASK{idx}\x00"
+
+    protegido = _PATRON_BARRA_NO_SEPARADOR.sub(_mask, texto)
+    if "/" not in protegido:
+        return [texto]
+
+    partes: List[str] = []
+    actual: List[str] = []
+    profundidad = 0
+    for ch in protegido:
+        if ch == "(":
+            profundidad += 1
+            actual.append(ch)
+        elif ch == ")":
+            profundidad = max(0, profundidad - 1)
+            actual.append(ch)
+        elif ch == "/" and profundidad == 0:
+            partes.append("".join(actual))
+            actual = []
+        else:
+            actual.append(ch)
+    partes.append("".join(actual))
+
+    restauradas: List[str] = []
+    for p in partes:
+        for idx, orig in enumerate(placeholders):
+            p = p.replace(f"\x00MASK{idx}\x00", orig)
+        limpio = " ".join(p.split()).strip(" -·|")
+        if limpio:
+            restauradas.append(limpio)
+    return restauradas
+
+
+def _extraer_comercios_agrupados(comercio: str) -> Tuple[List[str], str]:
+    """
+    Detecta si `comercio` agrupa múltiples comercios/marcas separados por '/'.
+    Ignora abreviaturas/ratios (24/7, s/i, c/u, etc.), barras dentro de paréntesis
+    y descripciones genéricas (Marcas de Moda, Universidades / Facu, etc.).
+    Devuelve (lista_comercios_limpios, nota_grupal_parentesis) o ([], '') si no aplica desdoble.
+    """
+    texto = " ".join(str(comercio or "").split()).strip()
+    if not texto or "/" not in texto:
+        return [], ""
+
+    partes = _split_barra_fuera_parentesis(texto)
+    if len(partes) < 2:
+        return [], ""
+
+    nota_grupal = ""
+    if all("(" not in p for p in partes[:-1]):
+        m_nota = _PATRON_NOTA_GRUPAL_PARENTESIS.match(partes[-1])
+        if m_nota:
+            nota_cand = m_nota.group("nota").strip()
+            nota_norm = normalizar_clave(nota_cand)
+            if any(kw in nota_norm for kw in _KEYWORDS_NOTA_GRUPAL):
+                partes[-1] = m_nota.group("base").strip()
+                nota_grupal = nota_cand
+
+    concretos: List[str] = []
+    vistos: set = set()
+    for parte in partes:
+        if _es_comercio_generico(parte):
+            continue
+        limpio = limpiar_comercio(parte)
+        if _es_comercio_generico(limpio):
+            continue
+        clave = normalizar_clave(limpio)
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        concretos.append(limpio)
+
+    if len(concretos) < 2:
+        return [], ""
+    return concretos, nota_grupal
+
+
+def generar_id_desdoblado(promo_original: dict, comercio: str) -> str:
+    """
+    Genera un ID determinista derivado del registro original + comercio extraído
+    para garantizar idempotencia ante re-runs.
+    """
+    id_orig = promo_original.get("id")
+    id_orig_str = str(id_orig).strip() if id_orig is not None else ""
+    if id_orig_str:
+        prefijo_origen = id_orig_str
+        semilla_origen = f"id:{id_orig_str}"
+    else:
+        campos_identidad = (
+            normalizar_clave(str(promo_original.get("entidad") or "")),
+            normalizar_clave(str(promo_original.get("segmento") or "")),
+            normalizar_clave(str(promo_original.get("comercio") or "")),
+            normalizar_clave(str(promo_original.get("dias_semana") or promo_original.get("dias") or "")),
+            str(promo_original.get("porcentaje") or 0).strip(),
+            str(promo_original.get("tope_reintegro") or promo_original.get("tope") or 0).strip(),
+            normalizar_clave(str(promo_original.get("medio_pago") or "")),
+            str(promo_original.get("cuotas_sin_interes") or 0).strip(),
+            str(promo_original.get("fecha_fin") or promo_original.get("vigencia") or "").strip(),
+        )
+        hash_origen = hashlib.sha256("|".join(campos_identidad).encode("utf-8")).hexdigest()[:10]
+        prefijo_origen = f"promo_{hash_origen}"
+        semilla_origen = "|".join(campos_identidad)
+
+    comercio_norm = normalizar_clave(comercio)
+    slug = re.sub(r"[^a-z0-9]+", "-", comercio_norm).strip("-") or "comercio"
+    digest = hashlib.sha256(f"{semilla_origen}|{comercio_norm}".encode("utf-8")).hexdigest()[:10]
+    return f"{prefijo_origen}::{slug}::{digest}"
+
+
+def _anotar_trazabilidad_url(promo: dict, comercio: str) -> None:
+    entidad = str(promo.get("entidad") or "").strip()
+    url_actual = str(promo.get("url_fuente") or "").strip()
+    if not url_actual and entidad:
+        url_actual = resolver_url_fuente(entidad, url_actual)
+    es_generica = es_url_fuente_generica(url_actual, entidad)
+    url_comercio = resolver_dominio_oficial_comercio(comercio) if es_generica else ""
+    promo["url_fuente"] = url_actual
+    promo["url_fuente_es_generica"] = es_generica
+    promo["url_comercio_oficial"] = url_comercio
+
+
+def desdoblar_promos_agrupadas(promos: list[dict]) -> list[dict]:
+    """
+    Desdobla promociones cuyo campo `comercio` agrupa múltiples comercios/marcas
+    separados por `/` en filas independientes idempotentes antes del UPSERT a Turso.
+
+    - Ignora barras no separadoras (`24/7`, `s/i`, `c/u`, etc.) y textos genéricos
+      (`Marcas de Moda`, `Universidades / Facu`, etc.).
+    - Hereda entidad, días, porcentaje, tope, vigencia, medio de pago y `url_fuente`.
+    - Asigna un `id` determinista (y `clave_externa`) derivado del registro original
+      + comercio extraído para evitar duplicados en re-runs.
+    - Reasigna `rubro` por comercio cuando existe match en `MAPA_RUBRO_POR_COMERCIO`
+      o heurísticas, cayendo al rubro original si no hay match.
+    - Preserva `url_fuente` sin inventar deep-links rotos y anota `url_fuente_es_generica`
+      y `url_comercio_oficial` cuando corresponde.
+    """
+    if not promos:
+        return []
+
+    resultado: list[dict] = []
+    ids_emitidos: set = set()
+
+    for pm in promos:
+        if not isinstance(pm, dict):
+            continue
+
+        comercio_orig = str(pm.get("comercio") or "").strip()
+        comercios_extraidos, nota_grupal = _extraer_comercios_agrupados(comercio_orig)
+
+        if not comercios_extraidos:
+            fila = dict(pm)
+            _anotar_trazabilidad_url(fila, comercio_orig)
+            id_actual = fila.get("id")
+            clave_dedup = str(fila.get("clave_externa") or (id_actual if isinstance(id_actual, str) else "")).strip()
+            if clave_dedup:
+                if clave_dedup in ids_emitidos:
+                    continue
+                ids_emitidos.add(clave_dedup)
+            resultado.append(fila)
+            continue
+
+        rubro_original = str(pm.get("rubro") or "").strip()
+        id_origen = pm.get("id")
+        for comercio_ind in comercios_extraidos:
+            fila = dict(pm)
+            id_det = generar_id_desdoblado(pm, comercio_ind)
+            if id_det in ids_emitidos:
+                continue
+            ids_emitidos.add(id_det)
+
+            fila["id"] = id_det
+            fila["clave_externa"] = id_det
+            if id_origen is not None and str(id_origen).strip() != "":
+                fila["id_origen"] = id_origen
+            fila["comercio"] = comercio_ind
+            fila["rubro"] = inferir_rubro_por_comercio(comercio_ind, rubro_original=rubro_original)
+
+            if nota_grupal:
+                vig_actual = str(fila.get("vigencia_detalle") or "").strip()
+                if not vig_actual:
+                    fila["vigencia_detalle"] = nota_grupal
+                elif normalizar_clave(nota_grupal) not in normalizar_clave(vig_actual):
+                    fila["vigencia_detalle"] = f"{vig_actual} · {nota_grupal}"
+
+            _anotar_trazabilidad_url(fila, comercio_ind)
+            resultado.append(fila)
+
+    return resultado
 
 
 def calcular_alerta_vencimiento(hoy: datetime, vig_detalle: str, freq_tope: str) -> str:
@@ -2353,11 +3213,33 @@ def _ejecutar_en_lotes(
         turso_execute_pipeline(pipeline_url, auth_token, transaccion)
 
 
-def _buscar_promo_existente(existentes: List[dict], entidad: str, comercio: str) -> Optional[dict]:
+def _buscar_promo_existente(
+    existentes: List[dict],
+    entidad: str,
+    comercio: str,
+    clave_externa: str = "",
+) -> Optional[dict]:
+    clave_ext = str(clave_externa or "").strip()
+    if clave_ext:
+        for row in existentes:
+            if int(row.get("activa") or 0) != 1:
+                continue
+            if str(row.get("clave_externa") or "").strip() == clave_ext:
+                return row
+
     ent_n = normalizar_clave(entidad)
+    com_completo = normalizar_clave(comercio)
     com_base = normalizar_clave(comercio.split("/")[0])
-    if not com_base:
+    if not com_completo and not com_base:
         return None
+
+    for row in existentes:
+        if int(row.get("activa") or 0) != 1:
+            continue
+        row_ent = normalizar_clave(row.get("entidad", ""))
+        row_com = normalizar_clave(row.get("comercio", ""))
+        if ent_n in row_ent and com_completo == row_com:
+            return row
 
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
@@ -2372,6 +3254,9 @@ def _buscar_promo_existente(existentes: List[dict], entidad: str, comercio: str)
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
+        if clave_ext and "/" in str(row.get("comercio") or ""):
+            if _extraer_comercios_agrupados(str(row.get("comercio") or ""))[0]:
+                continue
         if ent_n in row_ent and com_base in row_com:
             return row
     return None
@@ -2410,6 +3295,9 @@ def asegurar_columnas_promociones_turso(pipeline_url: str, auth_token: str) -> N
         ("en_revision", "ALTER TABLE promociones ADD COLUMN en_revision INTEGER DEFAULT 0"),
         ("ultima_verificacion", "ALTER TABLE promociones ADD COLUMN ultima_verificacion TEXT DEFAULT ''"),
         ("url_fuente", "ALTER TABLE promociones ADD COLUMN url_fuente TEXT DEFAULT ''"),
+        ("clave_externa", "ALTER TABLE promociones ADD COLUMN clave_externa TEXT DEFAULT ''"),
+        ("url_fuente_es_generica", "ALTER TABLE promociones ADD COLUMN url_fuente_es_generica INTEGER DEFAULT 0"),
+        ("url_comercio_oficial", "ALTER TABLE promociones ADD COLUMN url_comercio_oficial TEXT DEFAULT ''"),
     ):
         if col_name not in existentes:
             try:
@@ -2686,7 +3574,7 @@ def ejecutar_actualizacion_turso(
             turso_token,
             "SELECT id, entidad, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
             "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa, "
-            "url_fuente, ultima_verificacion "
+            "url_fuente, ultima_verificacion, clave_externa, url_fuente_es_generica, url_comercio_oficial "
             "FROM promociones",
         )
         print(f"Promociones cargadas desde Turso: {len(existentes)}")
@@ -2812,7 +3700,14 @@ def ejecutar_actualizacion_turso(
                 msg = f"{msg} · OMITIDA"
             logs.append(f"{feed['nombre']}: {msg}")
 
-        # 4. Armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)
+        # 4. Desdoblar promos agrupadas y armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)
+        candidatas_pre_desdoble = len(candidatas)
+        candidatas = desdoblar_promos_agrupadas(candidatas)
+        if len(candidatas) != candidatas_pre_desdoble:
+            print(
+                f"[INFO] Desdoble de promos agrupadas: {candidatas_pre_desdoble} -> {len(candidatas)} candidatas"
+            )
+
         write_stmts: List[Tuple[str, Sequence[Any]]] = []
         actualizadas = 0
         insertadas = 0
@@ -2825,7 +3720,12 @@ def ejecutar_actualizacion_turso(
             if not pm:
                 continue
 
-            existente = _buscar_promo_existente(existentes, pm["entidad"], pm["comercio"])
+            existente = _buscar_promo_existente(
+                existentes,
+                pm["entidad"],
+                pm["comercio"],
+                clave_externa=pm["clave_externa"],
+            )
             if existente:
                 pid = existente["id"]
                 if pid in ids_actualizados:
@@ -2847,6 +3747,11 @@ def ejecutar_actualizacion_turso(
                         pm["url_fuente"],
                         existente.get("url_fuente"),
                     )
+                url_es_generica_update = es_url_fuente_generica(url_fuente_actualizada, pm["entidad"])
+                url_comercio_update = (
+                    pm["url_comercio_oficial"]
+                    or (resolver_dominio_oficial_comercio(pm["comercio"]) if url_es_generica_update else "")
+                )
                 fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
                 fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
                 vigencia_detalle_update = elegir_vigencia_detalle_merge(
@@ -2866,6 +3771,9 @@ def ejecutar_actualizacion_turso(
                         ultima_actualizacion = ?,
                         ultima_verificacion = ?,
                         url_fuente = ?,
+                        clave_externa = CASE WHEN ? != '' THEN ? ELSE clave_externa END,
+                        url_fuente_es_generica = ?,
+                        url_comercio_oficial = CASE WHEN ? != '' THEN ? ELSE url_comercio_oficial END,
                         estado_auditoria = 'Verificada',
                         activa = 1
                     WHERE id = ?
@@ -2883,6 +3791,11 @@ def ejecutar_actualizacion_turso(
                         hoy_iso,
                         ahora_str,
                         url_fuente_actualizada,
+                        pm["clave_externa"],
+                        pm["clave_externa"],
+                        1 if url_es_generica_update else 0,
+                        url_comercio_update,
+                        url_comercio_update,
                         pid,
                     ),
                 ))
@@ -2891,7 +3804,11 @@ def ejecutar_actualizacion_turso(
                 if pm["solo_actualizar_si_no_es_modo"] and pm["entidad"].upper() != "MODO":
                     continue
 
-                clave_ins = (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
+                clave_ins = (
+                    ("ext", pm["clave_externa"])
+                    if pm["clave_externa"]
+                    else (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
+                )
                 if clave_ins in claves_insertadas:
                     continue
                 claves_insertadas.add(clave_ins)
@@ -2905,6 +3822,11 @@ def ejecutar_actualizacion_turso(
                     else pm["medio_pago"]
                 )
                 url_fuente_nueva = resolver_url_fuente(pm["entidad"], pm["url_fuente"])
+                url_es_generica_nueva = es_url_fuente_generica(url_fuente_nueva, pm["entidad"])
+                url_comercio_nueva = (
+                    pm["url_comercio_oficial"]
+                    or (resolver_dominio_oficial_comercio(pm["comercio"]) if url_es_generica_nueva else "")
+                )
                 vigencia_detalle_nueva = pm["vigencia_detalle"]
 
                 write_stmts.append((
@@ -2915,14 +3837,16 @@ def ejecutar_actualizacion_turso(
                         cuotas_sin_interes, vigencia_detalle, fuente, activa,
                         ultima_actualizacion, ultima_verificacion, zona_geografica, estado_acumulable,
                         detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
-                        demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count
+                        demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count,
+                        clave_externa, url_fuente_es_generica, url_comercio_oficial
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, 1,
                         ?, ?, 'Todo el país', ?,
                         ?, 'Presencial y tienda online oficial', ?, ?,
-                        'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0
+                        'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0,
+                        ?, ?, ?
                     )
                     """,
                     (
@@ -2947,6 +3871,9 @@ def ejecutar_actualizacion_turso(
                         pm["exclusiones_criticas"],
                         url_fuente_nueva,
                         pm["fecha_fin"],
+                        pm["clave_externa"],
+                        1 if url_es_generica_nueva else 0,
+                        url_comercio_nueva,
                     ),
                 ))
                 insertadas += 1
@@ -3168,12 +4095,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for feed in feeds:
             ok, estado, texto = consultar_portal_oficial(feed)
             promos = (
-                parsear_promos_con_gemini(
-                    entidad=feed["entidad"],
-                    tipo_entidad=feed["tipo_entidad"],
-                    url_fuente=feed["url"],
-                    texto_web=texto,
-                    hoy_iso=hoy_iso,
+                desdoblar_promos_agrupadas(
+                    parsear_promos_con_gemini(
+                        entidad=feed["entidad"],
+                        tipo_entidad=feed["tipo_entidad"],
+                        url_fuente=feed["url"],
+                        texto_web=texto,
+                        hoy_iso=hoy_iso,
+                    )
                 )
                 if ok
                 else []
