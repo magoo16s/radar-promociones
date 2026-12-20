@@ -2023,26 +2023,36 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
         "Accept": "application/json",
     }
     try:
-        r = requests.get(
-            api_url,
-            params={"criterioDeOrden": "Ahorro", "page": 1, "pageSize": 50},
-            headers=headers,
-            timeout=20,
-        )
-        if not r.ok:
-            return False, f"API Galicia HTTP {r.status_code}", ""
-        items = r.json().get("data", {}).get("list", [])
         lineas = []
-        for x in items:
-            titulo = (x.get("titulo") or "").strip()
-            promo = (x.get("promocion") or "").strip()
-            if not titulo or not promo:
-                continue
-            rubro = (x.get("subtitulo") or "").strip()
-            dias = (x.get("leyendaDiasAplicacion") or "").strip()
-            hasta = (x.get("fechaHasta") or "")[:10]
-            extra = " · Eminent" if x.get("eminent") else ""
-            lineas.append(f"- {titulo} ({rubro}): {promo}{extra} | {dias} | hasta {hasta}")
+        vistos: set[tuple[str, str, str]] = set()
+        for page in (1, 2):
+            r = requests.get(
+                api_url,
+                params={"criterioDeOrden": "Ahorro", "page": page, "pageSize": 50},
+                headers=headers,
+                timeout=20,
+            )
+            if not r.ok:
+                if page == 1:
+                    return False, f"API Galicia HTTP {r.status_code}", ""
+                break
+            items = r.json().get("data", {}).get("list", [])
+            if not items:
+                break
+            for x in items:
+                titulo = (x.get("titulo") or "").strip()
+                promo = (x.get("promocion") or "").strip()
+                if not titulo or not promo:
+                    continue
+                dias = (x.get("leyendaDiasAplicacion") or "").strip()
+                clave = (titulo.lower(), promo.lower(), dias.lower())
+                if clave in vistos:
+                    continue
+                vistos.add(clave)
+                rubro = (x.get("subtitulo") or "").strip()
+                hasta = (x.get("fechaHasta") or "")[:10]
+                extra = " · Eminent" if x.get("eminent") else ""
+                lineas.append(f"- {titulo} ({rubro}): {promo}{extra} | {dias} | hasta {hasta}")
         texto = "\n".join(lineas)[:15000]
         return bool(texto), f"API Galicia · {len(lineas)} promos", texto
     except Exception as exc:
