@@ -2698,19 +2698,22 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
 
 def _inferir_rubro_modo(comercio: str) -> str:
     c = (comercio or "").lower()
+    if "hipertehuelche" in c:
+        return "Hogar y Construcción"
     reglas = [
-        ("Supermercados", ("jumbo", "coto", "makro", "dia", "carrefour", "changom", "disco", "vea", "libertad", "diarco", "vital", "toledo", "super", "hiper", "mayorista", "yaguar", "cooperativa")),
-        ("Farmacias y Perfumerías", ("farma", "simplicity", "pigmento", "juleriaque", "leloir", "perfum", "beauty", "selma", "dr. ahorro")),
+        ("Carnicerías y Granjas", ("granja", "carnicer", "poller", "frigorífico", "frigorifico")),
+        ("Supermercados", ("jumbo", "coto", "makro", "dia", "carrefour", "changom", "disco", "vea", "libertad", "diarco", "vital", "toledo", "la anónima", "la anonima", "josimar", "masgo", "el tunel", "distribuidora popular", "vacalin", "lacteos", "lácteos", "super", "hiper", "mayorista", "yaguar", "cooperativa")),
+        ("Farmacias y Perfumerías", ("farma", "simplicity", "pigmento", "juleriaque", "leloir", "perfum", "beauty", "selma", "dr. ahorro", "openfarma", "farmacity", "maitén", "maiten")),
         ("Combustibles", ("ypf", "shell", "axion", "puma energy", "gulf", "combustible", "nafta")),
-        ("Gastronomía", ("pedidosya", "rappi", "mcdonald", "burger", "mostaza", "starbucks", "havanna", "grido", "freddo", "helad", "gastronom", "restauran", "café", "cafe")),
+        ("Gastronomía", ("pedidosya", "rappi", "mcdonald", "burger", "mostaza", "starbucks", "havanna", "grido", "freddo", "helad", "gastronom", "restauran", "café", "cafe", "paco garcia")),
         ("Electro y Tecnología", ("samsung", "fravega", "frávega", "musimundo", "cetrogar", "megatone", "naldo", "on city", "electro", "tecno", "motorola", "philips")),
-        ("Deportes y Calzado", ("dexter", "moov", "stock center", "sporting", "nike", "adidas", "champion", "solo deportes", "grid", "calzado")),
-        ("Hogar y Construcción", ("sodimac", "easy", "pinturer", "hogar", "construc", "blaisten", "prestige", "colchón", "colchon")),
+        ("Deportes y Calzado", ("dexter", "moov", "stock center", "sporting", "nike", "adidas", "champion", "solo deportes", "grid", "calzado", "mizuno", "showsport", "under armour")),
+        ("Hogar y Construcción", ("sodimac", "easy", "pinturer", "hogar", "construc", "blaisten", "prestige", "colchón", "colchon", "arredo", "bedtime")),
         ("Indumentaria y Shoppings", ("shopping", "indumentaria", "zara", "lacoste", "levis", "levi's", "kevingston", "bensimon", "prüne", "prune")),
         ("Turismo", ("aerolíneas", "aerolineas", "almundo", "plataforma 10", "plataforma10", "despegar", "viajes", "hoteles", "pasajes")),
         ("Mascotas", ("veterinaria", "pet shop", "petshop", "mascotas", "ikeipet", "centro pet", "chulos", "nutrican")),
         ("Educación", ("colegio público", "colegio publico", "consejo profesional", "cpce", "facultad", "universidad", "educación", "educacion")),
-        ("Transporte y Movilidad", ("subte", "colectivo", "movilidad", "transporte", "telepase")),
+        ("Transporte y Movilidad", ("subte", "colectivo", "movilidad", "transporte", "telepase", "americars", "autoshop")),
     ]
     for rubro, claves in reglas:
         if any(k in c for k in claves):
