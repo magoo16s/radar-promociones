@@ -1644,7 +1644,7 @@ SQL_PROMOS_VIGENTES_FALLBACK = (
     "0 AS url_fuente_es_generica, NULL AS url_comercio_oficial, "
     "'' AS exclusiones_tags, 0 AS exclusiones_habituales_super, NULL AS exclusiones_habituales_texto "
     "FROM promociones "
-    "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
+    "WHERE activa = 1 AND COALESCE(en_revision, 0) = 0 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
 )
 SQL_PROMOS_VIGENTES = (
     "SELECT id, entidad, tipo_entidad, segmento, rubro, comercio, dias_semana, "
@@ -1657,7 +1657,7 @@ SQL_PROMOS_VIGENTES = (
     "url_fuente_es_generica, url_comercio_oficial, "
     "exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto "
     "FROM promociones "
-    "WHERE activa = 1 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
+    "WHERE activa = 1 AND COALESCE(en_revision, 0) = 0 AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'"
 )
 TURSO_TIMEOUT_SECONDS = 15.0
 
