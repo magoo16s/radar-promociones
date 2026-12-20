@@ -2026,20 +2026,28 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
         "Origin": "https://beneficios.galicia.ar",
         "Referer": "https://beneficios.galicia.ar/",
         "Accept": "application/json",
+        "Accept-Language": "es-AR,es;q=0.9",
     }
     try:
         lineas = []
         vistos: set[tuple[str, str, str]] = set()
         for page in (1, 2):
-            r = requests.get(
-                api_url,
-                params={"criterioDeOrden": "Ahorro", "page": page, "pageSize": 50},
-                headers=headers,
-                timeout=20,
-            )
-            if not r.ok:
+            r = None
+            max_intentos = 3 if page == 1 else 1
+            for intento in range(max_intentos):
+                r = requests.get(
+                    api_url,
+                    params={"criterioDeOrden": "Ahorro", "page": page, "pageSize": 25},
+                    headers=headers,
+                    timeout=20,
+                )
+                if r.ok or r.status_code not in (403, 429) or intento == max_intentos - 1:
+                    break
+                time.sleep(1.5 * (intento + 1))
+            if r is None or not r.ok:
                 if page == 1:
-                    return False, f"API Galicia HTTP {r.status_code}", ""
+                    code = r.status_code if r is not None else "sin_respuesta"
+                    return False, f"API Galicia HTTP {code}", ""
                 break
             items = r.json().get("data", {}).get("list", [])
             if not items:
@@ -2083,14 +2091,31 @@ def _consultar_ciudad_api(limit_total: int = 80) -> Tuple[bool, str, str]:
     session.headers.update({
         "User-Agent": HEADERS_HTTP["User-Agent"],
         "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "es-AR,es;q=0.9",
         "Content-Type": "application/json",
+        "Origin": "https://www.bancociudad.com.ar",
         "Referer": "https://www.bancociudad.com.ar/beneficios/",
     })
 
     try:
-        r_init = session.post(f"{base_url}/inicializacion", json={"data": {}, "header": {}}, timeout=15)
-        if not r_init.ok:
-            return False, f"API Banco Ciudad inicializacion HTTP {r_init.status_code}", ""
+        try:
+            session.get(
+                "https://www.bancociudad.com.ar/beneficios/",
+                headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
+                timeout=12,
+            )
+        except requests.RequestException:
+            pass
+
+        r_init = None
+        for intento in range(3):
+            r_init = session.post(f"{base_url}/inicializacion", json={"data": {}, "header": {}}, timeout=15)
+            if r_init.ok or r_init.status_code not in (403, 429) or intento == 2:
+                break
+            time.sleep(1.5 * (intento + 1))
+        if r_init is None or not r_init.ok:
+            code = r_init.status_code if r_init is not None else "sin_respuesta"
+            return False, f"API Banco Ciudad inicializacion HTTP {code}", ""
         ret_init = (r_init.json() or {}).get("retorno")
         if not isinstance(ret_init, dict):
             return False, "API Banco Ciudad inicializacion inválida", ""
