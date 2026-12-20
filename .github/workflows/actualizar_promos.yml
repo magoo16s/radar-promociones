@@ -89,14 +89,13 @@ jobs:
           if [ "$RC" -ne 0 ]; then
             RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             RESUMEN=$(tail -n 12 /tmp/verify_post_scraping.log | tr -d '\r')
-            MSG=$(printf "⚠️ *Radar Promociones*: falló la verificación post-scraping (exit %s)\n• Workflow: %s\n• Run: %s\n\n\`\`\`\n%s\n\`\`\`" \
+            MSG=$(printf "Radar Promociones: fallo la verificacion post-scraping (exit %s)\nWorkflow: %s\nRun: %s\n\n%s" \
               "$RC" "$GITHUB_WORKFLOW" "$RUN_URL" "$RESUMEN")
 
             if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
               curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
                 --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
                 --data-urlencode "text=${MSG}" \
-                --data-urlencode "parse_mode=Markdown" \
                 --data-urlencode "disable_web_page_preview=true" >/dev/null || true
             fi
             exit "$RC"
