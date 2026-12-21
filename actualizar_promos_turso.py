@@ -4184,6 +4184,88 @@ def verificar_cobertura_estacional(
     return faltantes
 
 
+UMBRAL_CAIDA_SALUD_ENTIDAD = 0.50  # Alerta si una entidad cae >= 50% respecto a la corrida anterior
+UMBRAL_MINIMO_PROMOS_POR_ENTIDAD: Dict[str, int] = {
+    "Banco Macro": 5,
+    "Banco Santander": 5,
+    "Banco Galicia": 5,
+    "Banco Ciudad": 5,
+    "Banco Nación": 5,
+    "Banco Supervielle": 3,
+    "MODO": 5,
+    "Cuenta DNI": 3,
+}
+ENTIDADES_SALUD_TIER1: Tuple[str, ...] = tuple(UMBRAL_MINIMO_PROMOS_POR_ENTIDAD.keys())
+
+
+def monitorear_salud_por_fuente(
+    conteos_antes: Dict[str, int],
+    conteos_despues: Dict[str, int],
+    umbrales_minimos: Optional[Dict[str, int]] = None,
+    umbral_caida: float = UMBRAL_CAIDA_SALUD_ENTIDAD,
+) -> List[str]:
+    """
+    Monitor de Salud por Fuente (solo entidades Tier 1 con conector activo):
+    Compara la cantidad de promos activas post-corrida contra la corrida anterior
+    y el umbral mínimo configurable para cada entidad en ENTIDADES_SALUD_TIER1.
+    Registra [WARN] cuando una entidad Tier 1 cae bruscamente, queda debajo del mínimo
+    o en 0, y devuelve la lista de alertas para sumar a Telegram.
+    """
+    umbrales = UMBRAL_MINIMO_PROMOS_POR_ENTIDAD if umbrales_minimos is None else umbrales_minimos
+    tier1_por_clave: Dict[str, str] = {
+        normalizar_clave(ent): ent for ent in ENTIDADES_SALUD_TIER1 if normalizar_clave(ent)
+    }
+
+    antes_norm: Dict[str, int] = {}
+    for k, v in (conteos_antes or {}).items():
+        ck = normalizar_clave(str(k))
+        if ck:
+            antes_norm[ck] = antes_norm.get(ck, 0) + int(v or 0)
+
+    despues_norm: Dict[str, int] = {}
+    for k, v in (conteos_despues or {}).items():
+        ck = normalizar_clave(str(k))
+        if ck:
+            despues_norm[ck] = despues_norm.get(ck, 0) + int(v or 0)
+
+    umbrales_norm: Dict[str, int] = {}
+    for ent, minimo in umbrales.items():
+        clave = normalizar_clave(ent)
+        if clave in tier1_por_clave:
+            umbrales_norm[clave] = max(0, int(minimo))
+
+    claves_evaluar: List[str] = [
+        clave for clave in tier1_por_clave if clave in umbrales_norm
+    ]
+
+    alertas: List[str] = []
+    for clave in claves_evaluar:
+        nombre = tier1_por_clave[clave]
+        antes = int(antes_norm.get(clave, 0))
+        despues = int(despues_norm.get(clave, 0))
+        minimo = int(umbrales_norm.get(clave, 0))
+
+        alerta: Optional[str] = None
+        if despues == 0 and (antes > 0 or minimo > 0):
+            alerta = f"{nombre}: 0 promos activas (antes: {antes}, mínimo: {minimo})"
+        elif antes >= 2 and despues < antes and ((antes - despues) / antes) >= umbral_caida:
+            caida_pct = ((antes - despues) / antes) * 100.0
+            alerta = f"{nombre}: caída brusca del {caida_pct:.0f}% ({antes} -> {despues} activas)"
+        elif minimo > 0 and despues < minimo:
+            alerta = f"{nombre}: por debajo del mínimo ({despues} < {minimo} activas; antes: {antes})"
+
+        if alerta:
+            print(f"[WARN] Monitor de salud · {alerta}")
+            alertas.append(alerta)
+
+    if not alertas:
+        print(
+            f"[OK] Monitor de salud por fuente (Tier 1): sin anomalías "
+            f"({len(claves_evaluar)} entidades monitoreadas)."
+        )
+    return alertas
+
+
 def _es_texto_combustible(texto: str) -> bool:
     return bool(PATRON_COMBUSTIBLES_MEDIODIA.search(normalizar_clave(texto)))
 
@@ -4223,11 +4305,12 @@ def _formatear_mensaje_telegram(
     insertadas: int = 0,
     error_critico: Optional[str] = None,
     mediodia: bool = False,
+    alertas_salud: Sequence[str] = (),
 ) -> str:
     prefijo = "[Corrida Mediodía] " if mediodia else ""
     if error_critico:
         titulo = f"🚨 {prefijo}ERROR CRÍTICO - Actualización Promos Turso"
-    elif fuentes_protegidas or estado_cache.startswith("Falló"):
+    elif fuentes_protegidas or alertas_salud or estado_cache.startswith("Falló"):
         titulo = f"⚠️ {prefijo}Actualización Promos Turso (con advertencias)"
     else:
         titulo = f"✅ {prefijo}Actualización Promos Turso completada"
@@ -4254,6 +4337,12 @@ def _formatear_mensaje_telegram(
             lineas.append(f"• {adv}")
     else:
         lineas.append("🛡️ Fuentes protegidas: Ninguna (integridad OK)")
+
+    if alertas_salud:
+        lineas.append("")
+        lineas.append(f"🩺 Monitor de salud por fuente ({len(alertas_salud)}):")
+        for al in alertas_salud:
+            lineas.append(f"• {al}")
 
     return "\n".join(lineas)
 
@@ -4856,6 +4945,20 @@ def ejecutar_actualizacion_turso(
         except Exception as exc:
             print(f"[WARN] No se pudo completar el check de cobertura estacional: {exc}")
 
+        # 6c. Monitor de salud por fuente (comparación post-corrida vs corrida anterior y umbrales mínimos)
+        alertas_salud: List[str] = []
+        try:
+            conteos_por_entidad_post, _, _ = consultar_conteos_vigentes_turso(
+                pipeline_url,
+                turso_token,
+            )
+            alertas_salud = monitorear_salud_por_fuente(
+                conteos_antes=conteos_por_entidad,
+                conteos_despues=conteos_por_entidad_post,
+            )
+        except Exception as exc:
+            print(f"[WARN] No se pudo completar el monitor de salud por fuente: {exc}")
+
         # 7. Limpiar caché en memoria de Render al instante
         cache_ok = False
         if cache_clear_url:
@@ -4873,6 +4976,7 @@ def ejecutar_actualizacion_turso(
             actualizadas=actualizadas,
             insertadas=insertadas,
             mediodia=mediodia,
+            alertas_salud=alertas_salud,
         )
         telegram_ok = enviar_notificacion_telegram(mensaje_telegram)
 
@@ -4888,6 +4992,7 @@ def ejecutar_actualizacion_turso(
             "fuentes_ok": ok_count,
             "fuentes_total": len(feeds_activos),
             "fuentes_protegidas": fuentes_protegidas,
+            "alertas_salud": alertas_salud,
             "cache_cleared": cache_ok,
             "telegram_enviado": telegram_ok,
         }
