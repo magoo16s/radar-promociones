@@ -4365,6 +4365,24 @@ def ejecutar_actualizacion_turso(
             (),
         ))
 
+        # 5b. Normalizar estado_auditoria para evitar que el UPSERT lo pise con 'Verificada'
+        write_stmts.append((
+            "UPDATE promociones SET estado_auditoria = 'Pendiente_verificacion' "
+            "WHERE activa = 1 "
+            "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión') "
+            "AND COALESCE(fecha_fin, '') = '' "
+            "AND COALESCE(tope_reintegro, 0) = 0",
+            (),
+        ))
+        write_stmts.append((
+            "UPDATE promociones SET estado_auditoria = 'Verificada_parcial' "
+            "WHERE activa = 1 "
+            "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión', 'Pendiente_verificacion') "
+            "AND COALESCE(url_fuente_es_generica, 0) = 1 "
+            "AND (COALESCE(fecha_fin, '') = '' OR COALESCE(tope_reintegro, 0) = 0)",
+            (),
+        ))
+
         alertas_actualizadas = 0
         for row in existentes:
             pid = row["id"]
