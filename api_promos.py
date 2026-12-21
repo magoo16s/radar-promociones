@@ -2912,9 +2912,21 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             error=exc,
         )
 
+    resp_norm = (respuesta or "").lower()
+    sin_coincidencia = any(
+        frase in resp_norm
+        for frase in (
+            "no encontré promociones",
+            "no encontre promociones",
+            "no hay promociones",
+            "sin promociones disponibles",
+        )
+    )
+    promos_finales = [] if sin_coincidencia else promos_estructuradas
+
     resultado = {
         "respuesta": respuesta,
-        "promos": promos_estructuradas,
+        "promos": promos_finales,
         "provider": provider,
         "fallback": fallback,
         "respaldo": fallback,

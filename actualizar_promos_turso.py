@@ -1925,7 +1925,16 @@ def _consultar_playdigital_api(bank_uuid: str, entidad: str, limit: int = 25) ->
                 comercio, beneficio = rows[0], rows[1]
                 tope = next((r for r in rows[2:] if r.isdigit() and int(r) > 0), "")
                 tope_txt = f" | Tope ${tope}" if tope else ""
-                lineas.append(f"- {comercio}: {beneficio}{tope_txt} | Banco {entidad}")
+                stop_raw = str(c.get("stop_date") or "").strip()
+                hasta = stop_raw[:10] if len(stop_raw) >= 10 else ""
+                hasta_txt = f" | hasta {hasta}" if hasta else ""
+                dias = c.get("days_of_week")
+                dias_txt = ""
+                if isinstance(dias, list) and dias:
+                    dias_txt = f" | {', '.join(str(d).strip() for d in dias if str(d).strip())}"
+                slug = str(c.get("slug") or "").strip()
+                slug_txt = f" | slug:{slug}" if slug else ""
+                lineas.append(f"- {comercio}: {beneficio}{tope_txt}{dias_txt}{hasta_txt}{slug_txt} | Banco {entidad}")
         texto = "\n".join(lineas)[:15000]
         return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos", texto
     except Exception as exc:
