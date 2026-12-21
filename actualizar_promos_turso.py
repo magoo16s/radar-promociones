@@ -1895,7 +1895,7 @@ def _consultar_playwright(url: str) -> Tuple[bool, str, str]:
 
 
 def _consultar_playdigital_api(bank_uuid: str, entidad: str, limit: int = 25) -> Tuple[bool, str, str]:
-    api_url = "https://rewards-handler.playdigital.com.ar/slots/"
+    api_url = "https://rewards-handler.playdigital.com.ar/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json",
