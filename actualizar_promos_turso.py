@@ -51,17 +51,17 @@ URLS_OFICIALES_ENTIDAD = {
     "banco macro": "https://www.macro.com.ar/beneficios",
     "banco galicia": "https://www.galicia.ar/personas/promociones",
     "banco santander": "https://www.santander.com.ar/banco/online/personas/beneficios",
-    "bbva": "https://www.bbva.com.ar/personas/beneficios.html",
+    "bbva": "https://go.bbva.com.ar/fgo/#/",
     "banco provincia": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
     "cuenta dni": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios",
     "banco ciudad": "https://www.bancociudad.com.ar/beneficios/",
     "banco nacion": "https://semananacion.com.ar/semananacion",
     "icbc": "https://www.beneficios.icbc.com.ar/",
     "banco supervielle": "https://www.supervielle.com.ar/personas/beneficios",
-    "banco patagonia": "https://www.bancopatagonia.com.ar/personas/beneficios.php",
-    "banco hipotecario": "https://www.hipotecario.com.ar/personas/beneficios/",
-    "banco credicoop": "https://www.bancocredicoop.coop/personas/beneficios",
-    "banco comafi": "https://www.comafi.com.ar/beneficios.html",
+    "banco patagonia": "https://www.bancopatagonia.com.ar/personas/tarjetas/tarjeta-patagonia-mas.php",
+    "banco hipotecario": "https://www.hipotecario.com.ar/personas/beneficios-personas/",
+    "banco credicoop": "https://www.beneficios.bancocredicoop.coop/coop/beneficios/",
+    "banco comafi": "https://www.comafi.com.ar/beneficios-unico.aspx",
     "modo": "https://www.modo.com.ar/promos",
     "mercado pago": "https://www.mercadopago.com.ar/beneficios",
     "personal pay": "https://www.personalpay.com.ar/beneficios",
@@ -1900,51 +1900,223 @@ def _consultar_playwright(url: str) -> Tuple[bool, str, str]:
     return bool(texto.strip()), f"Playwright · {pcts} señales %", texto
 
 
-def _consultar_playdigital_api(bank_uuid: str, entidad: str, limit: int = 25) -> Tuple[bool, str, str]:
+_DIAS_PLAYDIGITAL_MAP = {
+    "L": "Lunes",
+    "M": "Martes",
+    "X": "Miércoles",
+    "J": "Jueves",
+    "V": "Viernes",
+    "S": "Sábado",
+    "D": "Domingo",
+}
+
+# Bancos Ola 1 integrados vía Play Digital Slots (UUIDs oficiales verificados en /banks)
+PLAYDIGITAL_BANCOS_OLA1: Tuple[Dict[str, Any], ...] = (
+    {
+        "entidad": "BBVA",
+        "tipo_entidad": "Banco",
+        "bank_uuid": "049ad22b-c0f0-4733-be35-e31256801ce8",
+        "url": "https://go.bbva.com.ar/fgo/#/",
+        "limit": 60,
+    },
+    {
+        "entidad": "ICBC",
+        "tipo_entidad": "Banco",
+        "bank_uuid": "bcfcac03-6f79-4995-bfab-7b8916b0747a",
+        "url": "https://www.beneficios.icbc.com.ar/",
+        "limit": 60,
+    },
+    {
+        "entidad": "Banco Patagonia",
+        "tipo_entidad": "Banco",
+        "bank_uuid": "467504f6-caaf-4ead-b65b-1e6695ae6202",
+        "url": "https://www.bancopatagonia.com.ar/personas/tarjetas/tarjeta-patagonia-mas.php",
+        "limit": 60,
+    },
+    {
+        "entidad": "Banco Hipotecario",
+        "tipo_entidad": "Banco",
+        "bank_uuid": "b164059a-b71a-11ea-b3de-0242ac130004",
+        "url": "https://www.hipotecario.com.ar/personas/beneficios-personas/",
+        "limit": 60,
+    },
+    {
+        "entidad": "Banco Credicoop",
+        "tipo_entidad": "Banco",
+        "bank_uuid": "b59fbc01-420f-4d88-8d53-be17029bc4ba",
+        "url": "https://www.beneficios.bancocredicoop.coop/coop/beneficios/",
+        "limit": 60,
+    },
+    {
+        "entidad": "Banco Comafi",
+        "tipo_entidad": "Banco",
+        "bank_uuid": "ce8aabb1-f663-4832-82ec-de9b5b572aa1",
+        "url": "https://www.comafi.com.ar/beneficios-unico.aspx",
+        "limit": 60,
+    },
+)
+
+
+def _decodificar_dias_playdigital(dias_raw: Any) -> str:
+    """Decodifica days_of_week de Play Digital (string compacto 'LMXJVSD'/'L' o lista)."""
+    if not dias_raw:
+        return ""
+    if isinstance(dias_raw, list):
+        return ", ".join(str(d).strip() for d in dias_raw if str(d).strip())
+    txt = str(dias_raw).strip()
+    if not txt:
+        return ""
+    compacto = txt.upper()
+    if re.fullmatch(r"[LMXJVSD]+", compacto):
+        orden = ["L", "M", "X", "J", "V", "S", "D"]
+        presentes = [_DIAS_PLAYDIGITAL_MAP[ch] for ch in orden if ch in compacto]
+        return ", ".join(presentes)
+    return txt
+
+
+def _normalizar_segmento_entidad(entidad: str, texto: str = "") -> str:
+    """Normaliza segmento bancario según entidad y señales textuales sin inventar categorías."""
+    ent_n = normalizar_clave(entidad)
+    txt_n = normalizar_clave(texto)
+    if not txt_n:
+        return "Cartera General"
+    if "icbc" in ent_n and "exclusive" in txt_n:
+        return "Exclusive Banking"
+    if "patagonia" in ent_n and "singular" in txt_n:
+        return "Patagonia Singular"
+    if "hipotecario" in ent_n and ("buho one" in txt_n or "buho" in txt_n):
+        return "Búho One"
+    if "comafi" in ent_n and "unico" in txt_n:
+        return "Comafi Único"
+    if "macro" in ent_n:
+        if "selecta" in txt_n:
+            return "Selecta"
+        if "preferencial" in txt_n:
+            return "Preferencial"
+    if "galicia" in ent_n and "eminent" in txt_n:
+        return "Éminent"
+    if "santander" in ent_n and "select" in txt_n:
+        return "Select"
+    if "bbva" in ent_n and ("premium" in txt_n or "world" in txt_n):
+        return "Premium"
+    if "supervielle" in ent_n and "identite" in txt_n:
+        return "Identité"
+    if any(k in txt_n for k in ("jubilados", "haberes", "plan sueldo")):
+        return "Plan Sueldo / Jubilados"
+    return "Cartera General"
+
+
+def _consultar_playdigital_api(
+    bank_uuid: str,
+    entidad: str,
+    limit: int = 25,
+    timeout: float = 12.0,
+    max_intentos: int = 2,
+) -> Tuple[bool, str, str]:
     api_url = "https://rewards-handler.playdigital.com.ar/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json",
     }
     try:
-        r = requests.get(
-            api_url,
-            params={
-                "slots": "web-banco-hub-promos_corriendo",
-                "source": "web_bank",
-                "banks": bank_uuid,
-                "origin": "web_bank",
-                "slot_info": "false",
-                "limit": limit,
-                "fcalcstatus": "running",
-            },
-            headers=headers,
-            timeout=20,
-        )
-        if not r.ok:
-            return False, f"API PlayDigital {entidad} HTTP {r.status_code}", ""
+        r = None
+        for intento in range(max(1, max_intentos)):
+            try:
+                r = requests.get(
+                    api_url,
+                    params={
+                        "slots": "web-banco-hub-promos_corriendo",
+                        "source": "web_bank",
+                        "banks": bank_uuid,
+                        "origin": "web_bank",
+                        "slot_info": "false",
+                        "limit": limit,
+                        "fcalcstatus": "running",
+                    },
+                    headers=headers,
+                    timeout=timeout,
+                )
+            except requests.RequestException:
+                if intento + 1 >= max_intentos:
+                    raise
+                time.sleep(1.0)
+                continue
+            if r.ok or r.status_code == 403 or intento + 1 >= max_intentos:
+                break
+            if r.status_code in (429, 500, 502, 503, 504):
+                time.sleep(1.0 * (intento + 1))
+                continue
+            break
+
+        if r is None or not r.ok:
+            code = r.status_code if r is not None else "sin_respuesta"
+            return False, f"API PlayDigital {entidad} HTTP {code}", ""
         cards = r.json().get("data", {}).get("cards", [])
         lineas = []
         for c in cards:
             rows = [str(item.get("text")).strip() for item in c.get("content", {}).get("row", []) if item.get("text")]
             if len(rows) >= 2:
                 comercio, beneficio = rows[0], rows[1]
-                tope = next((r for r in rows[2:] if r.isdigit() and int(r) > 0), "")
+                tope = next((r_txt for r_txt in rows[2:] if r_txt.isdigit() and int(r_txt) > 0), "")
                 tope_txt = f" | Tope ${tope}" if tope else ""
+                extras_texto = [
+                    r_txt for r_txt in rows[2:]
+                    if not r_txt.isdigit() and len(r_txt) <= 80
+                ]
+                extras_txt = f" | {' · '.join(extras_texto)}" if extras_texto else ""
                 stop_raw = str(c.get("stop_date") or "").strip()
-                hasta = stop_raw[:10] if len(stop_raw) >= 10 else ""
+                hasta = _parsear_fecha_ciudad_art(stop_raw) or (stop_raw[:10] if len(stop_raw) >= 10 else "")
                 hasta_txt = f" | hasta {hasta}" if hasta else ""
-                dias = c.get("days_of_week")
-                dias_txt = ""
-                if isinstance(dias, list) and dias:
-                    dias_txt = f" | {', '.join(str(d).strip() for d in dias if str(d).strip())}"
+                dias_dec = _decodificar_dias_playdigital(c.get("days_of_week"))
+                dias_txt = f" | {dias_dec}" if dias_dec else ""
                 slug = str(c.get("slug") or "").strip()
                 slug_txt = f" | slug:{slug}" if slug else ""
-                lineas.append(f"- {comercio}: {beneficio}{tope_txt}{dias_txt}{hasta_txt}{slug_txt} | Banco {entidad}")
+                lineas.append(
+                    f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{slug_txt} | Banco {entidad}"
+                )
         texto = "\n".join(lineas)[:15000]
         return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos", texto
     except Exception as exc:
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
+
+
+def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[str]]:
+    """
+    Recolecta promos de bancos Ola 1 (BBVA, ICBC, Patagonia, Hipotecario, Credicoop, Comafi)
+    vía Play Digital Slots con aislamiento por banco (un fallo/403 jamás corta el pipeline).
+    """
+    if os.getenv("ENABLE_OLA1_BANCOS", "1").strip().lower() in {"0", "false", "no"}:
+        return [], ["Ola 1 Bancos: deshabilitada por ENABLE_OLA1_BANCOS=0"]
+
+    promos_total: List[dict] = []
+    logs_ola1: List[str] = []
+    for cfg in PLAYDIGITAL_BANCOS_OLA1:
+        entidad = cfg["entidad"]
+        try:
+            ok, estado, texto = _consultar_playdigital_api(
+                bank_uuid=cfg["bank_uuid"],
+                entidad=entidad,
+                limit=int(cfg.get("limit", 60)),
+            )
+            if not ok or not texto:
+                print(f"[WARN] Ola 1 Bancos · {entidad}: {estado}")
+                logs_ola1.append(f"{entidad} (Ola 1): {estado}")
+                continue
+            extraidas = _parsear_playdigital_directo(
+                entidad=entidad,
+                tipo_entidad=cfg.get("tipo_entidad", "Banco"),
+                url_fuente=cfg["url"],
+                texto_web=texto,
+                hoy_iso=hoy_iso,
+            )
+            promos_total.extend(extraidas)
+            logs_ola1.append(f"{entidad} (Ola 1): {estado} · parseadas={len(extraidas)}")
+            print(f"[INFO] Ola 1 Bancos · {entidad}: {len(extraidas)} promos vigentes")
+        except Exception as exc:
+            msg = f"error aislado ({type(exc).__name__}: {exc})"
+            print(f"[WARN] Ola 1 Bancos · {entidad}: {msg}")
+            logs_ola1.append(f"{entidad} (Ola 1): {msg}")
+    return promos_total, logs_ola1
 
 
 def _consultar_modo_api(limit_total: int = 50) -> Tuple[bool, str, str]:
@@ -2915,6 +3087,7 @@ def _parsear_playdigital_directo(
     tipo_entidad: str,
     url_fuente: str,
     texto_web: str,
+    hoy_iso: str = "",
 ) -> List[dict]:
     promos: List[dict] = []
     vistos = set()
@@ -2936,6 +3109,7 @@ def _parsear_playdigital_directo(
         tope = 0
         dias_partes: List[str] = []
         fecha_fin = ""
+        notas_segmento: List[str] = [beneficio]
         for p in partes[1:]:
             p_low = p.lower()
             m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", p, flags=re.I)
@@ -2953,9 +3127,14 @@ def _parsear_playdigital_directo(
             tokens_dia = [t for t in re.split(r"[,;/|\s]+", p_low) if t]
             if any(t in DIAS_MAP for t in tokens_dia):
                 dias_partes.append(p)
+            else:
+                notas_segmento.append(p)
 
         if not fecha_fin:
             fecha_fin = extraer_fecha_fin_desde_texto(beneficio)
+
+        if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+            continue
 
         dias_semana = (
             normalizar_dias(", ".join(dias_partes))
@@ -2963,11 +3142,12 @@ def _parsear_playdigital_directo(
             else normalizar_dias(beneficio)
         )
 
-        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
+        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", " ".join(notas_segmento), flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
+        segmento = _normalizar_segmento_entidad(entidad, " ".join(notas_segmento))
 
         comercio_limpio = limpiar_comercio(comercio)
-        clave = (comercio_limpio.lower(), pct, tope)
+        clave = (comercio_limpio.lower(), segmento.lower(), pct, tope)
         if clave in vistos:
             continue
         vistos.add(clave)
@@ -2975,7 +3155,7 @@ def _parsear_playdigital_directo(
         promos.append({
             "entidad": entidad,
             "tipo_entidad": tipo_entidad,
-            "segmento": "Cartera General",
+            "segmento": segmento,
             "rubro": _inferir_rubro_modo(comercio_limpio),
             "comercio": comercio_limpio,
             "dias_semana": dias_semana,
@@ -2987,7 +3167,7 @@ def _parsear_playdigital_directo(
             "vigencia_detalle": beneficio or "Vigente según portal oficial",
             "fuente": "API PlayDigital",
             "fecha_fin": fecha_fin,
-            "url_fuente": url_fuente,
+            "url_fuente": resolver_url_fuente(entidad, url_fuente),
             "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
             "solo_actualizar_si_no_es_modo": False,
         })
@@ -4722,6 +4902,17 @@ def ejecutar_actualizacion_turso(
                     print(f"[WARN] {adv_feed}")
                 msg = f"{msg} · OMITIDA"
             logs.append(f"{feed['nombre']}: {msg}")
+
+        # 3c. Expansión Bancos Ola 1 (Play Digital Slots aislados con flag ENABLE_OLA1_BANCOS)
+        if not mediodia:
+            try:
+                promos_ola1, logs_ola1 = recolectar_promos_bancos_ola1(hoy_iso=hoy_iso)
+                if promos_ola1:
+                    promos_ola1 = _reclasificar_otros_con_claude(promos_ola1)
+                    candidatas.extend(promos_ola1)
+                logs.extend(logs_ola1)
+            except Exception as exc:
+                print(f"[WARN] Ola 1 Bancos omitida por error aislado: {exc}")
 
         # 4. Desdoblar promos agrupadas y armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)
         candidatas_pre_desdoble = len(candidatas)
