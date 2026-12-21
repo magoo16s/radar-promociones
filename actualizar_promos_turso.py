@@ -64,9 +64,9 @@ URLS_OFICIALES_ENTIDAD = {
     "banco comafi": "https://www.comafi.com.ar/beneficios-unico.aspx",
     "modo": "https://www.modo.com.ar/promos",
     "mercado pago": "https://www.mercadopago.com.ar/beneficios",
-    "personal pay": "https://www.personalpay.com.ar/beneficios",
+    "personal pay": "https://www.personal.com.ar/pay/beneficios",
     "naranja x": "https://www.naranjax.com/beneficios",
-    "uala": "https://www.uala.com.ar/beneficios",
+    "uala": "https://www.uala.com.ar/promociones",
     "buepp": "https://www.buepp.com.ar/",
     "brubank": "https://www.brubank.com/",
 }
@@ -2117,6 +2117,281 @@ def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[s
             print(f"[WARN] Ola 1 Bancos · {entidad}: {msg}")
             logs_ola1.append(f"{entidad} (Ola 1): {msg}")
     return promos_total, logs_ola1
+
+
+_MAPA_RUBROS_PERSONAL_PAY = {
+    "supermercado": "Supermercados",
+    "supermercados": "Supermercados",
+    "combustible": "Combustibles",
+    "combustibles": "Combustibles",
+    "gastronomia": "Gastronomía",
+    "belleza": "Farmacias y Perfumerías",
+    "farmacia": "Farmacias y Perfumerías",
+    "farmacias": "Farmacias y Perfumerías",
+    "salud": "Farmacias y Perfumerías",
+    "indumentaria": "Indumentaria y Shoppings",
+    "moda": "Indumentaria y Shoppings",
+    "deportes": "Deportes y Calzado",
+    "entretenimiento": "Cines, Librerías y Ocio",
+    "jugueterias": "Jugueterías",
+    "hogar": "Hogar y Construcción",
+    "tecnologia": "Electro y Tecnología",
+    "electro": "Electro y Tecnología",
+    "turismo": "Turismo",
+    "viajes": "Turismo",
+    "mascotas": "Mascotas",
+    "educacion": "Educación",
+    "transporte": "Transporte y Movilidad",
+}
+
+FINTECH_CONECTORES_CONFIG: Tuple[Dict[str, str], ...] = (
+    {
+        "entidad": "Personal Pay",
+        "url": "https://www.personal.com.ar/pay/beneficios",
+        "modo": "next_data_personal_pay",
+    },
+    {
+        "entidad": "Mercado Pago",
+        "url": "https://www.mercadopago.com.ar/beneficios",
+        "modo": "portal_con_fallback_curada",
+    },
+    {
+        "entidad": "Naranja X",
+        "url": "https://www.naranjax.com/beneficios",
+        "modo": "portal_con_fallback_curada",
+    },
+    {
+        "entidad": "Ualá",
+        "url": "https://www.uala.com.ar/promociones",
+        "modo": "portal_con_fallback_curada",
+    },
+)
+
+
+def _extraer_tope_texto_generico(texto: str) -> Tuple[int, str]:
+    s = " ".join(str(texto or "").split()).strip()
+    if not s:
+        return 0, "Por mes"
+    m = re.search(r"\$\s*([\d.]+)", s)
+    tope = 0
+    if m:
+        num = m.group(1).replace(".", "")
+        if num.isdigit():
+            val = int(num)
+            if 100 <= val <= 5_000_000:
+                tope = val
+    low = s.lower()
+    if "seman" in low:
+        freq = "Por semana"
+    elif "transacci" in low or "compra" in low:
+        freq = "Por transacción"
+    elif "dia" in low or "día" in low:
+        freq = "Por día"
+    else:
+        freq = "Por mes"
+    return tope, freq
+
+
+def _consultar_personal_pay_nextdata(
+    url: str = "https://www.personal.com.ar/pay/beneficios",
+    limit: int = 60,
+    hoy_iso: str = "",
+    timeout: float = 12.0,
+) -> Tuple[List[dict], str]:
+    """Extrae beneficios públicos estructurados de Personal Pay desde __NEXT_DATA__."""
+    try:
+        resp = requests.get(url, headers=HEADERS_HTTP, timeout=timeout, allow_redirects=True)
+        if not resp.ok:
+            return [], f"HTTP {resp.status_code} en portal público; fallback a promos_curadas.json"
+        m = re.search(r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', resp.text, flags=re.S)
+        if not m:
+            return [], "sin bloque __NEXT_DATA__ en HTML; fallback a promos_curadas.json"
+        nd = json.loads(m.group(1))
+        benefits = (
+            nd.get("props", {})
+            .get("pageProps", {})
+            .get("onDemandProps", {})
+            .get("initialBenefits", {})
+            .get("data", {})
+            .get("benefits", [])
+        )
+        if not isinstance(benefits, list) or not benefits:
+            return [], "catálogo initialBenefits vacío; fallback a promos_curadas.json"
+
+        promos: List[dict] = []
+        vistos: set = set()
+        for b in benefits:
+            if not isinstance(b, dict):
+                continue
+            comercio = limpiar_comercio(str(b.get("title") or "").strip())
+            if not comercio:
+                continue
+            disc_txt = f"{b.get('discounts') or ''} {b.get('benefitValue') or ''}"
+            m_pct = re.search(r"(\d{1,2})\s*%", disc_txt)
+            if not m_pct:
+                continue
+            pct = int(m_pct.group(1))
+            if pct <= 0 or pct > 80:
+                continue
+
+            due_raw = str(b.get("dueDate") or "").strip()
+            fecha_fin = (
+                validar_fecha_iso_estricta(due_raw[:10])
+                if due_raw.endswith("T00:00:00.000Z") or due_raw.endswith("T00:00:00Z")
+                else _parsear_fecha_ciudad_art(due_raw)
+            )
+            if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+                continue
+
+            heading_norm = normalizar_clave(str(b.get("heading") or ""))
+            rubro = _MAPA_RUBROS_PERSONAL_PAY.get(heading_norm) or _inferir_rubro_modo(comercio)
+            dias_raw = b.get("days") or b.get("subtitle") or ""
+            dias_semana = normalizar_dias(dias_raw)
+            tope, freq = _extraer_tope_texto_generico(
+                f"{b.get('limitAmountSubtitle') or ''} {b.get('legal') or ''}"
+            )
+            niveles = [
+                str(lv.get("name") or "").strip()
+                for lv in (b.get("levels") or [])
+                if isinstance(lv, dict) and lv.get("name")
+            ]
+            segmento = " / ".join(niveles[:2]) if niveles else "Cartera General"
+            if normalizar_clave(segmento).startswith("todos"):
+                segmento = "Cartera General"
+            medios = [
+                str(pm_it.get("name") or "").strip()
+                for pm_it in (b.get("paymentMethods") or [])
+                if isinstance(pm_it, dict) and pm_it.get("name")
+            ]
+            medio_pago = " / ".join(medios[:2]) if medios else "Tarjeta Visa Personal Pay / QR"
+            legal_limpio = _limpiar_html_legales(b.get("legal"), max_chars=1200)
+            desc = " ".join(str(b.get("description") or b.get("benefitValue") or "").split()).strip()
+            bid = b.get("id")
+            clave_ext = f"personalpay:{bid}" if bid is not None else ""
+            dedup = (comercio.lower(), pct, tope, dias_semana)
+            if dedup in vistos:
+                continue
+            vistos.add(dedup)
+
+            promos.append({
+                "clave_externa": clave_ext,
+                "entidad": "Personal Pay",
+                "tipo_entidad": "Billetera",
+                "segmento": segmento,
+                "rubro": rubro,
+                "comercio": comercio,
+                "dias_semana": dias_semana,
+                "porcentaje": pct,
+                "tope_reintegro": tope,
+                "frecuencia_tope": freq,
+                "medio_pago": medio_pago,
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": normalizar_vigencia_detalle(desc[:240], fecha_fin),
+                "fuente": "Portal Personal Pay",
+                "fecha_fin": fecha_fin,
+                "url_fuente": url,
+                "exclusiones_criticas": (
+                    legal_limpio[:280]
+                    if legal_limpio
+                    else "Verificar niveles, topes y vigencia en Personal Pay"
+                ),
+                "legales": legal_limpio,
+                "solo_actualizar_si_no_es_modo": False,
+            })
+            if len(promos) >= limit:
+                break
+
+        if not promos:
+            return [], "sin beneficios vigentes parseables en __NEXT_DATA__; fallback a promos_curadas.json"
+        return promos, f"OK (__NEXT_DATA__ · {len(promos)} promos vigentes)"
+    except Exception as exc:
+        return [], f"error aislado ({type(exc).__name__}); fallback a promos_curadas.json"
+
+
+def _consultar_portal_fintech_con_fallback(
+    entidad: str,
+    url: str,
+    timeout: float = 10.0,
+) -> Tuple[List[dict], str]:
+    """
+    Sondeo seguro (sin bypass antibot/captcha/login) para fintechs con promos
+    predominantemente in-app o protegidas; documenta motivo exacto para fallback curado.
+    """
+    try:
+        resp = requests.get(url, headers=HEADERS_HTTP, timeout=timeout, allow_redirects=True)
+        if resp.status_code in (403, 429):
+            return [], f"HTTP {resp.status_code} (WAF/antibot); fallback a promos_curadas.json"
+        if not resp.ok:
+            return [], f"HTTP {resp.status_code} en portal público; fallback a promos_curadas.json"
+        txt_low = resp.text.lower()
+        if any(k in txt_low for k in ("captcha", "cf-browser-verification", "just a moment", "incapsula")):
+            return [], "bloqueo antibot/captcha detectado; fallback a promos_curadas.json"
+        return (
+            [],
+            "portal público sin catálogo JSON estático (promos in-app/client-side); fallback a promos_curadas.json",
+        )
+    except requests.Timeout:
+        return [], f"timeout ({timeout:.0f}s); fallback a promos_curadas.json"
+    except Exception as exc:
+        return [], f"error de conexión ({type(exc).__name__}); fallback a promos_curadas.json"
+
+
+def recolectar_promos_fintech(
+    promos_curadas: Sequence[dict] = (),
+    hoy_iso: str = "",
+    mediodia: bool = False,
+) -> Tuple[List[dict], List[str]]:
+    """
+    Recolecta promos de fintechs/billeteras (Personal Pay, Mercado Pago, Naranja X, Ualá)
+    con aislamiento total y trazabilidad explícita de automáticas vs. curadas vigentes.
+    """
+    if os.getenv("ENABLE_FINTECH_CONECTORES", "1").strip().lower() in {"0", "false", "no"}:
+        return [], ["Fintechs: deshabilitadas por ENABLE_FINTECH_CONECTORES=0"]
+
+    curadas_vigentes_por_entidad: Dict[str, int] = {}
+    for p in promos_curadas:
+        ent_n = normalizar_clave(str(p.get("entidad") or ""))
+        ff = validar_fecha_iso_estricta(p.get("fecha_fin"))
+        if ent_n and ff and (not hoy_iso or ff >= hoy_iso):
+            curadas_vigentes_por_entidad[ent_n] = curadas_vigentes_por_entidad.get(ent_n, 0) + 1
+
+    promos_total: List[dict] = []
+    logs_fintech: List[str] = []
+
+    for cfg in FINTECH_CONECTORES_CONFIG:
+        entidad = cfg["entidad"]
+        ent_n = normalizar_clave(entidad)
+        if mediodia and ent_n not in ENTIDADES_MEDIODIA:
+            continue
+        curadas_cnt = curadas_vigentes_por_entidad.get(ent_n, 0)
+        try:
+            if cfg["modo"] == "next_data_personal_pay":
+                auto_promos, motivo = _consultar_personal_pay_nextdata(
+                    url=cfg["url"],
+                    hoy_iso=hoy_iso,
+                )
+            else:
+                auto_promos, motivo = _consultar_portal_fintech_con_fallback(
+                    entidad=entidad,
+                    url=cfg["url"],
+                )
+            promos_total.extend(auto_promos)
+            resumen = (
+                f"{entidad} (Fintech): automaticas={len(auto_promos)} | "
+                f"curadas={curadas_cnt} | {motivo}"
+            )
+            logs_fintech.append(resumen)
+            nivel = "INFO" if (auto_promos or curadas_cnt > 0) else "WARN"
+            print(f"[{nivel}] {resumen}")
+        except Exception as exc:
+            resumen = (
+                f"{entidad} (Fintech): automaticas=0 | curadas={curadas_cnt} | "
+                f"error aislado ({type(exc).__name__}: {exc})"
+            )
+            logs_fintech.append(resumen)
+            print(f"[WARN] {resumen}")
+
+    return promos_total, logs_fintech
 
 
 def _consultar_modo_api(limit_total: int = 50) -> Tuple[bool, str, str]:
@@ -4914,6 +5189,21 @@ def ejecutar_actualizacion_turso(
             except Exception as exc:
                 print(f"[WARN] Ola 1 Bancos omitida por error aislado: {exc}")
 
+        # 3d. Expansión Fintech y Billeteras (automáticas + trazabilidad de fallback a promos_curadas.json)
+        promos_curadas = _cargar_promos_curadas()
+        try:
+            promos_fintech, logs_fintech = recolectar_promos_fintech(
+                promos_curadas=promos_curadas,
+                hoy_iso=hoy_iso,
+                mediodia=mediodia,
+            )
+            if promos_fintech:
+                promos_fintech = _reclasificar_otros_con_claude(promos_fintech)
+                candidatas.extend(promos_fintech)
+            logs.extend(logs_fintech)
+        except Exception as exc:
+            print(f"[WARN] Fintechs omitidas por error aislado: {exc}")
+
         # 4. Desdoblar promos agrupadas y armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)
         candidatas_pre_desdoble = len(candidatas)
         candidatas = desdoblar_promos_agrupadas(candidatas)
@@ -5135,7 +5425,6 @@ def ejecutar_actualizacion_turso(
                 insertadas += 1
 
         # 4b. Sincronizar promos curadas vigentes desde promos_curadas.json (upsert por clave_externa)
-        promos_curadas = _cargar_promos_curadas()
         curadas_stmts, curadas_upd, curadas_ins = _construir_stmts_promos_curadas(
             promos_curadas=promos_curadas,
             existentes=existentes,
