@@ -4510,6 +4510,13 @@ ENTIDADES_COBERTURA_ESTACIONAL = (
 )
 
 CALENDARIO_ESTACIONAL = {
+    "Vuelta a Clases": {
+        "mes_inicio": 2,
+        "dia_inicio": 10,
+        "mes_fin": 3,
+        "dia_fin": 10,
+        "rubros": ["Librería", "Indumentaria y Calzado", "Electro y Tecnología"],
+    },
     "Navidad": {
         "mes": 12,
         "dia_inicio": 10,
@@ -4520,19 +4527,19 @@ CALENDARIO_ESTACIONAL = {
         "mes": 10,
         "dia_inicio": 1,
         "dia_fin": 20,
-        "rubros": ["Indumentaria y Calzado", "Farmacias y Perfumerías"],
+        "rubros": ["Indumentaria y Calzado", "Farmacias y Perfumerías", "Gastronomía"],
     },
     "Día del Niño": {
         "mes": 8,
         "dia_inicio": 1,
         "dia_fin": 20,
-        "rubros": ["Jugueterías"],
+        "rubros": ["Jugueterías", "Indumentaria y Calzado", "Cines, Librerías y Ocio"],
     },
     "Día del Padre": {
         "mes": 6,
         "dia_inicio": 1,
         "dia_fin": 20,
-        "rubros": ["Indumentaria y Calzado"],
+        "rubros": ["Indumentaria y Calzado", "Electro y Tecnología", "Gastronomía"],
     },
 }
 
@@ -4542,7 +4549,43 @@ _RUBROS_EQUIVALENTES_ESTACIONAL = {
         "Indumentaria y Shoppings",
         "Deportes y Calzado",
     ),
+    "Jugueterías": (
+        "Jugueterías",
+        "Jugueteria",
+        "Jugueterias",
+    ),
+    "Librería": (
+        "Librería",
+        "Librerias",
+        "Cines, Librerías y Ocio",
+        "Educación",
+    ),
+    "Electro y Tecnología": (
+        "Electro y Tecnología",
+        "Electrodomésticos",
+        "Tecnología",
+    ),
+    "Farmacias y Perfumerías": (
+        "Farmacias y Perfumerías",
+        "Farmacias",
+        "Perfumerías",
+    ),
+    "Cines, Librerías y Ocio": (
+        "Cines, Librerías y Ocio",
+        "Cine",
+        "Librería",
+    ),
 }
+
+
+def _fecha_en_ventana_estacional(hoy: datetime, cfg: dict) -> bool:
+    m_ini = int(cfg.get("mes_inicio", cfg.get("mes", 0)))
+    m_fin = int(cfg.get("mes_fin", cfg.get("mes", 0)))
+    d_ini = int(cfg.get("dia_inicio", 1))
+    d_fin = int(cfg.get("dia_fin", 31))
+    if not m_ini or not m_fin:
+        return False
+    return (m_ini, d_ini) <= (hoy.month, hoy.day) <= (m_fin, d_fin)
 
 
 def _cargar_promos_curadas(ruta: Optional[str] = None) -> List[dict]:
@@ -4927,7 +4970,7 @@ def verificar_cobertura_estacional(
     ventanas_activas = [
         (evento, cfg)
         for evento, cfg in CALENDARIO_ESTACIONAL.items()
-        if hoy.month == cfg["mes"] and cfg["dia_inicio"] <= hoy.day <= cfg["dia_fin"]
+        if _fecha_en_ventana_estacional(hoy, cfg)
     ]
     if not ventanas_activas:
         return []
@@ -4996,18 +5039,91 @@ UMBRAL_MINIMO_PROMOS_POR_ENTIDAD: Dict[str, int] = {
 ENTIDADES_SALUD_TIER1: Tuple[str, ...] = tuple(UMBRAL_MINIMO_PROMOS_POR_ENTIDAD.keys())
 
 
+def asegurar_tabla_salud_historial_turso(pipeline_url: str, auth_token: str) -> None:
+    """Crea de forma idempotente la tabla de historial de conteos de salud por entidad."""
+    turso_execute_pipeline(
+        pipeline_url,
+        auth_token,
+        [
+            (
+                """
+                CREATE TABLE IF NOT EXISTS salud_entidades_historial (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    fecha_hora TEXT NOT NULL,
+                    entidad TEXT NOT NULL,
+                    promos_activas INTEGER NOT NULL
+                )
+                """,
+                (),
+            )
+        ],
+    )
+
+
+def consultar_promedio_historico_entidades(
+    pipeline_url: str,
+    auth_token: str,
+    ultimas_corridas: int = 7,
+) -> Dict[str, float]:
+    """Devuelve promedio móvil de promos activas por entidad (últimas N corridas)."""
+    try:
+        rows = turso_query(
+            pipeline_url,
+            auth_token,
+            "SELECT entidad, promos_activas FROM salud_entidades_historial ORDER BY id DESC LIMIT ?",
+            (max(1, ultimas_corridas) * len(ENTIDADES_SALUD_TIER1),),
+        )
+    except Exception:
+        return {}
+    muestras: Dict[str, List[int]] = {}
+    for r in rows:
+        clave = normalizar_clave(str(r.get("entidad") or ""))
+        if not clave:
+            continue
+        lista = muestras.setdefault(clave, [])
+        if len(lista) < ultimas_corridas:
+            lista.append(int(r.get("promos_activas") or 0))
+    return {k: (sum(v) / len(v)) for k, v in muestras.items() if v}
+
+
+def registrar_historial_salud_entidades(
+    pipeline_url: str,
+    auth_token: str,
+    ahora_str: str,
+    conteos_despues: Dict[str, int],
+) -> None:
+    """Registra en Turso el snapshot post-corrida de cada entidad Tier 1."""
+    asegurar_tabla_salud_historial_turso(pipeline_url, auth_token)
+    despues_norm = {
+        normalizar_clave(str(k)): int(v or 0)
+        for k, v in (conteos_despues or {}).items()
+        if normalizar_clave(str(k))
+    }
+    stmts: List[Tuple[str, Sequence[Any]]] = [("BEGIN", ())]
+    for ent in ENTIDADES_SALUD_TIER1:
+        clave = normalizar_clave(ent)
+        stmts.append((
+            "INSERT INTO salud_entidades_historial (fecha_hora, entidad, promos_activas) VALUES (?, ?, ?)",
+            (ahora_str, ent, int(despues_norm.get(clave, 0))),
+        ))
+    stmts.append(("COMMIT", ()))
+    turso_execute_pipeline(pipeline_url, auth_token, stmts)
+
+
 def monitorear_salud_por_fuente(
     conteos_antes: Dict[str, int],
     conteos_despues: Dict[str, int],
     umbrales_minimos: Optional[Dict[str, int]] = None,
     umbral_caida: float = UMBRAL_CAIDA_SALUD_ENTIDAD,
+    promedios_historicos: Optional[Dict[str, float]] = None,
+    entidades_sin_novedades: Optional[set] = None,
 ) -> List[str]:
     """
     Monitor de Salud por Fuente (solo entidades Tier 1 con conector activo):
-    Compara la cantidad de promos activas post-corrida contra la corrida anterior
-    y el umbral mínimo configurable para cada entidad en ENTIDADES_SALUD_TIER1.
-    Registra [WARN] cuando una entidad Tier 1 cae bruscamente, queda debajo del mínimo
-    o en 0, y devuelve la lista de alertas para sumar a Telegram.
+    Compara la cantidad de promos activas post-corrida contra la corrida anterior,
+    el promedio histórico móvil y el umbral mínimo configurable para cada entidad
+    en ENTIDADES_SALUD_TIER1, además de detectar fuentes silenciosas.
+    Registra [WARN] y devuelve la lista de alertas para sumar a Telegram.
     """
     umbrales = UMBRAL_MINIMO_PROMOS_POR_ENTIDAD if umbrales_minimos is None else umbrales_minimos
     tier1_por_clave: Dict[str, str] = {
@@ -5026,6 +5142,16 @@ def monitorear_salud_por_fuente(
         if ck:
             despues_norm[ck] = despues_norm.get(ck, 0) + int(v or 0)
 
+    hist_norm: Dict[str, float] = {}
+    for k, v in (promedios_historicos or {}).items():
+        ck = normalizar_clave(str(k))
+        if ck:
+            hist_norm[ck] = float(v or 0.0)
+
+    silenciosas_norm = {
+        normalizar_clave(str(e)) for e in (entidades_sin_novedades or set()) if normalizar_clave(str(e))
+    }
+
     umbrales_norm: Dict[str, int] = {}
     for ent, minimo in umbrales.items():
         clave = normalizar_clave(ent)
@@ -5042,6 +5168,7 @@ def monitorear_salud_por_fuente(
         antes = int(antes_norm.get(clave, 0))
         despues = int(despues_norm.get(clave, 0))
         minimo = int(umbrales_norm.get(clave, 0))
+        prom_hist = float(hist_norm.get(clave, 0.0))
 
         alerta: Optional[str] = None
         if despues == 0 and (antes > 0 or minimo > 0):
@@ -5049,8 +5176,19 @@ def monitorear_salud_por_fuente(
         elif antes >= 2 and despues < antes and ((antes - despues) / antes) >= umbral_caida:
             caida_pct = ((antes - despues) / antes) * 100.0
             alerta = f"{nombre}: caída brusca del {caida_pct:.0f}% ({antes} -> {despues} activas)"
+        elif prom_hist >= 2.0 and despues < prom_hist and ((prom_hist - despues) / prom_hist) >= umbral_caida:
+            caida_hist = ((prom_hist - despues) / prom_hist) * 100.0
+            alerta = (
+                f"{nombre}: caída del {caida_hist:.0f}% vs promedio histórico "
+                f"({prom_hist:.1f} -> {despues} activas)"
+            )
         elif minimo > 0 and despues < minimo:
             alerta = f"{nombre}: por debajo del mínimo ({despues} < {minimo} activas; antes: {antes})"
+        elif clave in silenciosas_norm:
+            alerta = (
+                f"{nombre}: fuente silenciosa en esta corrida "
+                f"(0 novedades frescas; activas en Turso: {despues})"
+            )
 
         if alerta:
             print(f"[WARN] Monitor de salud · {alerta}")
@@ -5804,15 +5942,24 @@ def ejecutar_actualizacion_turso(
         except Exception as exc:
             print(f"[WARN] No se pudo completar el check de cobertura estacional: {exc}")
 
-        # 6c. Monitor de salud por fuente (comparación post-corrida vs corrida anterior y umbrales mínimos)
+        # 6c. Monitor de salud por fuente (Tier 1: comparación vs corrida anterior, historial móvil y fuentes silenciosas)
         alertas_salud: List[str] = []
         try:
             conteos_por_entidad_post, _, _ = consultar_conteos_vigentes_turso(
                 pipeline_url,
                 turso_token,
             )
+            promedios_hist = consultar_promedio_historico_entidades(pipeline_url, turso_token)
             alertas_salud = monitorear_salud_por_fuente(
                 conteos_antes=conteos_por_entidad,
+                conteos_despues=conteos_por_entidad_post,
+                promedios_historicos=promedios_hist,
+                entidades_sin_novedades=entidades_fallidas if not mediodia else set(),
+            )
+            registrar_historial_salud_entidades(
+                pipeline_url=pipeline_url,
+                auth_token=turso_token,
+                ahora_str=ahora_str,
                 conteos_despues=conteos_por_entidad_post,
             )
         except Exception as exc:
