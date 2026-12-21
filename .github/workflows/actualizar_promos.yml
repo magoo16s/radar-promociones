@@ -39,37 +39,73 @@ jobs:
           CACHE_REFRESH_TOKEN: ${{ secrets.CACHE_REFRESH_TOKEN }}
         run: ${{ github.event.schedule == '30 15 * * *' && 'python actualizar_promos_turso.py --mediodia' || 'python actualizar_promos_turso.py' }}
 
-      - name: Verificar y limpiar caché de Render (respaldo)
+      - name: Invalidar caché de Render y verificar post-refresh
         if: success()
         env:
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
           CACHE_REFRESH_TOKEN: ${{ secrets.CACHE_REFRESH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           TOKEN="${ADMIN_SECRET:-$CACHE_REFRESH_TOKEN}"
-          URL="https://radar-promociones.onrender.com/cache/clear"
+          BASE_URL="https://radar-promociones.onrender.com"
+          CLEAR_URL="${BASE_URL}/cache/clear"
           HTTP_CODE="000"
           for intento in 1 2 3; do
             if [ -n "$TOKEN" ]; then
-              HTTP_CODE=$(curl -s -o /tmp/cache_clear.txt -w "%{http_code}" \
-                --max-time 45 -X POST "$URL" \
+              HTTP_CODE=$(curl -sS -o /tmp/cache_clear.txt -w "%{http_code}" \
+                --max-time 45 -X POST "$CLEAR_URL" \
                 -H "X-Admin-Secret: $TOKEN" \
                 -H "Authorization: Bearer $TOKEN" || echo "000")
             else
-              HTTP_CODE=$(curl -s -o /tmp/cache_clear.txt -w "%{http_code}" \
-                --max-time 45 -X POST "$URL" || echo "000")
+              HTTP_CODE=$(curl -sS -o /tmp/cache_clear.txt -w "%{http_code}" \
+                --max-time 45 -X POST "$CLEAR_URL" || echo "000")
             fi
-            echo "Intento $intento -> HTTP $HTTP_CODE"
+            echo "POST /cache/clear intento $intento -> HTTP $HTTP_CODE"
             if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
               break
             fi
-            sleep 10
+            sleep 8
           done
-          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-            echo "Caché limpiada correctamente."
+
+          CACHE_CLEARED=$(python3 -c '
+          import json
+          try:
+              data = json.load(open("/tmp/cache_clear.txt", encoding="utf-8"))
+              print("true" if data.get("cache_cleared") is True else "false")
+          except Exception:
+              print("false")
+          ' 2>/dev/null || echo "false")
+
+          PROMOS_HTTP=$(curl -sS -o /tmp/render_promos.json -w "%{http_code}" \
+            --max-time 45 "${BASE_URL}/promos" || echo "000")
+          PROMOS_TOTAL=$(python3 -c '
+          import json
+          try:
+              data = json.load(open("/tmp/render_promos.json", encoding="utf-8"))
+              print(int(data.get("total", len(data.get("items", [])))))
+          except Exception:
+              print(-1)
+          ' 2>/dev/null || echo "-1")
+
+          RESUMEN="[REFRESH] /cache/clear HTTP ${HTTP_CODE} (cache_cleared=${CACHE_CLEARED}) | GET /promos HTTP ${PROMOS_HTTP} (total=${PROMOS_TOTAL})"
+          echo "$RESUMEN"
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ] && [ "$CACHE_CLEARED" = "true" ] && [ "$PROMOS_HTTP" -eq 200 ] && [ "$PROMOS_TOTAL" -gt 0 ]; then
+            echo "Caché de Render invalidada y conteo post-refresh verificado (${PROMOS_TOTAL} promos vigentes)."
           else
-            echo "::warning::Cache clear devolvió HTTP $HTTP_CODE (los cambios en Turso ya están guardados y expirarán por TTL)."
+            echo "::warning::Verificación post-refresh con observaciones: ${RESUMEN}"
             cat /tmp/cache_clear.txt 2>/dev/null || true
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              MSG=$(printf "⚠️ Radar Promociones: advertencia en refresh de caché Render\n%s\nRun: %s" "$RESUMEN" "$RUN_URL")
+              curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+                --data-urlencode "text=${MSG}" \
+                --data-urlencode "disable_web_page_preview=true" >/dev/null || true
+            fi
           fi
+          true
 
       - name: Verificar paridad post-scraping (Turso y Render)
         if: always()
@@ -100,7 +136,3 @@ jobs:
             fi
             exit "$RC"
           fi
-
-      - name: Invalidar caché de Render
-        if: success()
-        run: curl -sS -X POST "https://radar-promociones.onrender.com/cache/clear" || true
