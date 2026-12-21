@@ -1,0 +1,38 @@
+[
+  {
+    "clave_externa": "curada:macro:jugueterias:2026-12-23",
+    "entidad": "Banco Macro",
+    "tipo_entidad": "Banco",
+    "segmento": "General",
+    "rubro": "Jugueterías",
+    "comercio": "Jugueterías (Carrousel, City Kids, Monococo, Apioverde, Somos los Juguetes)",
+    "dias_semana": "Todos",
+    "porcentaje": 20,
+    "tope_reintegro": 50000,
+    "frecuencia_tope": "Por campaña/cuenta",
+    "medio_pago": "MODO / Tarjeta crédito",
+    "cuotas_sin_interes": 12,
+    "vigencia_detalle": "Hasta 23/12/2026 · MODO NFC/Google Pay/Apple Pay · 20% Cartera General (25% Pref / 30% Selecta según legales)",
+    "fecha_fin": "2026-12-23",
+    "fuente": "curada_navidad_2026",
+    "estado_auditoria": "Verificada"
+  },
+  {
+    "clave_externa": "curada:modo:viumi-jugueterias:2026-12-23",
+    "entidad": "MODO",
+    "tipo_entidad": "Billetera",
+    "segmento": "General",
+    "rubro": "Jugueterías",
+    "comercio": "viüMi online (Jugueterías)",
+    "dias_semana": "Todos",
+    "porcentaje": 20,
+    "tope_reintegro": 20000,
+    "frecuencia_tope": "Por campaña/cuenta",
+    "medio_pago": "MODO / Tarjeta crédito",
+    "cuotas_sin_interes": 0,
+    "vigencia_detalle": "Vigente 18 al 23/12/2026 · Tope $20.000 por cuenta/mes",
+    "fecha_fin": "2026-12-23",
+    "fuente": "curada_navidad_2026",
+    "estado_auditoria": "Verificada"
+  }
+]

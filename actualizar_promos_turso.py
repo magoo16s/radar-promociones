@@ -96,6 +96,7 @@ RUBROS_VALIDOS = {
     "Carnicerías y Granjas",
     "Indumentaria y Shoppings",
     "Deportes y Calzado",
+    "Jugueterías",
     "Cine",
     "Librería",
     "Cines, Librerías y Ocio",
@@ -3854,6 +3855,335 @@ def enviar_notificacion_telegram(mensaje: str) -> bool:
         return False
 
 
+PROMOS_CURADAS_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "promos_curadas.json",
+)
+
+ENTIDADES_COBERTURA_ESTACIONAL = (
+    "Banco Macro",
+    "Banco Santander",
+    "Banco Galicia",
+    "Banco Ciudad",
+    "Banco Nación",
+    "Banco Supervielle",
+    "MODO",
+    "Cuenta DNI",
+)
+
+CALENDARIO_ESTACIONAL = {
+    "Navidad": {
+        "mes": 12,
+        "dia_inicio": 10,
+        "dia_fin": 24,
+        "rubros": ["Jugueterías", "Indumentaria y Calzado", "Electro y Tecnología"],
+    },
+    "Día de la Madre": {
+        "mes": 10,
+        "dia_inicio": 1,
+        "dia_fin": 20,
+        "rubros": ["Indumentaria y Calzado", "Farmacias y Perfumerías"],
+    },
+    "Día del Niño": {
+        "mes": 8,
+        "dia_inicio": 1,
+        "dia_fin": 20,
+        "rubros": ["Jugueterías"],
+    },
+    "Día del Padre": {
+        "mes": 6,
+        "dia_inicio": 1,
+        "dia_fin": 20,
+        "rubros": ["Indumentaria y Calzado"],
+    },
+}
+
+_RUBROS_EQUIVALENTES_ESTACIONAL = {
+    "Indumentaria y Calzado": (
+        "Indumentaria y Calzado",
+        "Indumentaria y Shoppings",
+        "Deportes y Calzado",
+    ),
+}
+
+
+def _cargar_promos_curadas(ruta: Optional[str] = None) -> List[dict]:
+    ruta_efectiva = PROMOS_CURADAS_PATH if ruta is None else ruta
+    if not ruta_efectiva or not os.path.isfile(ruta_efectiva):
+        return []
+    try:
+        with open(ruta_efectiva, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
+        if isinstance(data, dict) and isinstance(data.get("promos"), list):
+            return [item for item in data["promos"] if isinstance(item, dict)]
+        print(f"[WARN] Formato inesperado en {ruta_efectiva}; se omite sincronización de promos curadas.")
+        return []
+    except Exception as exc:
+        print(f"[WARN] No se pudo leer {ruta_efectiva}: {exc}")
+        return []
+
+
+def _construir_stmts_promos_curadas(
+    promos_curadas: Sequence[dict],
+    existentes: Sequence[dict],
+    hoy_iso: str,
+    ahora_str: str,
+    ids_actualizados: set,
+) -> Tuple[List[Tuple[str, Sequence[Any]]], int, int]:
+    """
+    Construye sentencias UPSERT por clave_externa para promos curadas vigentes
+    (fecha_fin >= hoy_iso), garantizando activa = 1 y estado_auditoria = 'Verificada'.
+    """
+    existentes_por_clave: Dict[str, dict] = {}
+    for row in existentes:
+        clave = str(row.get("clave_externa") or "").strip()
+        if clave and clave not in existentes_por_clave:
+            existentes_por_clave[clave] = row
+
+    stmts: List[Tuple[str, Sequence[Any]]] = []
+    curadas_upd = 0
+    curadas_ins = 0
+    claves_vistas: set = set()
+
+    for raw in promos_curadas:
+        clave_ext = str(raw.get("clave_externa") or "").strip()
+        if not clave_ext or clave_ext in claves_vistas:
+            continue
+        fecha_fin = validar_fecha_iso_estricta(raw.get("fecha_fin"))
+        if not fecha_fin or fecha_fin < hoy_iso:
+            continue
+        entidad = " ".join(str(raw.get("entidad") or "").split()).strip()
+        comercio = " ".join(str(raw.get("comercio") or "").split()).strip()
+        if not entidad or not comercio:
+            continue
+
+        claves_vistas.add(clave_ext)
+        tipo_entidad = str(raw.get("tipo_entidad") or "").strip() or inferir_tipo_entidad(entidad)
+        segmento = str(raw.get("segmento") or "General").strip() or "General"
+        rubro = str(raw.get("rubro") or "Otros").strip() or "Otros"
+        dias_semana = str(raw.get("dias_semana") or "Todos").strip() or "Todos"
+        porcentaje = int(round(float(raw.get("porcentaje") or 0)))
+        tope_reintegro = max(0, int(round(float(raw.get("tope_reintegro") or 0))))
+        frecuencia_tope = str(raw.get("frecuencia_tope") or "Por mes").strip() or "Por mes"
+        medio_pago = str(raw.get("medio_pago") or "QR MODO / Tarjeta").strip() or "QR MODO / Tarjeta"
+        cuotas_sin_interes = max(0, int(round(float(raw.get("cuotas_sin_interes") or 0))))
+        vigencia_detalle = " ".join(str(raw.get("vigencia_detalle") or "").split()).strip()
+        fuente = str(raw.get("fuente") or "curada").strip() or "curada"
+        exclusiones_criticas = (
+            str(raw.get("exclusiones_criticas") or "").strip()
+            or "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
+        )
+        url_fuente = resolver_url_fuente(entidad, raw.get("url_fuente"))
+        url_es_generica = es_url_fuente_generica(url_fuente, entidad)
+        url_comercio = (
+            str(raw.get("url_comercio_oficial") or "").strip()
+            or (resolver_dominio_oficial_comercio(comercio) if url_es_generica else "")
+        )
+        excl_tags, excl_hab_super, excl_hab_texto = resolver_exclusiones_promo(
+            raw,
+            rubro_override=rubro,
+        )
+        estado_acum = normalizar_estado_acumulable(raw.get("estado_acumulable"), entidad=entidad)
+        detalle_acum = (
+            " ".join(str(raw.get("detalle_acumulable") or "").split()).strip()
+            or (
+                "Acumula con promociones bancarias vigentes pagando con QR MODO"
+                if entidad.upper() == "MODO"
+                else DETALLE_ACUMULABLE_DEFAULT
+            )
+        )
+
+        existente = existentes_por_clave.get(clave_ext)
+        if existente is not None:
+            pid = existente["id"]
+            ids_actualizados.add(pid)
+            stmts.append((
+                """
+                UPDATE promociones
+                SET entidad = ?,
+                    tipo_entidad = ?,
+                    segmento = ?,
+                    rubro = ?,
+                    comercio = ?,
+                    dias_semana = ?,
+                    porcentaje = ?,
+                    tope_reintegro = ?,
+                    frecuencia_tope = ?,
+                    medio_pago = ?,
+                    cuotas_sin_interes = ?,
+                    vigencia_detalle = ?,
+                    fuente = ?,
+                    fecha_fin = ?,
+                    ultima_actualizacion = ?,
+                    ultima_verificacion = ?,
+                    url_fuente = ?,
+                    clave_externa = ?,
+                    url_fuente_es_generica = ?,
+                    url_comercio_oficial = ?,
+                    exclusiones_tags = ?,
+                    exclusiones_habituales_super = ?,
+                    exclusiones_habituales_texto = ?,
+                    estado_auditoria = 'Verificada',
+                    activa = 1
+                WHERE id = ?
+                """,
+                (
+                    entidad,
+                    tipo_entidad,
+                    segmento,
+                    rubro,
+                    comercio,
+                    dias_semana,
+                    porcentaje,
+                    tope_reintegro,
+                    frecuencia_tope,
+                    medio_pago,
+                    cuotas_sin_interes,
+                    vigencia_detalle,
+                    fuente,
+                    fecha_fin,
+                    hoy_iso,
+                    ahora_str,
+                    url_fuente,
+                    clave_ext,
+                    1 if url_es_generica else 0,
+                    url_comercio,
+                    serializar_exclusiones_tags(excl_tags),
+                    1 if excl_hab_super else 0,
+                    excl_hab_texto,
+                    pid,
+                ),
+            ))
+            curadas_upd += 1
+        else:
+            stmts.append((
+                """
+                INSERT INTO promociones (
+                    entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
+                    porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
+                    cuotas_sin_interes, vigencia_detalle, fuente, activa,
+                    ultima_actualizacion, ultima_verificacion, zona_geografica, estado_acumulable,
+                    detalle_acumulable, canal_valido, rail_pago, exclusiones_criticas,
+                    demora_acreditacion, url_fuente, fecha_fin, estado_auditoria, reportes_count,
+                    clave_externa, url_fuente_es_generica, url_comercio_oficial,
+                    exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?,
+                    ?, ?, ?, 1,
+                    ?, ?, 'Todo el país', ?,
+                    ?, 'Presencial y tienda online oficial', ?, ?,
+                    'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0,
+                    ?, ?, ?,
+                    ?, ?, ?
+                )
+                """,
+                (
+                    entidad,
+                    tipo_entidad,
+                    segmento,
+                    rubro,
+                    comercio,
+                    dias_semana,
+                    porcentaje,
+                    tope_reintegro,
+                    frecuencia_tope,
+                    medio_pago,
+                    cuotas_sin_interes,
+                    vigencia_detalle,
+                    fuente,
+                    hoy_iso,
+                    ahora_str,
+                    estado_acum,
+                    detalle_acum,
+                    medio_pago,
+                    exclusiones_criticas,
+                    url_fuente,
+                    fecha_fin,
+                    clave_ext,
+                    1 if url_es_generica else 0,
+                    url_comercio,
+                    serializar_exclusiones_tags(excl_tags),
+                    1 if excl_hab_super else 0,
+                    excl_hab_texto,
+                ),
+            ))
+            curadas_ins += 1
+
+    return stmts, curadas_upd, curadas_ins
+
+
+def verificar_cobertura_estacional(
+    pipeline_url: str,
+    auth_token: str,
+    hoy: datetime,
+    hoy_iso: str,
+) -> List[str]:
+    """
+    Si hoy cae en una ventana de CALENDARIO_ESTACIONAL, consulta Turso y alerta
+    (por log y Telegram si está configurado) cuando alguna entidad principal tiene
+    0 promos activas y vigentes en un rubro crítico.
+    """
+    ventanas_activas = [
+        (evento, cfg)
+        for evento, cfg in CALENDARIO_ESTACIONAL.items()
+        if hoy.month == cfg["mes"] and cfg["dia_inicio"] <= hoy.day <= cfg["dia_fin"]
+    ]
+    if not ventanas_activas:
+        return []
+
+    filas = turso_query(
+        pipeline_url,
+        auth_token,
+        "SELECT entidad, rubro, COUNT(*) AS total "
+        "FROM promociones "
+        "WHERE activa = 1 "
+        "AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida' "
+        "AND (COALESCE(fecha_fin, '') = '' OR fecha_fin >= ?) "
+        "GROUP BY entidad, rubro",
+        (hoy_iso,),
+    )
+    conteo: Dict[Tuple[str, str], int] = {}
+    for row in filas:
+        ent_n = normalizar_clave(str(row.get("entidad") or ""))
+        rub_n = normalizar_clave(str(row.get("rubro") or ""))
+        if ent_n and rub_n:
+            conteo[(ent_n, rub_n)] = conteo.get((ent_n, rub_n), 0) + int(row.get("total") or 0)
+
+    faltantes: List[str] = []
+    lineas_alerta: List[str] = []
+
+    for evento, cfg in ventanas_activas:
+        lineas_evento: List[str] = []
+        for rubro_critico in cfg["rubros"]:
+            equivalentes = _RUBROS_EQUIVALENTES_ESTACIONAL.get(rubro_critico, (rubro_critico,))
+            rubros_norm = [normalizar_clave(r) for r in equivalentes]
+            sin_cobertura = []
+            for entidad in ENTIDADES_COBERTURA_ESTACIONAL:
+                ent_n = normalizar_clave(entidad)
+                total = sum(conteo.get((ent_n, rn), 0) for rn in rubros_norm)
+                if total == 0:
+                    sin_cobertura.append(entidad)
+                    faltantes.append(f"{evento} · {rubro_critico} · {entidad}")
+            if sin_cobertura:
+                lineas_evento.append(f"  • {rubro_critico}: 0 promos en {', '.join(sin_cobertura)}")
+        if lineas_evento:
+            lineas_alerta.append(f"📅 {evento} ({hoy_iso}):")
+            lineas_alerta.extend(lineas_evento)
+
+    if lineas_alerta:
+        mensaje = "⚠️ Cobertura estacional con huecos en Turso:\n" + "\n".join(lineas_alerta)
+        print(f"[WARN] {mensaje}")
+        enviar_notificacion_telegram(mensaje)
+    else:
+        nombres = ", ".join(ev for ev, _ in ventanas_activas)
+        print(f"[OK] Cobertura estacional completa para {nombres} ({hoy_iso}).")
+
+    return faltantes
+
+
 def _es_texto_combustible(texto: str) -> bool:
     return bool(PATRON_COMBUSTIBLES_MEDIODIA.search(normalizar_clave(texto)))
 
@@ -4352,6 +4682,22 @@ def ejecutar_actualizacion_turso(
                 ))
                 insertadas += 1
 
+        # 4b. Sincronizar promos curadas vigentes desde promos_curadas.json (upsert por clave_externa)
+        promos_curadas = _cargar_promos_curadas()
+        curadas_stmts, curadas_upd, curadas_ins = _construir_stmts_promos_curadas(
+            promos_curadas=promos_curadas,
+            existentes=existentes,
+            hoy_iso=hoy_iso,
+            ahora_str=ahora_str,
+            ids_actualizados=ids_actualizados,
+        )
+        if curadas_stmts:
+            write_stmts.extend(curadas_stmts)
+            print(
+                f"[INFO] Promos curadas sincronizadas ({hoy_iso}): "
+                f"actualizadas={curadas_upd} | nuevas={curadas_ins}"
+            )
+
         # 5. Caducidad automática, auditoría comunitaria, validación de trazabilidad y alertas de vencimiento
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Vencida' "
@@ -4369,6 +4715,7 @@ def ejecutar_actualizacion_turso(
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Pendiente_verificacion' "
             "WHERE activa = 1 "
+            "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión') "
             "AND COALESCE(fecha_fin, '') = '' "
             "AND COALESCE(tope_reintegro, 0) = 0",
@@ -4377,6 +4724,7 @@ def ejecutar_actualizacion_turso(
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Verificada_parcial' "
             "WHERE activa = 1 "
+            "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión', 'Pendiente_verificacion') "
             "AND COALESCE(url_fuente_es_generica, 0) = 1 "
             "AND (COALESCE(fecha_fin, '') = '' OR COALESCE(tope_reintegro, 0) = 0)",
@@ -4496,6 +4844,17 @@ def ejecutar_actualizacion_turso(
             f"Alertas: {alertas_actualizadas} | Gemini: {gemini_extraidas} | Vigentes: {total_vigentes} | "
             f"Portales OK: {ok_count}/{len(feeds_activos)} | Fuentes protegidas: {len(fuentes_protegidas)}"
         )
+
+        # 6b. Check de cobertura estacional en fechas comerciales argentinas
+        try:
+            verificar_cobertura_estacional(
+                pipeline_url=pipeline_url,
+                auth_token=turso_token,
+                hoy=hoy,
+                hoy_iso=hoy_iso,
+            )
+        except Exception as exc:
+            print(f"[WARN] No se pudo completar el check de cobertura estacional: {exc}")
 
         # 7. Limpiar caché en memoria de Render al instante
         cache_ok = False

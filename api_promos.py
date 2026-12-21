@@ -198,10 +198,17 @@ SINONIMOS_RUBRO = {
     "Indumentaria y Shoppings": {
         "ropa", "indumentaria", "shopping", "shoppings", "campera", "jean",
         "zara", "abasto", "unicenter", "palermo", "dot", "alcorta", "remera",
+        "regalo", "regalos", "navidad", "madre", "mama", "padre", "papa",
     },
     "Deportes y Calzado": {
         "deporte", "deportes", "zapatillas", "calzado", "gimnasio", "nike",
-        "adidas", "dexter", "sportline",
+        "adidas", "dexter", "sportline", "regalo", "regalos", "navidad",
+        "padre", "papa",
+    },
+    "Jugueterías": {
+        "juguete", "juguetes", "jugueteria", "jugueterias", "chicos", "ninos",
+        "navidad", "reyes", "carrousel", "city kids", "monococo", "apioverde",
+        "somos los juguetes", "viumi",
     },
     "Cines, Librerías y Ocio": {
         "cine", "cines", "pelicula", "entradas", "libro", "libros", "libreria",
@@ -210,7 +217,8 @@ SINONIMOS_RUBRO = {
     "Electro y Tecnología": {
         "electro", "electrodomesticos", "tecnologia", "celular", "celulares",
         "notebook", "tele", "televisor", "heladera", "lavarropas", "fravega",
-        "megatone", "cetrogar", "musimundo",
+        "megatone", "cetrogar", "musimundo", "regalo", "regalos", "navidad",
+        "consola", "consolas", "playstation", "auriculares", "tablet", "smartwatch",
     },
     "Hogar y Construcción": {
         "hogar", "construccion", "ferreteria", "pintura", "pintureria",
@@ -912,9 +920,15 @@ def consultar_promos_para_asistente(
         t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
         if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
     ]
+    tokens_set = set(tokens)
     rubros_objetivo = set()
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
-        if any(tok in sin_set for tok in tokens):
+        if any(
+            (re.search(rf"\b{re.escape(sin)}\b", pregunta_norm) is not None)
+            if " " in sin
+            else (sin in tokens_set)
+            for sin in sin_set
+        ):
             rubros_objetivo.add(normalizar_texto(rubro_nombre))
 
     puntuadas = []
@@ -2006,10 +2020,16 @@ def _detectar_rubros_en_consulta(pregunta: str, items: Optional[List[dict]] = No
         t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
         if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
     ]
+    tokens_set = set(tokens)
     rubros = []
     vistos = set()
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
-        if any(tok in sin_set for tok in tokens):
+        if any(
+            (re.search(rf"\b{re.escape(sin)}\b", pregunta_norm) is not None)
+            if " " in sin
+            else (sin in tokens_set)
+            for sin in sin_set
+        ):
             if rubro_nombre not in vistos:
                 vistos.add(rubro_nombre)
                 rubros.append(rubro_nombre)

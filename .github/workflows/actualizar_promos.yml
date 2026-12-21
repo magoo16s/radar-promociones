@@ -100,3 +100,7 @@ jobs:
             fi
             exit "$RC"
           fi
+
+      - name: Invalidar caché de Render
+        if: success()
+        run: curl -sS -X POST "https://radar-promociones.onrender.com/cache/clear" || true
