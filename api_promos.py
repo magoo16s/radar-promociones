@@ -888,10 +888,21 @@ def consultar_promos_para_asistente(
 
     rows = get_promos_vigentes()
 
+    hoy_iso_art = ahora_art().strftime("%Y-%m-%d")
     dia_ref_norm = normalizar_texto(dia_referencia)
     filtradas = []
     for r in rows:
         item = dict(r)
+        estado_aud = str(item.get("estado_auditoria") or "Verificada").strip()
+        if int(item.get("en_revision") or 0) == 1 or estado_aud in {
+            "Vencida",
+            "En revisión",
+            "Pendiente_verificacion",
+        }:
+            continue
+        fecha_fin_item = str(item.get("fecha_fin") or "").strip()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha_fin_item) and fecha_fin_item < hoy_iso_art:
+            continue
         if bancos_norm and normalizar_texto(item.get("entidad", "")) not in bancos_norm:
             continue
 
@@ -1152,6 +1163,15 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
         excl = _truncar_texto(p.get("exclusiones_criticas"), MAX_CHARS_TEXTO_PROMO)
         if excl:
             partes.append(f"Excl: {excl}")
+        fecha_fin_txt = str(p.get("fecha_fin") or "").strip()
+        if fecha_fin_txt:
+            partes.append(f"Hasta: {fecha_fin_txt}")
+        fuente_txt = str(p.get("fuente") or "").strip()
+        if fuente_txt:
+            partes.append(f"Fuente: {fuente_txt}")
+        estado_txt = str(p.get("estado_auditoria") or "").strip()
+        if estado_txt:
+            partes.append(f"Estado: {estado_txt}")
         if monto and monto > 0:
             partes.append(
                 f"Para {fmt_pesos_ar_exacto(monto)}: ahorrás {fmt_pesos_ar_exacto(p['ahorro_simulado'])}, "
@@ -1569,6 +1589,12 @@ def _serializar_promo_asistente(p: dict) -> dict:
         "medio_pago": medio_pago,
         "cuotas": cuotas,
         "exclusiones": _limpiar_texto_opcional(p.get("exclusiones_criticas")),
+        "fecha_fin": _limpiar_texto_opcional(p.get("fecha_fin")),
+        "fuente": _limpiar_texto_opcional(p.get("fuente")),
+        "url_fuente": _limpiar_texto_opcional(
+            resolver_url_fuente(str(p.get("entidad") or ""), p.get("url_fuente"))
+        ),
+        "estado_auditoria": _limpiar_texto_opcional(p.get("estado_auditoria")) or "Verificada",
     }
 
 
@@ -2610,7 +2636,8 @@ def listar_promociones(
     rubro: Optional[str] = Query(None, description="Rubro exacto, ej: Supermercados, Gastronomía"),
     dia: Optional[str] = Query(None, description="Día puntual, ej: Miércoles, Domingo"),
     zona: Optional[str] = Query(None, description="Zona geográfica, ej: AMBA"),
-    solo_verificadas: bool = Query(False, description="Excluir promociones en revisión"),
+    solo_verificadas: bool = Query(False, description="Excluir promociones en revisión o no verificadas"),
+    excluir_pendientes: bool = Query(False, description="Excluir promociones con estado_auditoria = Pendiente_verificacion"),
     monto_simulador: float = Query(0.0, ge=0, description="Monto de compra para calcular reintegro real en pesos"),
 ):
     rows = get_promos_vigentes()
@@ -2658,7 +2685,12 @@ def listar_promociones(
         item["exclusiones_tags"] = excl_tags
         item["exclusiones_habituales_super"] = excl_hab_super
         item["exclusiones_habituales_texto"] = excl_hab_texto
-        if solo_verificadas and (en_revision or item.get("estado_auditoria") != "Verificada"):
+        item["fecha_fin"] = str(item.get("fecha_fin") or "").strip()
+        item["fuente"] = str(item.get("fuente") or "").strip()
+        item["estado_auditoria"] = str(item.get("estado_auditoria") or "Verificada").strip() or "Verificada"
+        if solo_verificadas and (en_revision or item["estado_auditoria"] != "Verificada"):
+            continue
+        if excluir_pendientes and item["estado_auditoria"] == "Pendiente_verificacion":
             continue
         if ent_list and item["entidad"].lower() not in ent_list:
             continue
