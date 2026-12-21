@@ -4269,6 +4269,10 @@ def _ejecutar_en_lotes(
         turso_execute_pipeline(pipeline_url, auth_token, transaccion)
 
 
+def _es_fila_curada(row: dict) -> bool:
+    return str(row.get("clave_externa") or "").strip().lower().startswith("curada:")
+
+
 def _buscar_promo_existente(
     existentes: List[dict],
     entidad: str,
@@ -4276,6 +4280,7 @@ def _buscar_promo_existente(
     clave_externa: str = "",
 ) -> Optional[dict]:
     clave_ext = str(clave_externa or "").strip()
+    es_entrante_curada = clave_ext.lower().startswith("curada:")
     if clave_ext:
         for row in existentes:
             if int(row.get("activa") or 0) != 1:
@@ -4292,6 +4297,8 @@ def _buscar_promo_existente(
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
             continue
+        if not es_entrante_curada and _es_fila_curada(row):
+            continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
         if ent_n in row_ent and com_completo == row_com:
@@ -4300,6 +4307,8 @@ def _buscar_promo_existente(
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
             continue
+        if not es_entrante_curada and _es_fila_curada(row):
+            continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
         if ent_n in row_ent and com_base == row_com:
@@ -4307,6 +4316,8 @@ def _buscar_promo_existente(
 
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
+            continue
+        if not es_entrante_curada and _es_fila_curada(row):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
@@ -4552,6 +4563,166 @@ def _cargar_promos_curadas(ruta: Optional[str] = None) -> List[dict]:
         return []
 
 
+ESTADOS_AUDITORIA_VALIDOS = {
+    "Verificada",
+    "Verificada_parcial",
+    "Pendiente_verificacion",
+    "En revisión",
+    "Vencida",
+}
+
+
+def validar_promo_curada(
+    raw: dict,
+    claves_vistas: set,
+    hoy_iso: str = "",
+) -> Tuple[bool, str]:
+    """
+    Valida el esquema estricto de una entrada de promos_curadas.json:
+    clave_externa única, entidad, comercio, rubro válido en RUBROS_VALIDOS,
+    fecha_fin (o marca explícita de vigencia), fuente y estado_auditoria.
+    """
+    if not isinstance(raw, dict):
+        return False, "registro no es dict"
+    clave_ext = str(raw.get("clave_externa") or "").strip()
+    if not clave_ext:
+        return False, "falta clave_externa"
+    if clave_ext in claves_vistas:
+        return False, f"clave_externa duplicada ({clave_ext})"
+    if "YYYY-MM-DD" in clave_ext:
+        return False, f"clave_externa con placeholder ({clave_ext})"
+
+    entidad = " ".join(str(raw.get("entidad") or "").split()).strip()
+    comercio = " ".join(str(raw.get("comercio") or "").split()).strip()
+    if not entidad or not comercio:
+        return False, f"{clave_ext}: falta entidad o comercio"
+    if "COMPLETAR" in comercio.upper() or "COMPLETAR" in str(raw.get("vigencia_detalle") or "").upper():
+        return False, f"{clave_ext}: contiene placeholder COMPLETAR"
+
+    rubro_raw = " ".join(str(raw.get("rubro") or "").split()).strip()
+    rubro_norm = normalizar_rubro(rubro_raw)
+    if not rubro_raw or (rubro_norm == "Otros" and normalizar_clave(rubro_raw) != "otros"):
+        return False, f"{clave_ext}: rubro inválido ({rubro_raw!r})"
+
+    fecha_fin = validar_fecha_iso_estricta(raw.get("fecha_fin"))
+    vigencia_explicita = bool(raw.get("vigencia_indefinida")) or bool(str(raw.get("vigencia_tipo") or "").strip())
+    if not fecha_fin and not vigencia_explicita:
+        return False, f"{clave_ext}: falta fecha_fin válida o marca explícita de vigencia"
+    if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+        return False, f"{clave_ext}: vencida ({fecha_fin} < {hoy_iso})"
+
+    fuente = str(raw.get("fuente") or "").strip()
+    if not fuente:
+        return False, f"{clave_ext}: falta fuente"
+
+    estado = str(raw.get("estado_auditoria") or "").strip()
+    if estado not in ESTADOS_AUDITORIA_VALIDOS:
+        return False, f"{clave_ext}: estado_auditoria inválido ({estado!r})"
+
+    return True, ""
+
+
+def _puntaje_calidad_promo(pm: dict) -> Tuple[int, int, int, int, int, int]:
+    """Puntúa calidad/completitud de una promo candidata para deduplicación inteligente."""
+    clave_ext = str(pm.get("clave_externa") or "").strip().lower()
+    es_curada = 1 if clave_ext.startswith("curada:") else 0
+    fuente = str(pm.get("fuente") or "").strip()
+    es_api_oficial = 1 if fuente.startswith(("API ", "Portal ")) and fuente != "API Pública MODO" else 0
+    tiene_fecha = 1 if validar_fecha_iso_estricta(pm.get("fecha_fin")) else 0
+    tiene_tope = 1 if int(round(float(pm.get("tope_reintegro") or 0))) > 0 else 0
+    url_especifica = 0 if pm.get("url_fuente_es_generica") else 1
+    len_vig = len(str(pm.get("vigencia_detalle") or "").strip())
+    return (es_curada, es_api_oficial, tiene_fecha, tiene_tope, url_especifica, len_vig)
+
+
+def deduplicar_candidatas_inteligente(candidatas: Sequence[dict]) -> List[dict]:
+    """
+    Deduplica candidatas por entidad + comercio normalizado + segmento + ventana de vigencia
+    (días + fecha_fin) conservando siempre la versión con mayor calidad/completitud.
+    """
+    mejor_por_clave: Dict[Tuple[str, str, str, str, str], dict] = {}
+    orden: List[Tuple[str, str, str, str, str]] = []
+
+    for pm in candidatas:
+        if not isinstance(pm, dict):
+            continue
+        clave_ext = str(pm.get("clave_externa") or "").strip()
+        ent_n = normalizar_clave(str(pm.get("entidad") or ""))
+        com_n = normalizar_clave(str(pm.get("comercio") or ""))
+        if not ent_n or not com_n:
+            continue
+        seg_n = normalizar_clave(str(pm.get("segmento") or "Cartera General"))
+        dias_n = normalizar_clave(str(pm.get("dias_semana") or "Todos los días"))
+        fecha_n = validar_fecha_iso_estricta(pm.get("fecha_fin")) or ""
+        clave_dedup = (
+            ("ext", clave_ext, "", "", "")
+            if clave_ext and "::" in clave_ext
+            else (ent_n, com_n, seg_n, dias_n, fecha_n)
+        )
+        prev = mejor_por_clave.get(clave_dedup)
+        if prev is None:
+            mejor_por_clave[clave_dedup] = pm
+            orden.append(clave_dedup)
+        elif _puntaje_calidad_promo(pm) > _puntaje_calidad_promo(prev):
+            mejor_por_clave[clave_dedup] = pm
+
+    return [mejor_por_clave[k] for k in orden]
+
+
+def evaluar_veracidad_promo(pm: dict, hoy_iso: str = "") -> Tuple[str, List[str]]:
+    """
+    Chequeo de integridad/veracidad previo a publicar en Turso ('cero humo').
+    Marca como 'Pendiente_verificacion' promos con % fuera de rango, topes imposibles,
+    fecha_fin vencida o sin fuente trazable (salvo filas curada:% validadas).
+    """
+    clave_ext = str(pm.get("clave_externa") or "").strip().lower()
+    if clave_ext.startswith("curada:"):
+        return str(pm.get("estado_auditoria") or "Verificada"), []
+
+    motivos: List[str] = []
+    rubro_l = normalizar_clave(str(pm.get("rubro") or ""))
+    es_cine_2x1 = "cine" in rubro_l or any(
+        k in str(pm.get("vigencia_detalle") or "").lower() for k in _PALABRAS_CINE_2X1
+    )
+
+    try:
+        pct = float(pm.get("porcentaje") or 0)
+    except (TypeError, ValueError):
+        pct = -1.0
+    try:
+        cuotas = int(pm.get("cuotas_sin_interes") or 0)
+    except (TypeError, ValueError):
+        cuotas = -1
+    try:
+        tope = float(pm.get("tope_reintegro") or 0)
+    except (TypeError, ValueError):
+        tope = -1.0
+
+    max_pct_permitido = 100.0 if es_cine_2x1 else 80.0
+    if pct < 0 or pct > max_pct_permitido:
+        motivos.append(f"pct_fuera_de_rango:{pct}")
+    if pct == 0 and cuotas <= 0:
+        motivos.append("sin_porcentaje_ni_cuotas")
+    if tope < 0 or tope > 5_000_000 or (0 < tope < 100):
+        motivos.append(f"tope_imposible:{tope}")
+
+    fecha_raw = str(pm.get("fecha_fin") or "").strip()
+    fecha_iso = validar_fecha_iso_estricta(fecha_raw)
+    if fecha_raw and not fecha_iso:
+        motivos.append(f"fecha_fin_invalida:{fecha_raw}")
+    elif hoy_iso and fecha_iso and fecha_iso < hoy_iso:
+        motivos.append(f"fecha_fin_vencida:{fecha_iso}")
+
+    fuente = str(pm.get("fuente") or "").strip()
+    url_fuente = str(pm.get("url_fuente") or "").strip()
+    if not fuente or not url_fuente.startswith(("http://", "https://")):
+        motivos.append("sin_fuente_trazable")
+
+    if motivos:
+        return "Pendiente_verificacion", motivos
+    return "Verificada", []
+
+
 def _construir_stmts_promos_curadas(
     promos_curadas: Sequence[dict],
     existentes: Sequence[dict],
@@ -4561,7 +4732,7 @@ def _construir_stmts_promos_curadas(
 ) -> Tuple[List[Tuple[str, Sequence[Any]]], int, int]:
     """
     Construye sentencias UPSERT por clave_externa para promos curadas vigentes
-    (fecha_fin >= hoy_iso), garantizando activa = 1 y estado_auditoria = 'Verificada'.
+    y validadas (esquema estricto), garantizando activa = 1 y estado_auditoria protegido.
     """
     existentes_por_clave: Dict[str, dict] = {}
     for row in existentes:
@@ -4575,21 +4746,20 @@ def _construir_stmts_promos_curadas(
     claves_vistas: set = set()
 
     for raw in promos_curadas:
+        valida, motivo_err = validar_promo_curada(raw, claves_vistas=claves_vistas, hoy_iso=hoy_iso)
+        if not valida:
+            if "vencida" not in motivo_err:
+                print(f"[WARN] Promo curada omitida por esquema inválido: {motivo_err}")
+            continue
         clave_ext = str(raw.get("clave_externa") or "").strip()
-        if not clave_ext or clave_ext in claves_vistas:
-            continue
         fecha_fin = validar_fecha_iso_estricta(raw.get("fecha_fin"))
-        if not fecha_fin or fecha_fin < hoy_iso:
-            continue
         entidad = " ".join(str(raw.get("entidad") or "").split()).strip()
         comercio = " ".join(str(raw.get("comercio") or "").split()).strip()
-        if not entidad or not comercio:
-            continue
 
         claves_vistas.add(clave_ext)
         tipo_entidad = str(raw.get("tipo_entidad") or "").strip() or inferir_tipo_entidad(entidad)
         segmento = str(raw.get("segmento") or "General").strip() or "General"
-        rubro = str(raw.get("rubro") or "Otros").strip() or "Otros"
+        rubro = normalizar_rubro(str(raw.get("rubro") or "Otros"))
         dias_semana = str(raw.get("dias_semana") or "Todos").strip() or "Todos"
         porcentaje = int(round(float(raw.get("porcentaje") or 0)))
         tope_reintegro = max(0, int(round(float(raw.get("tope_reintegro") or 0))))
@@ -4598,6 +4768,7 @@ def _construir_stmts_promos_curadas(
         cuotas_sin_interes = max(0, int(round(float(raw.get("cuotas_sin_interes") or 0))))
         vigencia_detalle = " ".join(str(raw.get("vigencia_detalle") or "").split()).strip()
         fuente = str(raw.get("fuente") or "curada").strip() or "curada"
+        estado_auditoria_curada = str(raw.get("estado_auditoria") or "Verificada").strip() or "Verificada"
         exclusiones_criticas = (
             str(raw.get("exclusiones_criticas") or "").strip()
             or "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
@@ -5204,12 +5375,18 @@ def ejecutar_actualizacion_turso(
         except Exception as exc:
             print(f"[WARN] Fintechs omitidas por error aislado: {exc}")
 
-        # 4. Desdoblar promos agrupadas y armar operaciones de upsert en Turso (solo fuentes que pasaron integridad)
+        # 4. Desdoblar promos agrupadas, deduplicar inteligentemente y armar upsert con chequeo de veracidad
         candidatas_pre_desdoble = len(candidatas)
         candidatas = desdoblar_promos_agrupadas(candidatas)
         if len(candidatas) != candidatas_pre_desdoble:
             print(
                 f"[INFO] Desdoble de promos agrupadas: {candidatas_pre_desdoble} -> {len(candidatas)} candidatas"
+            )
+        candidatas_pre_dedup = len(candidatas)
+        candidatas = deduplicar_candidatas_inteligente(candidatas)
+        if len(candidatas) != candidatas_pre_dedup:
+            print(
+                f"[INFO] Deduplicación inteligente: {candidatas_pre_dedup} -> {len(candidatas)} candidatas únicas"
             )
 
         write_stmts: List[Tuple[str, Sequence[Any]]] = []
@@ -5281,6 +5458,21 @@ def ejecutar_actualizacion_turso(
                     },
                     rubro_override=rubro_final_update,
                 )
+                estado_auditoria_update, motivos_veracidad = evaluar_veracidad_promo(
+                    {
+                        **pm,
+                        "rubro": rubro_final_update,
+                        "fecha_fin": fecha_fin_update,
+                        "url_fuente": url_fuente_actualizada,
+                        "vigencia_detalle": vigencia_detalle_update,
+                    },
+                    hoy_iso=hoy_iso,
+                )
+                if motivos_veracidad:
+                    print(
+                        f"[WARN] Veracidad UPDATE {pm['entidad']} · {pm['comercio']}: "
+                        f"{','.join(motivos_veracidad)} -> {estado_auditoria_update}"
+                    )
                 write_stmts.append((
                     """
                     UPDATE promociones
@@ -5308,7 +5500,7 @@ def ejecutar_actualizacion_turso(
                         exclusiones_tags = ?,
                         exclusiones_habituales_super = ?,
                         exclusiones_habituales_texto = ?,
-                        estado_auditoria = 'Verificada',
+                        estado_auditoria = ?,
                         activa = 1
                     WHERE id = ?
                     """,
@@ -5337,6 +5529,7 @@ def ejecutar_actualizacion_turso(
                         serializar_exclusiones_tags(tags_update),
                         1 if excl_hab_super_update else 0,
                         excl_hab_texto_update,
+                        estado_auditoria_update,
                         pid,
                     ),
                 ))
@@ -5369,6 +5562,19 @@ def ejecutar_actualizacion_turso(
                     or (resolver_dominio_oficial_comercio(pm["comercio"]) if url_es_generica_nueva else "")
                 )
                 vigencia_detalle_nueva = pm["vigencia_detalle"]
+                estado_auditoria_nueva, motivos_veracidad_ins = evaluar_veracidad_promo(
+                    {
+                        **pm,
+                        "url_fuente": url_fuente_nueva,
+                        "vigencia_detalle": vigencia_detalle_nueva,
+                    },
+                    hoy_iso=hoy_iso,
+                )
+                if motivos_veracidad_ins:
+                    print(
+                        f"[WARN] Veracidad INSERT {pm['entidad']} · {pm['comercio']}: "
+                        f"{','.join(motivos_veracidad_ins)} -> {estado_auditoria_nueva}"
+                    )
 
                 write_stmts.append((
                     """
@@ -5387,7 +5593,7 @@ def ejecutar_actualizacion_turso(
                         ?, ?, ?, 1,
                         ?, ?, 'Todo el país', ?,
                         ?, 'Presencial y tienda online oficial', ?, ?,
-                        'En resumen o en cuenta según condiciones', ?, ?, 'Verificada', 0,
+                        'En resumen o en cuenta según condiciones', ?, ?, ?, 0,
                         ?, ?, ?,
                         ?, ?, ?
                     )
@@ -5414,6 +5620,7 @@ def ejecutar_actualizacion_turso(
                         pm["exclusiones_criticas"],
                         url_fuente_nueva,
                         pm["fecha_fin"],
+                        estado_auditoria_nueva,
                         pm["clave_externa"],
                         1 if url_es_generica_nueva else 0,
                         url_comercio_nueva,
