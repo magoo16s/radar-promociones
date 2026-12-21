@@ -1211,19 +1211,20 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
         for k in ("vigencia_detalle", "exclusiones_criticas", "condiciones", "forma_pago")
     ).lower()
 
-    com_l = comercio.lower()
+    com_norm = normalizar_clave(comercio)
     if rubro.lower() == "supermercados":
-        if any(k in com_l for k in ("transporte", "telepase", "subte", "colectivo", "movilidad")):
+        if re.search(r"\b(?:transporte|telepase|subte|colectivo|movilidad)\b", com_norm):
             out["rubro"] = "Transporte y Movilidad"
             motivos.append("rubro_corregido_transporte")
-        elif any(k in com_l for k in ("47 street", "tienda nova", "ver", "indumentaria", "shopping")):
+        elif (
+            com_norm == "ver"
+            or re.search(
+                r"\b(?:47\s+street|tienda\s+nova|indumentaria|shopping)\b|^ver\s+(?:indumentaria|ropa|mujer|store|online)\b",
+                com_norm,
+            )
+        ):
             out["rubro"] = "Indumentaria y Shoppings"
             motivos.append("rubro_corregido_indumentaria")
-
-    rubro_l = rubro.lower()
-    if rubro_l in ("libreria", "librería", "librerias", "librerías"):
-        out["rubro"] = "Cines, Librerías y Ocio"
-        motivos.append("rubro_corregido_libreria")
 
     pct_raw = out.get("porcentaje", 0)
     try:
@@ -2736,27 +2737,171 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         return False, f"Sin acceso directo ({type(exc).__name__})", ""
 
 
+_REGLAS_RUBRO_MODO: Tuple[Tuple[str, re.Pattern], ...] = (
+    (
+        "Jugueterías",
+        re.compile(
+            r"\b(?:jugueterias?|juguetes?|carrousel|city\s+kids|monococo|apioverde|"
+            r"somos\s+los\s+juguetes|viumi|el\s+mundo\s+del\s+juguete|giro\s+didactico|"
+            r"osito\s+azul|playmobil|lego)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Cine",
+        re.compile(
+            r"\b(?:cines?|cinemark|hoyts|cinepolis|showcase|multiplex|"
+            r"atlas\s+cines?|village\s+cines?|imax|sunstar|las\s+tipas)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Librería",
+        re.compile(
+            r"\b(?:librerias?|libros?|yenny|el\s+ateneo|cuspide|kel\s+ediciones|"
+            r"sbs\s+libreria|distal|boutique\s+del\s+libro|eterna\s+cadencia|"
+            r"waldhuter|tematika|papeleria)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Cines, Librerías y Ocio",
+        re.compile(
+            r"\b(?:ocio|entretenimiento|teatros?|espectaculos?|recital(?:es)?|"
+            r"parques?\s+de\s+diversiones?|bowling|escape\s+room|ticketek|"
+            r"plateanet|alternativa\s+teatral)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Ferias y Mercados",
+        re.compile(
+            r"\b(?:ferias?\s+francas?|ferias?\s+de\s+la\s+ciudad|ferias?\s+y\s+mercados?|"
+            r"mercados?\s+bonaerenses?|ferias?\s+itinerantes?|mercado\s+central)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Comercios de Barrio",
+        re.compile(
+            r"\b(?:comercios?\s+de\s+barrio|comercios?\s+de\s+cercania|almacen(?:es)?|"
+            r"verdulerias?|panaderias?|fiambrerias?|dieteticas?|kioscos?|"
+            r"rotiserias?|autoservicios?\s+de\s+barrio)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Carnicerías y Granjas",
+        re.compile(
+            r"\b(?:granjas?|carnicer\w*|poller\w*|frigorificos?|pescaderias?)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Supermercados",
+        re.compile(
+            r"\b(?:jumbo|coto|makro|supermercados?\s+dia|dia\s*(?:%|market|maxi|online|express)|"
+            r"carrefour|changom\w*|disco|vea|hiper\s+libertad|libertad|diarco|vital|toledo|"
+            r"la\s+anonima|josimar|masgo|el\s+tunel|distribuidora\s+popular|vacalin|lacteos|"
+            r"supermercados?|hipermercados?|super\s+mami|mayoristas?|yaguar|cooperativa\s+obrera)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Farmacias y Perfumerías",
+        re.compile(
+            r"\b(?:farma\w*|openfarma|simplicity|pigmento|juleriaque|leloir|perfum\w*|"
+            r"beauty|selma|dr\.?\s*ahorro|farmacity|maiten)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Combustibles",
+        re.compile(
+            r"\b(?:ypf|shell|axion|puma\s+energy|gulf|dapsa|refinor|combustibles?|nafta)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Gastronomía",
+        re.compile(
+            r"\b(?:pedidosya|rappi|mcdonald\w*|burger|mostaza|starbucks|havanna|grido|"
+            r"freddo|helad\w*|gastronom\w*|restauran\w*|cafes?|cafeterias?|paco\s+garcia)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Electro y Tecnología",
+        re.compile(
+            r"\b(?:samsung|fravega|musimundo|cetrogar|megatone|naldo|on\s+city|"
+            r"electrodomesticos?|electro|tecnolog\w*|motorola|philips)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Deportes y Calzado",
+        re.compile(
+            r"\b(?:dexter|moov|stock\s+center|sporting|nike|adidas|champion|"
+            r"solo\s+deportes|grid|calzado|mizuno|showsport|under\s+armour)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Hogar y Construcción",
+        re.compile(
+            r"\b(?:sodimac|easy|pinturer\w*|hogar|construc\w*|blaisten|prestige|"
+            r"colchon\w*|arredo|bedtime)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Indumentaria y Shoppings",
+        re.compile(
+            r"\b(?:shoppings?|indumentaria|zara|lacoste|levi'?s|kevingston|bensimon|prune)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Turismo",
+        re.compile(
+            r"\b(?:aerolineas|almundo|plataforma\s*10|despegar|viajes?|hotel(?:es)?|pasajes?|turismo)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Mascotas",
+        re.compile(
+            r"\b(?:veterinarias?|pet\s*shops?|mascotas?|ikeipet|centro\s+pet|chulos|nutrican)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Educación",
+        re.compile(
+            r"\b(?:colegio\s+publico|consejo\s+profesional|cpce|facultad|universidad\w*|educacion)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+    (
+        "Transporte y Movilidad",
+        re.compile(
+            r"\b(?:subte|colectivos?|movilidad|transporte|telepase|americars|autoshop)\b",
+            flags=re.IGNORECASE,
+        ),
+    ),
+)
+
+
 def _inferir_rubro_modo(comercio: str) -> str:
-    c = (comercio or "").lower()
-    if "hipertehuelche" in c:
+    c = normalizar_clave(comercio)
+    if not c:
+        return "Otros"
+    if re.search(r"\bhipertehuelche\b", c):
         return "Hogar y Construcción"
-    reglas = [
-        ("Carnicerías y Granjas", ("granja", "carnicer", "poller", "frigorífico", "frigorifico")),
-        ("Supermercados", ("jumbo", "coto", "makro", "dia", "carrefour", "changom", "disco", "vea", "libertad", "diarco", "vital", "toledo", "la anónima", "la anonima", "josimar", "masgo", "el tunel", "distribuidora popular", "vacalin", "lacteos", "lácteos", "super", "hiper", "mayorista", "yaguar", "cooperativa")),
-        ("Farmacias y Perfumerías", ("farma", "simplicity", "pigmento", "juleriaque", "leloir", "perfum", "beauty", "selma", "dr. ahorro", "openfarma", "farmacity", "maitén", "maiten")),
-        ("Combustibles", ("ypf", "shell", "axion", "puma energy", "gulf", "combustible", "nafta")),
-        ("Gastronomía", ("pedidosya", "rappi", "mcdonald", "burger", "mostaza", "starbucks", "havanna", "grido", "freddo", "helad", "gastronom", "restauran", "café", "cafe", "paco garcia")),
-        ("Electro y Tecnología", ("samsung", "fravega", "frávega", "musimundo", "cetrogar", "megatone", "naldo", "on city", "electro", "tecno", "motorola", "philips")),
-        ("Deportes y Calzado", ("dexter", "moov", "stock center", "sporting", "nike", "adidas", "champion", "solo deportes", "grid", "calzado", "mizuno", "showsport", "under armour")),
-        ("Hogar y Construcción", ("sodimac", "easy", "pinturer", "hogar", "construc", "blaisten", "prestige", "colchón", "colchon", "arredo", "bedtime")),
-        ("Indumentaria y Shoppings", ("shopping", "indumentaria", "zara", "lacoste", "levis", "levi's", "kevingston", "bensimon", "prüne", "prune")),
-        ("Turismo", ("aerolíneas", "aerolineas", "almundo", "plataforma 10", "plataforma10", "despegar", "viajes", "hoteles", "pasajes")),
-        ("Mascotas", ("veterinaria", "pet shop", "petshop", "mascotas", "ikeipet", "centro pet", "chulos", "nutrican")),
-        ("Educación", ("colegio público", "colegio publico", "consejo profesional", "cpce", "facultad", "universidad", "educación", "educacion")),
-        ("Transporte y Movilidad", ("subte", "colectivo", "movilidad", "transporte", "telepase", "americars", "autoshop")),
-    ]
-    for rubro, claves in reglas:
-        if any(k in c for k in claves):
+    if c == "dia":
+        return "Supermercados"
+    for rubro, patron in _REGLAS_RUBRO_MODO:
+        if patron.search(c):
             return rubro
     return "Otros"
 
@@ -2785,11 +2930,34 @@ def _parsear_playdigital_directo(
             continue
 
         tope = 0
+        dias_partes: List[str] = []
+        fecha_fin = ""
         for p in partes[1:]:
+            p_low = p.lower()
             m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", p, flags=re.I)
             if m_tope:
-                tope = int(m_tope.group(1).replace(".", ""))
-                break
+                if tope == 0:
+                    tope = int(m_tope.group(1).replace(".", ""))
+                continue
+            fecha_pt = extraer_fecha_fin_desde_texto(p) or validar_fecha_iso_estricta(p)
+            if fecha_pt:
+                if not fecha_fin:
+                    fecha_fin = fecha_pt
+                continue
+            if p_low.startswith(("slug:", "banco ")):
+                continue
+            tokens_dia = [t for t in re.split(r"[,;/|\s]+", p_low) if t]
+            if any(t in DIAS_MAP for t in tokens_dia):
+                dias_partes.append(p)
+
+        if not fecha_fin:
+            fecha_fin = extraer_fecha_fin_desde_texto(beneficio)
+
+        dias_semana = (
+            normalizar_dias(", ".join(dias_partes))
+            if dias_partes
+            else normalizar_dias(beneficio)
+        )
 
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
@@ -2806,7 +2974,7 @@ def _parsear_playdigital_directo(
             "segmento": "Cartera General",
             "rubro": _inferir_rubro_modo(comercio_limpio),
             "comercio": comercio_limpio,
-            "dias_semana": normalizar_dias(beneficio),
+            "dias_semana": dias_semana,
             "porcentaje": pct,
             "tope_reintegro": tope,
             "frecuencia_tope": "Por mes",
@@ -2814,7 +2982,7 @@ def _parsear_playdigital_directo(
             "cuotas_sin_interes": cuotas,
             "vigencia_detalle": beneficio or "Vigente según portal oficial",
             "fuente": "API PlayDigital",
-            "fecha_fin": extraer_fecha_fin_desde_texto(beneficio),
+            "fecha_fin": fecha_fin,
             "url_fuente": url_fuente,
             "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
             "solo_actualizar_si_no_es_modo": False,
@@ -3146,7 +3314,7 @@ _MAPA_RUBROS_CIUDAD = {
     "gaming": "Electro y Tecnología",
     "hogar y decoracion": "Hogar y Construcción",
     "entretenimiento": "Cines, Librerías y Ocio",
-    "librerias y jugueterias": "Cines, Librerías y Ocio",
+    "librerias y jugueterias": "Jugueterías",
     "bicicleterias": "Deportes y Calzado",
     "turismo": "Turismo",
     "mascotas": "Mascotas",
