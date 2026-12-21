@@ -1833,11 +1833,15 @@ def obtener_promos_modo() -> Tuple[List[dict], str]:
                 continue
             vistas.add(clave)
 
+            rubro_inferido = _inferir_rubro_modo(comercio_limpio)
+            if rubro_inferido == "Otros":
+                rubro_inferido = _inferir_rubro_modo(m.group(0))
+
             normalizadas.append({
                 "entidad": entidad,
                 "tipo_entidad": inferir_tipo_entidad(entidad),
                 "segmento": "Cartera General",
-                "rubro": "Supermercados",
+                "rubro": rubro_inferido,
                 "comercio": comercio_limpio,
                 "porcentaje": pct_val,
                 "tope_reintegro": 0,
