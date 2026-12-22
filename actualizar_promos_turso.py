@@ -1219,12 +1219,19 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
         elif (
             com_norm == "ver"
             or re.search(
-                r"\b(?:47\s+street|tienda\s+nova|indumentaria|shopping)\b|^ver\s+(?:indumentaria|ropa|mujer|store|online)\b",
+                r"\b(?:47\s+street|tienda\s+nova|selu|indumentaria|shoppings?)\b|^ver\s+(?:indumentaria|ropa|mujer|store|online)\b",
                 com_norm,
             )
         ):
             out["rubro"] = "Indumentaria y Shoppings"
             motivos.append("rubro_corregido_indumentaria")
+        elif re.search(
+            r"\b(?:samsung|samshop|fravega|musimundo|cetrogar|megatone|naldo|on\s+city|"
+            r"motorola|philips|electrodomesticos?|tecnologia)\b",
+            com_norm,
+        ):
+            out["rubro"] = "Electro y Tecnología"
+            motivos.append("rubro_corregido_electro")
 
     pct_raw = out.get("porcentaje", 0)
     try:
@@ -3995,14 +4002,15 @@ _REGLAS_RUBRO_MODO: Tuple[Tuple[str, re.Pattern], ...] = (
         "Gastronomía",
         re.compile(
             r"\b(?:pedidosya|rappi|mcdonald\w*|burger|mostaza|starbucks|havanna|grido|"
-            r"freddo|helad\w*|gastronom\w*|restauran\w*|cafes?|cafeterias?|paco\s+garcia)\b",
+            r"freddo|rapanui|lucciano'?s?|parrilla|helad\w*|gastronom\w*|restauran\w*|"
+            r"cafes?|cafeterias?|paco\s+garcia)\b",
             flags=re.IGNORECASE,
         ),
     ),
     (
         "Electro y Tecnología",
         re.compile(
-            r"\b(?:samsung|fravega|musimundo|cetrogar|megatone|naldo|on\s+city|"
+            r"\b(?:samsung|samshop|fravega|musimundo|cetrogar|megatone|naldo|on\s+city|"
             r"electrodomesticos?|electro|tecnolog\w*|motorola|philips)\b",
             flags=re.IGNORECASE,
         ),
@@ -4026,7 +4034,8 @@ _REGLAS_RUBRO_MODO: Tuple[Tuple[str, re.Pattern], ...] = (
     (
         "Indumentaria y Shoppings",
         re.compile(
-            r"\b(?:shoppings?|indumentaria|zara|lacoste|levi'?s|kevingston|bensimon|prune)\b",
+            r"\b(?:shoppings?|indumentaria|47\s+street|tienda\s+nova|selu|"
+            r"zara|lacoste|levi'?s|kevingston|bensimon|prune)\b",
             flags=re.IGNORECASE,
         ),
     ),
@@ -4355,11 +4364,14 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
         if clave in vistos:
             continue
         vistos.add(clave)
+        rubro_modo = _inferir_rubro_modo(comercio_limpio)
+        if rubro_modo == "Otros":
+            rubro_modo = _inferir_rubro_modo(f"{comercio_limpio} {beneficio}")
         promos.append({
             "entidad": entidad,
             "tipo_entidad": tipo_entidad,
             "segmento": "Billetera Virtual",
-            "rubro": _inferir_rubro_modo(comercio_limpio),
+            "rubro": rubro_modo,
             "comercio": comercio_limpio,
             "dias_semana": "Todos los días",
             "porcentaje": pct,
@@ -5003,6 +5015,31 @@ def _es_fila_curada(row: dict) -> bool:
     return str(row.get("clave_externa") or "").strip().lower().startswith("curada:")
 
 
+def _elegir_rubro_en_update(
+    rubro_existente: str,
+    rubro_nuevo: str,
+    comercio: str,
+) -> str:
+    """
+    Decide el rubro a persistir en UPDATE de una fila existente:
+    - Completa 'Otros' cuando llega un rubro específico.
+    - Corrige filas históricas mal etiquetadas como 'Supermercados' (ej. MODO Samsung
+      o Shoppings adheridos) cuando el comercio corresponde inequívocamente a otro rubro.
+    """
+    ex = str(rubro_existente or "").strip() or "Otros"
+    nv = str(rubro_nuevo or "").strip() or "Otros"
+    if ex == "Otros" and nv != "Otros":
+        return nv
+    if ex.lower() == "supermercados" and nv not in ("Otros", "Supermercados"):
+        rubro_inf = _inferir_rubro_modo(comercio)
+        if rubro_inf not in ("Otros", "Supermercados"):
+            return nv
+        saneada, _ = sanear_promo_antes_de_turso({"comercio": comercio, "rubro": "Supermercados"})
+        if str(saneada.get("rubro") or "") not in ("", "Otros", "Supermercados"):
+            return nv
+    return ex
+
+
 def _buscar_promo_existente(
     existentes: List[dict],
     entidad: str,
@@ -5286,6 +5323,9 @@ _RUBROS_EQUIVALENTES_ESTACIONAL = {
         "Indumentaria y Calzado",
         "Indumentaria y Shoppings",
         "Deportes y Calzado",
+        "Indumentaria",
+        "Shoppings",
+        "Calzado",
     ),
     "Jugueterías": (
         "Jugueterías",
@@ -5741,7 +5781,7 @@ def verificar_cobertura_estacional(
         lineas_evento: List[str] = []
         for rubro_critico in cfg["rubros"]:
             equivalentes = _RUBROS_EQUIVALENTES_ESTACIONAL.get(rubro_critico, (rubro_critico,))
-            rubros_norm = [normalizar_clave(r) for r in equivalentes]
+            rubros_norm = list(dict.fromkeys(normalizar_clave(r) for r in equivalentes if normalizar_clave(r)))
             sin_cobertura = []
             for entidad in ENTIDADES_COBERTURA_ESTACIONAL:
                 ent_n = normalizar_clave(entidad)
@@ -6327,10 +6367,10 @@ def ejecutar_actualizacion_turso(
                         else "Sin tope"
                     )
                 rubro_existente = str(existente.get("rubro") or "").strip() or "Otros"
-                rubro_final_update = (
-                    pm["rubro"]
-                    if rubro_existente == "Otros" and pm["rubro"] != "Otros"
-                    else rubro_existente
+                rubro_final_update = _elegir_rubro_en_update(
+                    rubro_existente,
+                    pm["rubro"],
+                    pm["comercio"],
                 )
                 tags_existentes = normalizar_exclusiones_tags(existente.get("exclusiones_tags"))
                 tags_update, excl_hab_super_update, excl_hab_texto_update = resolver_exclusiones_promo(
@@ -6413,8 +6453,8 @@ def ejecutar_actualizacion_turso(
                         freq_tope_nueva,
                         pm["dias_semana"],
                         pm["dias_semana"],
-                        pm["rubro"],
-                        pm["rubro"],
+                        rubro_final_update,
+                        rubro_final_update,
                         vigencia_detalle_update,
                         fecha_fin_update,
                         hoy_iso,
@@ -6436,6 +6476,11 @@ def ejecutar_actualizacion_turso(
                         pid,
                     ),
                 ))
+                if rubro_final_update != rubro_existente and rubro_existente != "Otros":
+                    write_stmts.append((
+                        "UPDATE promociones SET rubro = ? WHERE id = ?",
+                        (rubro_final_update, pid),
+                    ))
                 actualizadas += 1
             else:
                 if pm["solo_actualizar_si_no_es_modo"] and pm["entidad"].upper() != "MODO":
@@ -6608,6 +6653,47 @@ def ejecutar_actualizacion_turso(
                     ))
                     alertas_actualizadas += 1
                 continue
+
+            # 5c. Corregir filas existentes mal etiquetadas como 'Supermercados'
+            # (p. ej. MODO Samsung / Shoppings adheridos que no rotaron en el top-50 del día)
+            clave_ext_row = str(row.get("clave_externa") or "").strip().lower()
+            rubro_row = str(row.get("rubro") or "").strip()
+            if (
+                int(row.get("activa") or 0) == 1
+                and not clave_ext_row.startswith("curada:")
+                and rubro_row.lower() == "supermercados"
+            ):
+                saneada_row, _ = sanear_promo_antes_de_turso({
+                    "comercio": row.get("comercio"),
+                    "rubro": rubro_row,
+                    "porcentaje": row.get("porcentaje"),
+                    "tope_reintegro": row.get("tope_reintegro"),
+                    "vigencia_detalle": row.get("vigencia_detalle"),
+                })
+                rubro_corregido = str(saneada_row.get("rubro") or "").strip()
+                if rubro_corregido and rubro_corregido.lower() != "supermercados":
+                    tags_row = normalizar_exclusiones_tags(row.get("exclusiones_tags"))
+                    tags_fix, hab_super_fix, hab_txt_fix = resolver_exclusiones_promo(
+                        {
+                            "rubro": rubro_corregido,
+                            "exclusiones_tags": tags_row,
+                            "exclusiones_criticas": row.get("exclusiones_criticas"),
+                            "vigencia_detalle": row.get("vigencia_detalle"),
+                        },
+                        rubro_override=rubro_corregido,
+                    )
+                    write_stmts.append((
+                        "UPDATE promociones SET rubro = ?, exclusiones_tags = ?, "
+                        "exclusiones_habituales_super = ?, exclusiones_habituales_texto = ? "
+                        "WHERE id = ?",
+                        (
+                            rubro_corregido,
+                            serializar_exclusiones_tags(tags_fix),
+                            1 if hab_super_fix else 0,
+                            hab_txt_fix,
+                            pid,
+                        ),
+                    ))
 
             fecha_fin_row = str(row.get("fecha_fin") or "").strip()
             esta_vencida = (
