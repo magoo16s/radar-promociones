@@ -40,6 +40,7 @@ FEEDS_OFICIALES = [
     {"entidad": "MODO", "tipo_entidad": "Billetera", "nombre": "MODO Catálogo Web", "url": "https://www.modo.com.ar/promos"},
     {"entidad": "Banco Macro", "tipo_entidad": "Banco", "nombre": "Banco Macro Beneficios", "url": "https://www.macro.com.ar/beneficios"},
     {"entidad": "Banco Galicia", "tipo_entidad": "Banco", "nombre": "Banco Galicia Beneficios", "url": "https://www.galicia.ar/personas/promociones"},
+    {"entidad": "Ualá", "tipo_entidad": "Billetera", "nombre": "Ualá Next.js", "url": "https://www.uala.com.ar/promociones"},
     {"entidad": "Banco Santander", "tipo_entidad": "Banco", "nombre": "Banco Santander Beneficios", "url": "https://www.santander.com.ar/banco/online/personas/beneficios"},
     {"entidad": "Cuenta DNI", "tipo_entidad": "Billetera", "nombre": "Cuenta DNI / Banco Provincia", "url": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios"},
     {"entidad": "Banco Ciudad", "tipo_entidad": "Banco", "nombre": "Banco Ciudad Beneficios", "url": "https://www.bancociudad.com.ar/beneficios/"},
@@ -7130,6 +7131,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _cargar_promos_uala_externas() -> list[dict]:
+    """Carga promociones de Ualá desde sync_uala_next.py con guarda de mínimos."""
+    try:
+        from sync_uala_next import fetch_uala_promos
+        promos = fetch_uala_promos()
+        if len(promos) < 3:
+            print(f"[UALA][AVISO] Guarda de mínimos: solo {len(promos)} promos, se omite.")
+            return []
+        print(f"[UALA] Extraídas {len(promos)} promos vía Next.js.")
+        return promos
+    except Exception as exc:
+        print(f"[UALA][ERROR] No se pudo cargar Ualá: {exc}")
+        return []
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     if args.dry_run:
@@ -7195,6 +7210,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cache_clear_url=cache_clear_url,
         mediodia=args.mediodia,
     )
+    # Hook Ualá (Next.js / Contentful): no bloquea el resto del pipeline
+    if not getattr(locals().get('args', None), 'dry_run', False):
+        promos_uala = _cargar_promos_uala_externas()
+        if promos_uala:
+            try:
+                _p_url = _turso_pipeline_url(os.environ['TURSO_DATABASE_URL'])
+                _token = os.environ['TURSO_AUTH_TOKEN']
+                _stmts = []
+                for x in promos_uala:
+                    saneada, _ = sanear_promo_antes_de_turso(x)
+                    _stmts.append((
+                        'UPDATE promociones SET porcentaje=?, tope_reintegro=?, vigencia_detalle=?, activa=1, ultima_actualizacion=? WHERE clave_externa=?',
+                        (saneada.get('porcentaje', x['porcentaje']), saneada.get('tope_reintegro', x['tope_reintegro']), saneada.get('vigencia_detalle', x['vigencia_detalle']), x['ultima_actualizacion'], x['clave_externa']),
+                    ))
+                turso_execute_pipeline(_p_url, _token, _stmts)
+                print(f'[UALA] Sincronizadas {len(promos_uala)} promos en Turso.')
+            except Exception as exc:
+                print(f'[UALA][WARN] Upsert hook omitido: {exc}')
     return 0
 
 
