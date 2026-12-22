@@ -2785,7 +2785,12 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
         return False, f"API BNA error ({type(exc).__name__})", ""
 
 
-def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
+def _consultar_galicia_api(
+    url: str,
+    max_pages: int = 6,
+    page_size: int = 25,
+    max_chars: int = 30000,
+) -> Tuple[bool, str, str]:
     api_url = "https://loyalty.bff.bancogalicia.com.ar/api/portal/personalizacion/v1/promociones/catalogo"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
@@ -2795,15 +2800,15 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
         "Accept-Language": "es-AR,es;q=0.9",
     }
     try:
-        lineas = []
+        lineas: List[str] = []
         vistos: set[tuple[str, str, str]] = set()
-        for page in (1, 2):
+        for page in range(1, max(1, int(max_pages)) + 1):
             r = None
-            max_intentos = 3 if page == 1 else 1
+            max_intentos = 3 if page == 1 else 2
             for intento in range(max_intentos):
                 r = requests.get(
                     api_url,
-                    params={"criterioDeOrden": "Ahorro", "page": page, "pageSize": 25},
+                    params={"criterioDeOrden": "Ahorro", "page": page, "pageSize": page_size},
                     headers=headers,
                     timeout=20,
                 )
@@ -2843,8 +2848,19 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
                 )
                 id_txt = f" | id:{promo_id}" if promo_id else ""
                 lineas.append(f"- {titulo} ({rubro}): {promo}{extra} | {dias} | hasta {hasta}{id_txt}")
-        texto = "\n".join(lineas)[:15000]
-        return bool(texto), f"API Galicia · {len(lineas)} promos", texto
+            if len(items) < page_size:
+                break
+
+        lineas_finales: List[str] = []
+        total_chars = 0
+        for ln in lineas:
+            extra_len = len(ln) + (1 if lineas_finales else 0)
+            if max_chars > 0 and total_chars + extra_len > max_chars:
+                break
+            lineas_finales.append(ln)
+            total_chars += extra_len
+        texto = "\n".join(lineas_finales)
+        return bool(texto), f"API Galicia · {len(lineas_finales)} promos", texto
     except Exception as exc:
         return False, f"API Galicia error ({type(exc).__name__})", ""
 
@@ -4612,6 +4628,8 @@ def _buscar_promo_existente(
         for row in existentes:
             if int(row.get("activa") or 0) != 1:
                 continue
+            if str(row.get("estado_auditoria") or "Verificada") == "Vencida":
+                continue
             if str(row.get("clave_externa") or "").strip() == clave_ext:
                 return row
 
@@ -4624,6 +4642,8 @@ def _buscar_promo_existente(
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
             continue
+        if str(row.get("estado_auditoria") or "Verificada") == "Vencida":
+            continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
@@ -4634,6 +4654,8 @@ def _buscar_promo_existente(
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
             continue
+        if str(row.get("estado_auditoria") or "Verificada") == "Vencida":
+            continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
@@ -4643,6 +4665,8 @@ def _buscar_promo_existente(
 
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
+            continue
+        if str(row.get("estado_auditoria") or "Verificada") == "Vencida":
             continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
@@ -6116,9 +6140,16 @@ def ejecutar_actualizacion_turso(
 
         # 5. Caducidad automática, auditoría comunitaria, validación de trazabilidad y alertas de vencimiento
         write_stmts.append((
-            "UPDATE promociones SET estado_auditoria = 'Vencida' "
-            "WHERE fecha_fin != '' AND fecha_fin < ? AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'",
+            "UPDATE promociones SET estado_auditoria = 'Vencida', activa = 0 "
+            "WHERE fecha_fin != '' AND fecha_fin < ? "
+            "AND (COALESCE(estado_auditoria, 'Verificada') != 'Vencida' OR COALESCE(activa, 0) != 0)",
             (hoy_iso,),
+        ))
+        write_stmts.append((
+            "UPDATE promociones SET activa = 0 "
+            "WHERE COALESCE(estado_auditoria, 'Verificada') = 'Vencida' "
+            "AND COALESCE(activa, 0) != 0",
+            (),
         ))
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'En revisión', en_revision = 1 "
