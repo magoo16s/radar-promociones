@@ -2831,7 +2831,18 @@ def _consultar_galicia_api(url: str) -> Tuple[bool, str, str]:
                 rubro = (x.get("subtitulo") or "").strip()
                 hasta = (x.get("fechaHasta") or "")[:10]
                 extra = " · Eminent" if x.get("eminent") else ""
-                lineas.append(f"- {titulo} ({rubro}): {promo}{extra} | {dias} | hasta {hasta}")
+                promo_id_raw = x.get("id")
+                promo_id = (
+                    str(promo_id_raw).strip()
+                    if (
+                        promo_id_raw is not None
+                        and not isinstance(promo_id_raw, bool)
+                        and str(promo_id_raw).strip().isdigit()
+                    )
+                    else ""
+                )
+                id_txt = f" | id:{promo_id}" if promo_id else ""
+                lineas.append(f"- {titulo} ({rubro}): {promo}{extra} | {dias} | hasta {hasta}{id_txt}")
         texto = "\n".join(lineas)[:15000]
         return bool(texto), f"API Galicia · {len(lineas)} promos", texto
     except Exception as exc:
@@ -3797,6 +3808,18 @@ def _parsear_galicia_directo(
         if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
             continue
 
+        promo_id = ""
+        for pt in partes[1:]:
+            m_id = re.fullmatch(r"id\s*:\s*(\d+)", pt, flags=re.I)
+            if m_id:
+                promo_id = m_id.group(1)
+                break
+        url_promo = (
+            f"https://beneficios.galicia.ar/detalle/{promo_id}"
+            if promo_id
+            else url_fuente
+        )
+
         segmento = "Eminent" if "eminent" in beneficio.lower() else "Cartera General"
         comercio_limpio = limpiar_comercio(comercio_raw)
         rubro_norm = normalizar_rubro(rubro_raw)
@@ -3823,7 +3846,7 @@ def _parsear_galicia_directo(
             "vigencia_detalle": beneficio or "Vigente según portal oficial",
             "fuente": "API Galicia",
             "fecha_fin": fecha_fin,
-            "url_fuente": url_fuente,
+            "url_fuente": url_promo,
             "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
             "solo_actualizar_si_no_es_modo": False,
         })
