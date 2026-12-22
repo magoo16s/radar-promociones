@@ -1196,6 +1196,33 @@ _FRASES_SIN_TOPE = ("sin tope", "sin límite", "sin limite")
 _PALABRAS_CINE_2X1 = ("cine", "cinema", "2x1", "dos por uno")
 
 
+def _menciona_sin_tope(texto: Any) -> bool:
+    """Devuelve True si el texto menciona explícitamente ausencia de tope (case-insensitive)."""
+    low = str(texto or "").lower()
+    return any(frase in low for frase in _FRASES_SIN_TOPE)
+
+
+def _es_promo_solo_cuotas_sin_interes(pm: dict) -> bool:
+    """
+    Devuelve True si la promo es de solo cuotas sin interés:
+    porcentaje == 0 y (cuotas_sin_interes > 0 o mención de cuotas en vigencia_detalle).
+    """
+    try:
+        pct = float(pm.get("porcentaje") or 0)
+    except (TypeError, ValueError):
+        pct = -1.0
+    if pct != 0:
+        return False
+    try:
+        cuotas = int(pm.get("cuotas_sin_interes") or 0)
+    except (TypeError, ValueError):
+        cuotas = 0
+    if cuotas > 0:
+        return True
+    vig = str(pm.get("vigencia_detalle") or "")
+    return bool(re.search(r"\bcuotas?\b", vig, flags=re.IGNORECASE))
+
+
 def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
     """Valida y sanea porcentaje, tope y rubro antes de persistir en Turso."""
     motivos: list[str] = []
@@ -1369,6 +1396,10 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         or "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
     )
     vigencia_detalle = normalizar_vigencia_detalle(pm.get("vigencia_detalle"), fecha_fin)
+    if tope_reintegro == 0 and (
+        _menciona_sin_tope(vigencia_detalle) or _menciona_sin_tope(pm.get("vigencia_detalle"))
+    ):
+        frecuencia_tope = "Sin tope"
     url_fuente = str(pm.get("url_fuente") or "").strip()
     clave_externa = str(pm.get("clave_externa") or "").strip()
     if not clave_externa and isinstance(pm.get("id"), str) and "::" in pm["id"]:
@@ -5519,10 +5550,11 @@ def evaluar_veracidad_promo(pm: dict, hoy_iso: str = "") -> Tuple[str, List[str]
     except (TypeError, ValueError):
         tope = -1.0
 
+    es_solo_cuotas = _es_promo_solo_cuotas_sin_interes(pm)
     max_pct_permitido = 100.0 if es_cine_2x1 else 80.0
     if pct < 0 or pct > max_pct_permitido:
         motivos.append(f"pct_fuera_de_rango:{pct}")
-    if pct == 0 and cuotas <= 0:
+    if pct == 0 and cuotas <= 0 and not es_solo_cuotas:
         motivos.append("sin_porcentaje_ni_cuotas")
     if tope < 0 or tope > 5_000_000 or (0 < tope < 100):
         motivos.append(f"tope_imposible:{tope}")
@@ -5542,6 +5574,12 @@ def evaluar_veracidad_promo(pm: dict, hoy_iso: str = "") -> Tuple[str, List[str]
     if motivos:
         return "Pendiente_verificacion", motivos
     estado_prev = str(pm.get("estado_auditoria") or "").strip()
+    freq_norm = str(pm.get("frecuencia_tope") or "").strip().lower()
+    sin_tope_explicito = tope == 0 and (
+        freq_norm == "sin tope" or _menciona_sin_tope(pm.get("vigencia_detalle"))
+    )
+    if estado_prev == "Verificada_parcial" and fecha_iso and (sin_tope_explicito or es_solo_cuotas):
+        return "Verificada", []
     if estado_prev in {"Verificada_parcial", "Pendiente_verificacion"}:
         return estado_prev, []
     return "Verificada", []
@@ -6360,6 +6398,13 @@ def ejecutar_actualizacion_turso(
                     pm["vigencia_detalle"],
                     fecha_fin_update,
                 )
+                tope_existente_int = int(round(float(existente.get("tope_reintegro") or 0)))
+                if (
+                    pm["tope_reintegro"] == 0
+                    and tope_existente_int == 0
+                    and _menciona_sin_tope(vigencia_detalle_update)
+                ):
+                    freq_tope_nueva = "Sin tope"
                 if freq_tope_nueva.lower() == "sin tope" and "sin tope" not in vigencia_detalle_update.lower():
                     vigencia_detalle_update = (
                         f"{vigencia_detalle_update} · Sin tope"
@@ -6389,6 +6434,7 @@ def ejecutar_actualizacion_turso(
                         **pm,
                         "rubro": rubro_final_update,
                         "fecha_fin": fecha_fin_update,
+                        "frecuencia_tope": freq_tope_nueva,
                         "url_fuente": url_fuente_actualizada,
                         "vigencia_detalle": vigencia_detalle_update,
                     },
@@ -6614,7 +6660,39 @@ def ejecutar_actualizacion_turso(
             (),
         ))
 
-        # 5b. Normalizar estado_auditoria para evitar que el UPSERT lo pise con 'Verificada'
+        # 5b. Normalizar frecuencia 'Sin tope' y estado_auditoria
+        # - Si tope_reintegro == 0 y vigencia_detalle menciona "sin tope", normalizar frecuencia_tope = 'Sin tope'
+        write_stmts.append((
+            "UPDATE promociones SET frecuencia_tope = 'Sin tope' "
+            "WHERE activa = 1 "
+            "AND COALESCE(tope_reintegro, 0) = 0 "
+            "AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope' "
+            "AND ("
+            "  LOWER(COALESCE(vigencia_detalle, '')) LIKE '%sin tope%' "
+            "  OR LOWER(COALESCE(vigencia_detalle, '')) LIKE '%sin límite%' "
+            "  OR LOWER(COALESCE(vigencia_detalle, '')) LIKE '%sin limite%'"
+            ")",
+            (),
+        ))
+        # - Promover a 'Verificada' filas en 'Verificada_parcial' con fecha_fin vigente que sean
+        #   explícitamente 'Sin tope' o de solo cuotas sin interés (porcentaje == 0)
+        write_stmts.append((
+            "UPDATE promociones SET estado_auditoria = 'Verificada' "
+            "WHERE activa = 1 "
+            "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
+            "AND COALESCE(estado_auditoria, 'Verificada') = 'Verificada_parcial' "
+            "AND COALESCE(fecha_fin, '') != '' "
+            "AND fecha_fin >= ? "
+            "AND ("
+            "  (COALESCE(tope_reintegro, 0) = 0 AND LOWER(COALESCE(frecuencia_tope, '')) = 'sin tope') "
+            "  OR ("
+            "    COALESCE(porcentaje, 0) = 0 "
+            "    AND (COALESCE(cuotas_sin_interes, 0) > 0 OR LOWER(COALESCE(vigencia_detalle, '')) LIKE '%cuota%')"
+            "  )"
+            ")",
+            (hoy_iso,),
+        ))
+        # - Evitar que el UPSERT pise con 'Verificada' promos incompletas (exceptuando 'Sin tope' y solo cuotas)
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Pendiente_verificacion' "
             "WHERE activa = 1 "
@@ -6622,7 +6700,11 @@ def ejecutar_actualizacion_turso(
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión') "
             "AND COALESCE(fecha_fin, '') = '' "
             "AND COALESCE(tope_reintegro, 0) = 0 "
-            "AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope'",
+            "AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope' "
+            "AND NOT ("
+            "  COALESCE(porcentaje, 0) = 0 "
+            "  AND (COALESCE(cuotas_sin_interes, 0) > 0 OR LOWER(COALESCE(vigencia_detalle, '')) LIKE '%cuota%')"
+            ")",
             (),
         ))
         write_stmts.append((
@@ -6631,7 +6713,17 @@ def ejecutar_actualizacion_turso(
             "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión', 'Pendiente_verificacion') "
             "AND COALESCE(url_fuente_es_generica, 0) = 1 "
-            "AND (COALESCE(fecha_fin, '') = '' OR (COALESCE(tope_reintegro, 0) = 0 AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope'))",
+            "AND ("
+            "  COALESCE(fecha_fin, '') = '' "
+            "  OR ("
+            "    COALESCE(tope_reintegro, 0) = 0 "
+            "    AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope' "
+            "    AND NOT ("
+            "      COALESCE(porcentaje, 0) = 0 "
+            "      AND (COALESCE(cuotas_sin_interes, 0) > 0 OR LOWER(COALESCE(vigencia_detalle, '')) LIKE '%cuota%')"
+            "    )"
+            "  )"
+            ")",
             (),
         ))
 
