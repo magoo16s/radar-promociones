@@ -427,6 +427,7 @@ class TestIdempotenciaUpsertTursoDesdoblado(unittest.TestCase):
             def ejecutar_corrida():
                 with (
                     patch.object(apt, "FEEDS_OFICIALES", feeds_prueba),
+                    patch.object(apt, "PROMOS_CURADAS_PATH", ""),
                     patch.object(apt, "turso_query", side_effect=fake_turso_query),
                     patch.object(apt, "turso_execute_pipeline", side_effect=fake_turso_pipeline),
                     patch.object(apt, "obtener_promos_modo", return_value=([], "")),
