@@ -4,3 +4,6 @@ cron_lunes.log
 .env
 .venv/
 .agents/
+experimental/
+snapshots/
+*.bak
