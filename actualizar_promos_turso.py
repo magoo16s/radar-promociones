@@ -2082,6 +2082,37 @@ def _consultar_playdigital_api(
 
 
 PATAGONIA_BENEFICIOS_URL = "https://ahorrosybeneficios.bancopatagonia.com.ar/ahorrosybeneficios/"
+PATAGONIA_FICHA_MAX_FETCHES = 25
+PATAGONIA_FICHA_TIMEOUT = 10.0
+
+_MESES_ES_PATAGONIA: Dict[str, int] = {
+    "ene": 1,
+    "enero": 1,
+    "feb": 2,
+    "febrero": 2,
+    "mar": 3,
+    "marzo": 3,
+    "abr": 4,
+    "abril": 4,
+    "may": 5,
+    "mayo": 5,
+    "jun": 6,
+    "junio": 6,
+    "jul": 7,
+    "julio": 7,
+    "ago": 8,
+    "agosto": 8,
+    "sep": 9,
+    "sept": 9,
+    "septiembre": 9,
+    "setiembre": 9,
+    "oct": 10,
+    "octubre": 10,
+    "nov": 11,
+    "noviembre": 11,
+    "dic": 12,
+    "diciembre": 12,
+}
 
 _MAPA_RUBROS_PATAGONIA_COMERCIO: Dict[str, str] = {
     "galerias pacifico": "Indumentaria y Shoppings",
@@ -2317,10 +2348,320 @@ def _parsear_patagonia_html(
     return promos
 
 
+def _parsear_fecha_mes_es_patagonia(texto: str) -> str:
+    """Parsea fechas con mes en español abreviado o completo, ej. '30 dic. 2026' -> '2026-12-30'."""
+    s = " ".join(str(texto or "").split()).strip()
+    if not s:
+        return ""
+    for m in re.finditer(
+        r"\b(\d{1,2})\s+(?:de\s+)?([a-záéíóúñ]{3,12})\.?\s+(?:de\s+)?(\d{4})\b",
+        s,
+        flags=re.IGNORECASE,
+    ):
+        dia = int(m.group(1))
+        mes_key = normalizar_clave(m.group(2))
+        anio = int(m.group(3))
+        mes = _MESES_ES_PATAGONIA.get(mes_key)
+        if not mes:
+            continue
+        try:
+            return date(anio, mes, dia).isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
+def _extraer_tope_patagonia_texto(
+    texto: str,
+    permitir_monto_suelto: bool = False,
+) -> Tuple[Optional[int], str]:
+    """
+    Extrae (tope_reintegro, frecuencia_tope) desde texto de ficha o legales de Banco Patagonia.
+    Soporta 'Sin tope', 'Tope: $12500' y 'TOPE POR PLAZO DE VIGENCIA $12.500'.
+    Devuelve (None, '') si no encuentra un tope verificable.
+    """
+    s = " ".join(str(texto or "").split()).strip()
+    if not s:
+        return None, ""
+    low = s.lower()
+    if any(frase in low for frase in ("sin tope", "sin límite", "sin limite")):
+        return 0, "Sin tope"
+
+    m = re.search(
+        r"tope(?:\s+(?:de\s+reintegro|por\s+plazo\s+de\s+vigencia|por\s+vigencia|"
+        r"por\s+cuenta|por\s+mes|mensual|semanal|diario|por\s+transacci[oó]n|m[aá]ximo))?"
+        r"\s*:?\s*(?:de\s+)?\$\s*(\d+(?:\.\d{3})*|\d+)(?:,\d{1,2})?",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if not m and permitir_monto_suelto:
+        m = re.search(r"\$\s*(\d+(?:\.\d{3})*|\d+)(?:,\d{1,2})?", s)
+    if not m:
+        return None, ""
+
+    num_str = m.group(1).replace(".", "")
+    if not num_str.isdigit():
+        return None, ""
+    val = int(num_str)
+    if not (100 <= val <= 5_000_000):
+        return None, ""
+
+    ctx_low = m.group(0).lower()
+    if "plazo de vigencia" in ctx_low or "por vigencia" in ctx_low:
+        freq = "Por vigencia"
+    elif "seman" in ctx_low:
+        freq = "Por semana"
+    elif "transacci" in ctx_low or "compra" in ctx_low:
+        freq = "Por transacción"
+    elif "diario" in ctx_low or "por día" in ctx_low or "por dia" in ctx_low:
+        freq = "Por día"
+    else:
+        freq = "Por mes"
+    return val, freq
+
+
+def _parsear_ficha_patagonia_html(
+    html_text: str,
+    porcentaje: int = 0,
+    segmento: str = "",
+) -> Dict[str, Any]:
+    """
+    Extrae fecha_fin, tope_reintegro y frecuencia_tope desde el HTML de una ficha
+    individual de ahorrosybeneficios.bancopatagonia.com.ar.
+    """
+    resultado: Dict[str, Any] = {
+        "fecha_fin": "",
+        "tope_reintegro": None,
+        "frecuencia_tope": "",
+    }
+    if not html_text or BeautifulSoup is None:
+        return resultado
+
+    soup = BeautifulSoup(html_text, "html.parser")
+
+    # 1. Extraer fecha_fin: priorizar rango 'al DD/MM/YYYY' de la ficha y soportar 'VIGENCIA HASTA <d> <mes>. <YYYY>'
+    fecha_fin = ""
+    vig_el = soup.select_one(".block-info-detalles .vigencia") or soup.select_one(".vigencia")
+    if vig_el:
+        vig_txt = " ".join(vig_el.get_text(" ", strip=True).split())
+        fecha_fin = _parsear_fecha_supervielle(vig_txt) or _parsear_fecha_mes_es_patagonia(vig_txt)
+
+    if not fecha_fin:
+        td_vig = soup.find("td", attrs={"data-th": re.compile(r"vigencia\s+hasta", re.I)})
+        if td_vig:
+            td_txt = " ".join(td_vig.get_text(" ", strip=True).split())
+            fecha_fin = _parsear_fecha_mes_es_patagonia(td_txt) or _parsear_fecha_supervielle(td_txt)
+
+    texto_completo = " ".join(soup.get_text(" ", strip=True).split())
+    if not fecha_fin:
+        m_vh = re.search(
+            r"vigencia\s+hasta\s+(\d{1,2}\s+(?:de\s+)?[a-záéíóúñ]{3,12}\.?\s+(?:de\s+)?\d{4}|\d{1,2}/\d{1,2}/\d{2,4})",
+            texto_completo,
+            flags=re.IGNORECASE,
+        )
+        if m_vh:
+            fecha_fin = _parsear_fecha_mes_es_patagonia(m_vh.group(1)) or _parsear_fecha_supervielle(
+                f"al {m_vh.group(1)}"
+            )
+
+    if not fecha_fin:
+        tyc_el = soup.select_one("#TyC") or soup.select_one("#popup-modal")
+        tyc_txt = " ".join(tyc_el.get_text(" ", strip=True).split()) if tyc_el else texto_completo
+        fecha_fin = _parsear_fecha_supervielle(tyc_txt) or _parsear_fecha_supervielle(texto_completo)
+
+    resultado["fecha_fin"] = validar_fecha_iso_estricta(fecha_fin)
+
+    # 2. Extraer tope_reintegro priorizando el bloque/segmento que coincida con el porcentaje de la promo
+    seg_norm = normalizar_clave(segmento)
+    busca_singular = "singular" in seg_norm
+    candidatos: List[Tuple[Tuple[int, int, int], int, str]] = []
+
+    for idx, bloque in enumerate(soup.select(".list-benef")):
+        bloque_txt = " ".join(bloque.get_text(" ", strip=True).split())
+        pct_el = bloque.select_one(".list-benef-price-percentage")
+        pct_src = " ".join(pct_el.get_text(" ", strip=True).split()) if pct_el else bloque_txt
+        m_pct = re.search(r"(\d{1,2})\s*%", pct_src)
+        pct_bloque = int(m_pct.group(1)) if m_pct else 0
+
+        seg_el = (
+            bloque.select_one(".list-benef-price-text-sueldo")
+            or bloque.select_one(".list-benef-price-text")
+        )
+        seg_bloque = normalizar_clave(
+            " ".join(seg_el.get_text(" ", strip=True).split()) if seg_el else bloque_txt
+        )
+
+        tope_el = bloque.find(attrs={"data-th": re.compile(r"^tope$", re.I)})
+        if tope_el:
+            tope_b, freq_b = _extraer_tope_patagonia_texto(
+                tope_el.get_text(" ", strip=True),
+                permitir_monto_suelto=True,
+            )
+        else:
+            tope_b, freq_b = _extraer_tope_patagonia_texto(bloque_txt, permitir_monto_suelto=False)
+
+        if tope_b is None:
+            continue
+
+        pct_match = 1 if (porcentaje > 0 and pct_bloque == porcentaje) else 0
+        seg_match = 1 if (
+            (busca_singular and "singular" in seg_bloque)
+            or (not busca_singular and ("clasica" in seg_bloque or "plus" in seg_bloque))
+        ) else 0
+        candidatos.append(((pct_match, seg_match, -idx), tope_b, freq_b))
+
+    if not candidatos:
+        tyc_el = soup.select_one("#TyC") or soup.select_one("#popup-modal")
+        fuente_legales = " ".join(tyc_el.get_text(" ", strip=True).split()) if tyc_el else texto_completo
+        secciones = [
+            s.strip()
+            for s in re.split(r"(?=Legales\s+Patagonia)", fuente_legales, flags=re.IGNORECASE)
+            if s.strip()
+        ] or [fuente_legales]
+
+        for idx, sec in enumerate(secciones):
+            tope_s, freq_s = _extraer_tope_patagonia_texto(sec, permitir_monto_suelto=False)
+            if tope_s is None:
+                continue
+            sec_norm = normalizar_clave(sec)
+            pct_match = 1 if (porcentaje > 0 and re.search(rf"\b{porcentaje}\s*%", sec)) else 0
+            seg_match = 1 if (
+                (busca_singular and "singular" in sec_norm)
+                or (not busca_singular and ("clasica" in sec_norm or "plus" in sec_norm))
+            ) else 0
+            candidatos.append(((pct_match, seg_match, -idx), tope_s, freq_s))
+
+    if candidatos:
+        candidatos.sort(key=lambda item: item[0], reverse=True)
+        _, tope_ganador, freq_ganadora = candidatos[0]
+        resultado["tope_reintegro"] = tope_ganador
+        resultado["frecuencia_tope"] = freq_ganadora
+
+    return resultado
+
+
+def _promo_patagonia_tiene_tope_valido(promo: dict) -> bool:
+    """Devuelve True si la promo tiene tope numérico > 0 o frecuencia explícita 'Sin tope'."""
+    freq = str(promo.get("frecuencia_tope") or "").strip().lower()
+    if freq == "sin tope":
+        return True
+    tope = promo.get("tope_reintegro")
+    try:
+        return tope is not None and float(tope) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _promo_patagonia_necesita_enrichment(
+    promo: dict,
+    base_url: str = PATAGONIA_BENEFICIOS_URL,
+) -> bool:
+    """Devuelve True solo si la promo tiene url_fuente individual y le falta tope o fecha_fin."""
+    url_f = str(promo.get("url_fuente") or "").strip()
+    if not url_f.startswith(("http://", "https://")):
+        return False
+    if url_f.rstrip("/") == base_url.rstrip("/"):
+        return False
+    fecha_ok = bool(validar_fecha_iso_estricta(promo.get("fecha_fin")))
+    tope_ok = _promo_patagonia_tiene_tope_valido(promo)
+    return not (fecha_ok and tope_ok)
+
+
+def _enriquecer_promos_patagonia_con_fichas(
+    promos: List[dict],
+    hoy_iso: str = "",
+    base_url: str = PATAGONIA_BENEFICIOS_URL,
+    max_fetches: int = PATAGONIA_FICHA_MAX_FETCHES,
+    timeout: float = PATAGONIA_FICHA_TIMEOUT,
+) -> Tuple[int, int, int]:
+    """
+    Completa tope_reintegro y/o fecha_fin consultando la ficha individual (url_fuente)
+    solo para promos de Banco Patagonia incompletas, acotado a max_fetches por corrida.
+    Devuelve (fetches_realizados, promos_enriquecidas, errores_fetch).
+    """
+    fetches = 0
+    enriquecidas = 0
+    errores = 0
+    cache_html: Dict[str, Optional[str]] = {}
+
+    for promo in promos:
+        if not _promo_patagonia_necesita_enrichment(promo, base_url=base_url):
+            continue
+
+        url_f = str(promo.get("url_fuente") or "").strip()
+        if url_f not in cache_html:
+            if fetches >= max_fetches:
+                continue
+            fetches += 1
+            try:
+                resp = requests.get(url_f, headers=HEADERS_HTTP, timeout=timeout, allow_redirects=True)
+                if resp.ok and resp.text:
+                    cache_html[url_f] = resp.text
+                else:
+                    cache_html[url_f] = None
+                    errores += 1
+            except Exception:
+                cache_html[url_f] = None
+                errores += 1
+
+        html_ficha = cache_html.get(url_f)
+        if not html_ficha:
+            continue
+
+        try:
+            pct = int(round(float(promo.get("porcentaje") or 0)))
+        except (TypeError, ValueError):
+            pct = 0
+        datos = _parsear_ficha_patagonia_html(
+            html_ficha,
+            porcentaje=pct,
+            segmento=str(promo.get("segmento") or ""),
+        )
+
+        cambio = False
+        if not validar_fecha_iso_estricta(promo.get("fecha_fin")) and datos["fecha_fin"]:
+            promo["fecha_fin"] = datos["fecha_fin"]
+            promo["vigencia_detalle"] = normalizar_vigencia_detalle(
+                promo.get("vigencia_detalle"),
+                promo["fecha_fin"],
+            )
+            cambio = True
+
+        if not _promo_patagonia_tiene_tope_valido(promo) and datos["tope_reintegro"] is not None:
+            promo["tope_reintegro"] = datos["tope_reintegro"]
+            promo["frecuencia_tope"] = datos["frecuencia_tope"] or "Por mes"
+            if promo["frecuencia_tope"].lower() == "sin tope":
+                vig_actual = str(promo.get("vigencia_detalle") or "").strip()
+                if "sin tope" not in vig_actual.lower():
+                    promo["vigencia_detalle"] = (
+                        f"{vig_actual} · Sin tope" if vig_actual else "Sin tope"
+                    )[:260]
+            if "ver tope" in str(promo.get("exclusiones_criticas") or "").lower():
+                promo["exclusiones_criticas"] = (
+                    "Verificar tarjetas participantes, locales adheridos y vigencia en Banco Patagonia"
+                )
+            cambio = True
+
+        if cambio:
+            enriquecidas += 1
+            tiene_fecha = bool(validar_fecha_iso_estricta(promo.get("fecha_fin")))
+            tiene_tope = _promo_patagonia_tiene_tope_valido(promo)
+            no_vencida = not (hoy_iso and tiene_fecha and str(promo["fecha_fin"]) < hoy_iso)
+            if tiene_fecha and tiene_tope and no_vencida:
+                promo["estado_auditoria"] = "Verificada"
+            elif (tiene_fecha or tiene_tope) and promo.get("estado_auditoria") == "Pendiente_verificacion":
+                promo["estado_auditoria"] = "Verificada_parcial"
+
+    return fetches, enriquecidas, errores
+
+
 def obtener_promos_patagonia_html(
     url: str = PATAGONIA_BENEFICIOS_URL,
     hoy_iso: str = "",
     timeout: float = 12.0,
+    enriquecer_fichas: bool = True,
+    max_fetches: int = PATAGONIA_FICHA_MAX_FETCHES,
+    ficha_timeout: float = PATAGONIA_FICHA_TIMEOUT,
 ) -> Tuple[List[dict], str]:
     """Descarga y parsea el portal estático ahorrosybeneficios.bancopatagonia.com.ar de forma aislada."""
     try:
@@ -2330,6 +2671,24 @@ def obtener_promos_patagonia_html(
         promos = _parsear_patagonia_html(resp.text, base_url=url, hoy_iso=hoy_iso)
         if not promos:
             return [], "Portal Patagonia HTML sin promos parseables"
+        enr_flag = enriquecer_fichas and os.getenv("ENABLE_PATAGONIA_FICHA_ENRICHMENT", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        if enr_flag and max_fetches > 0:
+            fetches, enriquecidas, errores = _enriquecer_promos_patagonia_con_fichas(
+                promos,
+                hoy_iso=hoy_iso,
+                base_url=url,
+                max_fetches=max_fetches,
+                timeout=ficha_timeout,
+            )
+            return (
+                promos,
+                f"Portal Patagonia HTML · {len(promos)} promos "
+                f"(fichas={fetches}, enriquecidas={enriquecidas}, err={errores})",
+            )
         return promos, f"Portal Patagonia HTML · {len(promos)} promos"
     except Exception as exc:
         return [], f"Portal Patagonia HTML error ({type(exc).__name__})"
