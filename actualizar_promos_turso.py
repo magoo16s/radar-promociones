@@ -2476,6 +2476,9 @@ def _extraer_tope_texto_generico(texto: str) -> Tuple[int, str]:
     s = " ".join(str(texto or "").split()).strip()
     if not s:
         return 0, "Por mes"
+    low = s.lower()
+    if any(frase in low for frase in ("sin tope", "sin límite", "sin limite")):
+        return 0, "Sin tope"
     m = re.search(r"\$\s*([\d.]+)", s)
     tope = 0
     if m:
@@ -2484,7 +2487,12 @@ def _extraer_tope_texto_generico(texto: str) -> Tuple[int, str]:
             val = int(num)
             if 100 <= val <= 5_000_000:
                 tope = val
-    low = s.lower()
+    elif re.fullmatch(r"[\d.]+(?:,\d+)?", s):
+        num = s.split(",", 1)[0].replace(".", "")
+        if num.isdigit():
+            val = int(num)
+            if 100 <= val <= 5_000_000:
+                tope = val
     if "seman" in low:
         freq = "Por semana"
     elif "transacci" in low or "compra" in low:
@@ -2551,8 +2559,19 @@ def _consultar_personal_pay_nextdata(
             rubro = _MAPA_RUBROS_PERSONAL_PAY.get(heading_norm) or _inferir_rubro_modo(comercio)
             dias_raw = b.get("days") or b.get("subtitle") or ""
             dias_semana = normalizar_dias(dias_raw)
+            limit_amount_raw = b.get("limitAmount")
+            if isinstance(limit_amount_raw, (int, float)) and not isinstance(limit_amount_raw, bool):
+                limit_amount_txt = f"${int(round(limit_amount_raw))}" if limit_amount_raw > 0 else ""
+            else:
+                la_str = " ".join(str(limit_amount_raw or "").split()).strip()
+                if re.fullmatch(r"[\d.]+(?:,\d+)?", la_str):
+                    num_la = la_str.split(",", 1)[0].replace(".", "")
+                    limit_amount_txt = f"${num_la}" if num_la.isdigit() and int(num_la) > 0 else ""
+                else:
+                    limit_amount_txt = la_str
+
             tope, freq = _extraer_tope_texto_generico(
-                f"{b.get('limitAmountSubtitle') or ''} {b.get('legal') or ''}"
+                f"{limit_amount_txt} {b.get('limitAmountSubtitle') or ''} {b.get('legal') or ''}"
             )
             niveles = [
                 str(lv.get("name") or "").strip()
@@ -2570,6 +2589,14 @@ def _consultar_personal_pay_nextdata(
             medio_pago = " / ".join(medios[:2]) if medios else "Tarjeta Visa Personal Pay / QR"
             legal_limpio = _limpiar_html_legales(b.get("legal"), max_chars=1200)
             desc = " ".join(str(b.get("description") or b.get("benefitValue") or "").split()).strip()
+            if freq == "Sin tope" and "sin tope" not in desc.lower():
+                desc = f"{desc} · Sin tope" if desc else "Sin tope"
+
+            if freq == "Sin tope" or tope > 0:
+                estado_auditoria = "Verificada" if fecha_fin else "Verificada_parcial"
+            else:
+                estado_auditoria = "Verificada_parcial" if fecha_fin else "Pendiente_verificacion"
+
             bid = b.get("id")
             clave_ext = f"personalpay:{bid}" if bid is not None else ""
             dedup = (comercio.lower(), pct, tope, dias_semana)
@@ -2600,6 +2627,7 @@ def _consultar_personal_pay_nextdata(
                     else "Verificar niveles, topes y vigencia en Personal Pay"
                 ),
                 "legales": legal_limpio,
+                "estado_auditoria": estado_auditoria,
                 "solo_actualizar_si_no_es_modo": False,
             })
             if len(promos) >= limit:
@@ -6165,7 +6193,8 @@ def ejecutar_actualizacion_turso(
             "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión') "
             "AND COALESCE(fecha_fin, '') = '' "
-            "AND COALESCE(tope_reintegro, 0) = 0",
+            "AND COALESCE(tope_reintegro, 0) = 0 "
+            "AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope'",
             (),
         ))
         write_stmts.append((
@@ -6174,7 +6203,7 @@ def ejecutar_actualizacion_turso(
             "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión', 'Pendiente_verificacion') "
             "AND COALESCE(url_fuente_es_generica, 0) = 1 "
-            "AND (COALESCE(fecha_fin, '') = '' OR COALESCE(tope_reintegro, 0) = 0)",
+            "AND (COALESCE(fecha_fin, '') = '' OR (COALESCE(tope_reintegro, 0) = 0 AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope'))",
             (),
         ))
 
