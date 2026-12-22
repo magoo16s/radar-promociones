@@ -266,6 +266,8 @@ MAPA_RUBRO_POR_COMERCIO: Dict[str, str] = {
     "cannon": "Hogar y Construcción",
     "la cardeuse": "Hogar y Construcción",
     # Deportes y Calzado
+    "decathlon": "Deportes y Calzado",
+    "decathlon argentina": "Deportes y Calzado",
     "dexter": "Deportes y Calzado",
     "stock center": "Deportes y Calzado",
     "moov": "Deportes y Calzado",
@@ -1259,6 +1261,13 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
         ):
             out["rubro"] = "Electro y Tecnología"
             motivos.append("rubro_corregido_electro")
+        elif re.search(
+            r"\b(?:decathlon|dexter|moov|stock\s+center|sporting|solo\s+deportes|"
+            r"showsport|mizuno|under\s+armour|adidas|nike)\b",
+            com_norm,
+        ):
+            out["rubro"] = "Deportes y Calzado"
+            motivos.append("rubro_corregido_deportes")
 
     pct_raw = out.get("porcentaje", 0)
     try:
@@ -3572,12 +3581,16 @@ _DIAS_ORDEN_SUPERVIELLE = [
 
 
 def _parsear_fecha_supervielle(texto: str) -> str:
-    """Extrae fecha de vigencia DD/MM/YYYY o DD/MM/YY (o ISO) y devuelve YYYY-MM-DD válido o ''."""
+    """
+    Extrae fecha de vigencia DD/MM/YYYY, DD/MM/YY, fecha en español con año explícito
+    (ej. 'al 31 de marzo de 2027', 'el 23 y 24 de diciembre de 2026') o ISO y devuelve
+    YYYY-MM-DD válido o '' sin inventar fechas ni años.
+    """
     s = " ".join(str(texto or "").split()).strip()
     if not s:
         return ""
     m_dmy = re.search(
-        r"(?:hasta\s+(?:el\s+)?|al\s+)(\d{1,2})/(\d{1,2})/(\d{2,4})\b",
+        r"(?:hasta\s+(?:el\s+)?|al\s+)(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b",
         s,
         flags=re.IGNORECASE,
     )
@@ -3589,7 +3602,127 @@ def _parsear_fecha_supervielle(texto: str) -> str:
             return date(yy, mm, dd).isoformat()
         except ValueError:
             return ""
+
+    for pat_es in (
+        r"(?:hasta\s+(?:el\s+)?|al\s+)(\d{1,2})\s+de\s+([a-záéíóúñ]{3,12})\.?\s+de\s+(\d{4})\b",
+        r"\by\s+(\d{1,2})\s+de\s+([a-záéíóúñ]{3,12})\.?\s+de\s+(\d{4})\b",
+    ):
+        m_es = re.search(pat_es, s, flags=re.IGNORECASE)
+        if m_es:
+            dd = int(m_es.group(1))
+            mes_num = _MESES_ES_PATAGONIA.get(normalizar_clave(m_es.group(2)))
+            yy = int(m_es.group(3))
+            if mes_num:
+                try:
+                    return date(yy, mes_num, dd).isoformat()
+                except ValueError:
+                    pass
+
     return extraer_fecha_fin_desde_texto(s)
+
+
+def _extraer_vigencias_flight_supervielle(
+    html_text: str,
+    hoy_valido: str = "",
+) -> List[Dict[str, Any]]:
+    """
+    Extrae fechas de vigencia publicadas en las cards estructuradas del stream Next.js Flight
+    embebido en https://www.supervielle.com.ar/personas/beneficios.
+    No inventa fechas: solo conserva entradas con fecha_fin explícita y vigente.
+    """
+    if not html_text or "__next_f.push" not in html_text:
+        return []
+    raw_chunks = re.findall(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)', html_text, flags=re.S)
+    if not raw_chunks:
+        return []
+    partes: List[str] = []
+    for rc in raw_chunks:
+        try:
+            partes.append(json.loads(f'"{rc}"'))
+        except Exception:
+            partes.append(rc)
+    texto_flight = "\n".join(partes)
+
+    patron = re.compile(
+        r'"name"\s*:\s*"([^"]+)"'
+        r'.{0,500}?"oferta"\s*:\s*"([^"]+)"'
+        r'.{0,500}?"vigencia"\s*:\s*"([^"]+)"',
+        flags=re.S,
+    )
+    entradas: List[Dict[str, Any]] = []
+    for m in patron.finditer(texto_flight):
+        nombre_raw = m.group(1).strip()
+        oferta_raw = m.group(2).strip()
+        vigencia_raw = m.group(3).strip()
+        fecha_fin = _parsear_fecha_supervielle(vigencia_raw)
+        if not fecha_fin:
+            continue
+        if hoy_valido and fecha_fin < hoy_valido:
+            continue
+
+        m_pct = re.search(r"(\d{1,2})\s*%", oferta_raw)
+        pct = int(m_pct.group(1)) if m_pct else 0
+        m_cuo = re.search(r"(\d{1,2})\s*cuotas?", oferta_raw, flags=re.I)
+        cuotas = int(m_cuo.group(1)) if m_cuo else 0
+
+        nombre_sin_modo = re.sub(r"\s+con\s+modo$", "", nombre_raw, flags=re.I).strip()
+        nombre_norm = normalizar_clave(limpiar_comercio(nombre_sin_modo))
+        if not nombre_norm:
+            continue
+        entradas.append({
+            "nombre_norm": nombre_norm,
+            "pct": pct,
+            "cuotas": cuotas,
+            "fecha_fin": fecha_fin,
+        })
+    return entradas
+
+
+_ALIAS_FLIGHT_SUPERVIELLE: Dict[str, Tuple[str, ...]] = {
+    "mercado libre": ("mercado libre", "tienda supervielle meli"),
+    "restaurantes adheridos": ("restaurantes",),
+}
+
+
+def _buscar_fecha_flight_supervielle(
+    entradas: Sequence[Dict[str, Any]],
+    comercio: str,
+    pct: int,
+    cuotas: int,
+) -> str:
+    """
+    Busca una fecha_fin publicada en el catálogo Flight de Supervielle exigiendo
+    coincidencia exacta de (pct, cuotas) y nombre (exacto, alias o prefijo).
+    Devuelve '' si no existe coincidencia verificable.
+    """
+    if not entradas:
+        return ""
+    com_norm = normalizar_clave(comercio)
+    if not com_norm:
+        return ""
+
+    exactas = [
+        e["fecha_fin"]
+        for e in entradas
+        if e["nombre_norm"] == com_norm and e["pct"] == pct and e["cuotas"] == cuotas
+    ]
+    if exactas:
+        return max(exactas)
+
+    aliases = _ALIAS_FLIGHT_SUPERVIELLE.get(com_norm, (com_norm,))
+    aprox = [
+        e["fecha_fin"]
+        for e in entradas
+        if e["pct"] == pct
+        and e["cuotas"] == cuotas
+        and any(
+            e["nombre_norm"] == al or e["nombre_norm"].startswith(f"{al} ")
+            for al in aliases
+        )
+    ]
+    if aprox:
+        return max(aprox)
+    return ""
 
 
 def _extraer_dias_supervielle(texto: str) -> str:
@@ -3666,6 +3799,7 @@ def _parsear_supervielle_html(
         return []
 
     hoy_valido = validar_fecha_iso_estricta(hoy_iso) or datetime.now(TZ_AR).strftime("%Y-%m-%d")
+    vigencias_flight = _extraer_vigencias_flight_supervielle(html_text, hoy_valido=hoy_valido)
     soup = BeautifulSoup(html_text, "html.parser")
     articles = soup.find_all("article")
 
@@ -3719,6 +3853,9 @@ def _parsear_supervielle_html(
         comercio = _extraer_comercio_supervielle(alt_img, titulo)
         if not comercio or len(comercio) < 2:
             continue
+
+        if not fecha_fin and vigencias_flight:
+            fecha_fin = _buscar_fecha_flight_supervielle(vigencias_flight, comercio, pct, cuotas)
 
         texto_lower = texto_card.lower()
         if "sin tope" in texto_lower:
@@ -4049,7 +4186,7 @@ _REGLAS_RUBRO_MODO: Tuple[Tuple[str, re.Pattern], ...] = (
     (
         "Deportes y Calzado",
         re.compile(
-            r"\b(?:dexter|moov|stock\s+center|sporting|nike|adidas|champion|"
+            r"\b(?:decathlon|dexter|moov|stock\s+center|sporting|nike|adidas|champion|"
             r"solo\s+deportes|grid|calzado|mizuno|showsport|under\s+armour)\b",
             flags=re.IGNORECASE,
         ),
