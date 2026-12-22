@@ -5955,11 +5955,18 @@ def ejecutar_actualizacion_turso(
                 )
                 fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
                 fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
+                freq_tope_nueva = str(pm.get("frecuencia_tope") or "").strip()
                 vigencia_detalle_update = elegir_vigencia_detalle_merge(
                     existente.get("vigencia_detalle"),
                     pm["vigencia_detalle"],
                     fecha_fin_update,
                 )
+                if freq_tope_nueva.lower() == "sin tope" and "sin tope" not in vigencia_detalle_update.lower():
+                    vigencia_detalle_update = (
+                        f"{vigencia_detalle_update} · Sin tope"
+                        if vigencia_detalle_update
+                        else "Sin tope"
+                    )
                 rubro_existente = str(existente.get("rubro") or "").strip() or "Otros"
                 rubro_final_update = (
                     pm["rubro"]
@@ -5997,7 +6004,17 @@ def ejecutar_actualizacion_turso(
                     """
                     UPDATE promociones
                     SET porcentaje = ?,
-                        tope_reintegro = CASE WHEN ? > 0 THEN ? ELSE tope_reintegro END,
+                        tope_reintegro = CASE
+                            WHEN LOWER(TRIM(?)) = 'sin tope' THEN 0
+                            WHEN ? > 0 THEN ?
+                            ELSE tope_reintegro
+                        END,
+                        frecuencia_tope = CASE
+                            WHEN LOWER(TRIM(?)) = 'sin tope' THEN 'Sin tope'
+                            WHEN ? > 0 AND TRIM(?) != '' THEN ?
+                            WHEN COALESCE(NULLIF(TRIM(frecuencia_tope), ''), 'Por mes') = 'Por mes' AND TRIM(?) != '' THEN ?
+                            ELSE frecuencia_tope
+                        END,
                         dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
                         rubro = CASE WHEN COALESCE(NULLIF(TRIM(rubro), ''), 'Otros') = 'Otros' AND ? != 'Otros' THEN ? ELSE rubro END,
                         vigencia_detalle = ?,
@@ -6026,8 +6043,15 @@ def ejecutar_actualizacion_turso(
                     """,
                     (
                         pm["porcentaje"],
+                        freq_tope_nueva,
                         pm["tope_reintegro"],
                         pm["tope_reintegro"],
+                        freq_tope_nueva,
+                        pm["tope_reintegro"],
+                        freq_tope_nueva,
+                        freq_tope_nueva,
+                        freq_tope_nueva,
+                        freq_tope_nueva,
                         pm["dias_semana"],
                         pm["dias_semana"],
                         pm["rubro"],
