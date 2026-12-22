@@ -7145,6 +7145,72 @@ def _cargar_promos_uala_externas() -> list[dict]:
         print(f"[UALA][ERROR] No se pudo cargar Ualá: {exc}")
         return []
 
+
+SQL_UPDATE_UALA = """
+UPDATE promociones
+SET
+    entidad = ?, tipo_entidad = ?, segmento = ?, rubro = ?, comercio = ?,
+    dias_semana = ?, porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
+    medio_pago = ?, cuotas_sin_interes = ?, vigencia_detalle = ?, fuente = ?,
+    activa = ?, ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
+    estado_auditoria = ?, ultima_verificacion = ?
+WHERE clave_externa = ?
+"""
+
+SQL_INSERT_UALA_IF_MISSING = """
+INSERT INTO promociones (
+    entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
+    porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
+    cuotas_sin_interes, vigencia_detalle, fuente, activa,
+    ultima_actualizacion, programa_loyalty, url_fuente,
+    estado_auditoria, ultima_verificacion, exclusiones_criticas,
+    clave_externa
+)
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+WHERE NOT EXISTS (
+    SELECT 1 FROM promociones WHERE clave_externa = ?
+)
+"""
+
+def _sync_uala_en_turso(ejecutar_sql, promos_uala):
+    if not promos_uala:
+        return (0, 0)
+    insertadas = 0
+    actualizadas = 0
+    for item in promos_uala:
+        clave = item["clave_externa"]
+        base_args = [
+            item.get("entidad", "Ualá"),
+            item.get("tipo_entidad", "Billetera"),
+            item.get("segmento", "Cartera General"),
+            item.get("rubro", "General"),
+            item["comercio"],
+            item.get("dias_semana", "Consultar"),
+            int(item.get("porcentaje") or 0),
+            int(item.get("tope_reintegro") or 0),
+            item.get("frecuencia_tope", "Consultar"),
+            item.get("medio_pago", "Ualá"),
+            int(item.get("cuotas_sin_interes") or 0),
+            item.get("vigencia_detalle", "Vigente"),
+            item.get("fuente", "Ualá __NEXT_DATA__"),
+            int(item.get("activa", 1)),
+            item["ultima_actualizacion"],
+            item.get("programa_loyalty", "Descuento Directo"),
+            item.get("url_fuente", "https://www.uala.com.ar/"),
+            item.get("estado_auditoria", "Verificada"),
+            item.get("ultima_verificacion", item["ultima_actualizacion"]),
+        ]
+        ejecutar_sql(SQL_UPDATE_UALA, base_args + [clave])
+        res = ejecutar_sql(
+            SQL_INSERT_UALA_IF_MISSING,
+            base_args + [item.get("exclusiones_criticas", ""), clave, clave],
+        )
+        if (res or {}).get("affected_row_count", 0):
+            insertadas += 1
+        else:
+            actualizadas += 1
+    return (insertadas, actualizadas)
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     if args.dry_run:
@@ -7212,22 +7278,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     # Hook Ualá (Next.js / Contentful): no bloquea el resto del pipeline
     if not getattr(locals().get('args', None), 'dry_run', False):
-        promos_uala = _cargar_promos_uala_externas()
-        if promos_uala:
-            try:
-                _p_url = _turso_pipeline_url(os.environ['TURSO_DATABASE_URL'])
-                _token = os.environ['TURSO_AUTH_TOKEN']
-                _stmts = []
-                for x in promos_uala:
-                    saneada, _ = sanear_promo_antes_de_turso(x)
-                    _stmts.append((
-                        'UPDATE promociones SET porcentaje=?, tope_reintegro=?, vigencia_detalle=?, activa=1, ultima_actualizacion=? WHERE clave_externa=?',
-                        (saneada.get('porcentaje', x['porcentaje']), saneada.get('tope_reintegro', x['tope_reintegro']), saneada.get('vigencia_detalle', x['vigencia_detalle']), x['ultima_actualizacion'], x['clave_externa']),
-                    ))
-                turso_execute_pipeline(_p_url, _token, _stmts)
-                print(f'[UALA] Sincronizadas {len(promos_uala)} promos en Turso.')
-            except Exception as exc:
-                print(f'[UALA][WARN] Upsert hook omitido: {exc}')
+        # Bloque Ualá: upsert seguro (UPDATE existente + INSERT WHERE NOT EXISTS)
+        try:
+            promos_uala = _cargar_promos_uala_externas()
+            uala_insertadas, uala_actualizadas = _sync_uala_en_turso(
+                ejecutar_sql, promos_uala
+            )
+            resumen_uala = (
+                f"Ualá: {len(promos_uala)} candidatas "
+                f"({uala_insertadas} nuevas, {uala_actualizadas} actualizadas)"
+            )
+            print(f"[UALA] {resumen_uala}")
+        except Exception as exc:
+            resumen_uala = f"Ualá: ERROR ({exc})"
+            print(f"[UALA][WARN] {exc}")
     return 0
 
 
