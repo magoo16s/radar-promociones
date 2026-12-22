@@ -58,7 +58,7 @@ URLS_OFICIALES_ENTIDAD = {
     "banco nacion": "https://semananacion.com.ar/semananacion",
     "icbc": "https://www.beneficios.icbc.com.ar/",
     "banco supervielle": "https://www.supervielle.com.ar/personas/beneficios",
-    "banco patagonia": "https://www.bancopatagonia.com.ar/personas/tarjetas/tarjeta-patagonia-mas.php",
+    "banco patagonia": "https://ahorrosybeneficios.bancopatagonia.com.ar/ahorrosybeneficios/",
     "banco hipotecario": "https://www.hipotecario.com.ar/personas/beneficios-personas/",
     "banco credicoop": "https://www.beneficios.bancocredicoop.coop/coop/beneficios/",
     "banco comafi": "https://www.comafi.com.ar/beneficios-unico.aspx",
@@ -1400,6 +1400,7 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         "exclusiones_tags": exclusiones_tags,
         "exclusiones_habituales_super": exclusiones_habituales_super,
         "exclusiones_habituales_texto": exclusiones_habituales_texto,
+        "estado_auditoria": str(pm.get("estado_auditoria") or "").strip(),
         "estado_acumulable": estado_acumulable,
         "detalle_acumulable": detalle_acumulable,
         "solo_actualizar_si_no_es_modo": bool(pm.get("solo_actualizar_si_no_es_modo")),
@@ -1930,7 +1931,7 @@ PLAYDIGITAL_BANCOS_OLA1: Tuple[Dict[str, Any], ...] = (
         "entidad": "Banco Patagonia",
         "tipo_entidad": "Banco",
         "bank_uuid": "467504f6-caaf-4ead-b65b-1e6695ae6202",
-        "url": "https://www.bancopatagonia.com.ar/personas/tarjetas/tarjeta-patagonia-mas.php",
+        "url": "https://ahorrosybeneficios.bancopatagonia.com.ar/ahorrosybeneficios/",
         "limit": 60,
     },
     {
@@ -2080,10 +2081,295 @@ def _consultar_playdigital_api(
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
 
 
+PATAGONIA_BENEFICIOS_URL = "https://ahorrosybeneficios.bancopatagonia.com.ar/ahorrosybeneficios/"
+
+_MAPA_RUBROS_PATAGONIA_COMERCIO: Dict[str, str] = {
+    "galerias pacifico": "Indumentaria y Shoppings",
+    "awada": "Indumentaria y Shoppings",
+    "rapanui": "Gastronomía",
+    "open sports": "Deportes y Calzado",
+    "casa elvira": "Electro y Tecnología",
+    "carlos isla": "Hogar y Construcción",
+}
+
+_ORDEN_DIAS_ES = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+
+
+def _normalizar_dias_patagonia(texto: str) -> str:
+    """Normaliza días incluyendo rangos como 'Lunes a Viernes' o 'Viernes a Domingos'."""
+    s = " ".join(str(texto or "").split()).strip()
+    if not s:
+        return "Todos los días"
+    s_norm = normalizar_clave(s)
+    if "todos los dias" in s_norm:
+        return "Todos los días"
+
+    m_rango = re.search(
+        r"\b(lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)\s+a\s+"
+        r"(lunes|martes|miercoles|jueves|viernes|sabados?|domingos?)\b",
+        s_norm,
+    )
+    if m_rango:
+        d_ini_key = m_rango.group(1).rstrip("s") if m_rango.group(1).endswith("os") else m_rango.group(1)
+        d_fin_key = m_rango.group(2).rstrip("s") if m_rango.group(2).endswith("os") else m_rango.group(2)
+        d_ini = DIAS_MAP.get(d_ini_key)
+        d_fin = DIAS_MAP.get(d_fin_key)
+        if d_ini and d_fin:
+            i_ini = _ORDEN_DIAS_ES.index(d_ini)
+            i_fin = _ORDEN_DIAS_ES.index(d_fin)
+            if i_ini <= i_fin:
+                return ", ".join(_ORDEN_DIAS_ES[i_ini : i_fin + 1])
+            return ", ".join(list(_ORDEN_DIAS_ES[i_ini:]) + list(_ORDEN_DIAS_ES[: i_fin + 1]))
+
+    # Normalizar plurales Sábados/Domingos antes de delegar a normalizar_dias
+    s_limpio = re.sub(r"\bsabados\b", "sabado", s_norm)
+    s_limpio = re.sub(r"\bdomingos\b", "domingo", s_limpio)
+    return normalizar_dias(s_limpio)
+
+
+def _parsear_fecha_fin_patagonia(texto_vigencia: str, hoy_iso: str = "") -> str:
+    """Extrae fecha_fin YYYY-MM-DD desde 'DESDE DD/MM AL DD/MM' resolviendo cambio de año."""
+    s = " ".join(str(texto_vigencia or "").split()).strip()
+    if not s:
+        return ""
+    fecha_explicita = _parsear_fecha_supervielle(s)
+    if fecha_explicita:
+        return fecha_explicita
+
+    m = re.search(
+        r"desde\s+(\d{1,2})/(\d{1,2})\s+al\s+(\d{1,2})/(\d{1,2})",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        return ""
+    _, m_ini, d_fin, m_fin = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+    ref = date.fromisoformat(hoy_iso) if validar_fecha_iso_estricta(hoy_iso) else datetime.now(TZ_AR).date()
+    anio_fin = ref.year
+    if m_fin < m_ini and ref.month >= m_ini:
+        anio_fin = ref.year + 1
+    try:
+        cand = date(anio_fin, m_fin, d_fin)
+        if cand < ref and m_fin < m_ini:
+            cand = date(anio_fin + 1, m_fin, d_fin)
+        return cand.isoformat()
+    except ValueError:
+        return ""
+
+
+def _parsear_patagonia_html(
+    html_text: str,
+    base_url: str = PATAGONIA_BENEFICIOS_URL,
+    hoy_iso: str = "",
+) -> List[dict]:
+    """Parsea cards <li class='product-item'> de ahorrosybeneficios.bancopatagonia.com.ar."""
+    if not html_text or BeautifulSoup is None:
+        return []
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    promos: List[dict] = []
+    vistos: set = set()
+
+    for card in soup.select("li.product-item"):
+        nom_el = card.select_one(".product-item-name") or card.select_one(".list-detalles-name")
+        img_el = card.find("img", alt=True)
+        comercio_raw = (
+            " ".join(nom_el.get_text(" ", strip=True).split()).strip()
+            if nom_el
+            else (str(img_el.get("alt") or "").strip() if img_el else "")
+        )
+        if not comercio_raw:
+            continue
+        comercio = limpiar_comercio(comercio_raw)
+
+        href = ""
+        for a_tag in card.find_all("a", href=True):
+            h = str(a_tag.get("href") or "").strip()
+            if h.startswith(("http://", "https://")):
+                href = h
+                break
+        url_fuente = href or base_url
+
+        dias_el = card.select_one(".dias") or card.select_one(".list-dias")
+        vig_el = card.select_one(".list-vigencia") or card.select_one(".list-detalles-vigencia")
+        tope_el = card.select_one(".list-tope") or card.select_one(".list-detalles-tope")
+        p6_el = card.select_one(".list-promo6-price")
+        footer_el = card.select_one(".list-promo-footer")
+
+        dias_txt = " ".join(dias_el.get_text(" ", strip=True).split()) if dias_el else ""
+        vig_txt = " ".join(vig_el.get_text(" ", strip=True).split()) if vig_el else ""
+        tope_txt = " ".join(tope_el.get_text(" ", strip=True).split()) if tope_el else ""
+        nota_p6 = " ".join(p6_el.get_text(" ", strip=True).split()) if p6_el else ""
+        footer_txt = " ".join(footer_el.get_text(" ", strip=True).split()) if footer_el else ""
+
+        dias_semana = _normalizar_dias_patagonia(dias_txt or vig_txt)
+        fecha_fin = _parsear_fecha_fin_patagonia(vig_txt, hoy_iso=hoy_iso)
+        if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+            continue
+
+        # Extraer cuotas (clases ncuotas/cuotas o nota p6)
+        cuotas = 0
+        ncuotas_el = card.select_one(".ncuotas")
+        if ncuotas_el:
+            m_nc = re.search(r"(\d{1,2})", ncuotas_el.get_text(" ", strip=True))
+            if m_nc:
+                cuotas = int(m_nc.group(1))
+        if cuotas == 0:
+            m_cuo = re.search(r"(\d{1,2})\s*cuotas", f"{footer_txt} {nota_p6}", flags=re.IGNORECASE)
+            if m_cuo:
+                cuotas = int(m_cuo.group(1))
+
+        # Extraer porcentajes por tier (CLASICA / PLUS / SINGULAR) sin inventar datos
+        pcts_footer = [int(m) for m in re.findall(r"(\d{1,2})\s*%", footer_txt) if 0 < int(m) <= 80]
+        porcentaje = pcts_footer[0] if pcts_footer else 0
+        if porcentaje <= 0 and cuotas <= 0:
+            continue
+
+        # Determinar segmento real
+        nota_norm = normalizar_clave(nota_p6)
+        footer_norm = normalizar_clave(footer_txt)
+        if any(k in nota_norm for k in ("acreditar tu sueldo", "plan sueldo", "jubilados")):
+            segmento = "Plan Sueldo / Jubilados"
+        elif "singular" in footer_norm and "clasica" not in footer_norm and "plus" not in footer_norm:
+            segmento = "Patagonia Singular"
+        else:
+            segmento = "Cartera General"
+
+        # Tope: nunca inventar monto si dice 'Ver tope'
+        tope_norm = normalizar_clave(tope_txt)
+        tope_reintegro: Optional[int] = None
+        frecuencia_tope = ""
+        es_sin_tope = "sin tope" in tope_norm
+        es_ver_tope = "ver tope" in tope_norm
+        if es_sin_tope:
+            tope_reintegro = 0
+            frecuencia_tope = "Sin tope"
+        else:
+            m_monto = re.search(r"\$\s*([\d.]+)", tope_txt)
+            if m_monto and m_monto.group(1).replace(".", "").isdigit():
+                val_tope = int(m_monto.group(1).replace(".", ""))
+                if 100 <= val_tope <= 5_000_000:
+                    tope_reintegro = val_tope
+                    frecuencia_tope = "Por mes"
+
+        # Estado de auditoría conservador cuando falta tope ('Ver tope') o fecha_fin
+        if es_ver_tope and tope_reintegro is None:
+            estado_auditoria = "Verificada_parcial" if fecha_fin else "Pendiente_verificacion"
+        elif fecha_fin and (es_sin_tope or (tope_reintegro is not None and tope_reintegro > 0)):
+            estado_auditoria = "Verificada"
+        else:
+            estado_auditoria = "Verificada_parcial"
+
+        # Rubro: mapa directo + inferencia normalizada
+        com_norm = normalizar_clave(comercio)
+        rubro = _MAPA_RUBROS_PATAGONIA_COMERCIO.get(com_norm) or _inferir_rubro_modo(
+            f"{comercio} {nota_p6}"
+        )
+        if rubro == "Otros" and "electro" in nota_norm:
+            rubro = "Electro y Tecnología"
+
+        # Armar vigencia_detalle limpia sin duplicar datos
+        partes_vig: List[str] = []
+        if footer_txt and len(pcts_footer) > 1:
+            partes_vig.append(footer_txt)
+        elif cuotas > 0:
+            partes_vig.append(f"{cuotas} cuotas sin interés")
+        if es_sin_tope:
+            partes_vig.append("Sin tope")
+        if nota_p6:
+            partes_vig.append(nota_p6)
+        if vig_txt and not fecha_fin:
+            partes_vig.append(vig_txt)
+        vigencia_detalle = normalizar_vigencia_detalle(" · ".join(partes_vig)[:260], fecha_fin)
+
+        exclusiones = (
+            "Ver tope y condiciones en legales de Banco Patagonia"
+            if es_ver_tope and tope_reintegro is None
+            else "Verificar tarjetas participantes, locales adheridos y vigencia en Banco Patagonia"
+        )
+
+        clave_dedup = (com_norm, normalizar_clave(segmento), dias_semana, porcentaje, cuotas)
+        if clave_dedup in vistos:
+            continue
+        vistos.add(clave_dedup)
+
+        promos.append({
+            "entidad": "Banco Patagonia",
+            "tipo_entidad": "Banco",
+            "segmento": segmento,
+            "rubro": rubro,
+            "comercio": comercio,
+            "dias_semana": dias_semana,
+            "porcentaje": porcentaje,
+            "tope_reintegro": tope_reintegro,
+            "frecuencia_tope": frecuencia_tope,
+            "medio_pago": "Tarjeta Banco Patagonia",
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": vigencia_detalle,
+            "fuente": "Portal Banco Patagonia",
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_fuente,
+            "exclusiones_criticas": exclusiones,
+            "estado_auditoria": estado_auditoria,
+            "solo_actualizar_si_no_es_modo": False,
+        })
+
+    return promos
+
+
+def obtener_promos_patagonia_html(
+    url: str = PATAGONIA_BENEFICIOS_URL,
+    hoy_iso: str = "",
+    timeout: float = 12.0,
+) -> Tuple[List[dict], str]:
+    """Descarga y parsea el portal estático ahorrosybeneficios.bancopatagonia.com.ar de forma aislada."""
+    try:
+        resp = requests.get(url, headers=HEADERS_HTTP, timeout=timeout, allow_redirects=True)
+        if not resp.ok:
+            return [], f"Portal Patagonia HTML HTTP {resp.status_code}"
+        promos = _parsear_patagonia_html(resp.text, base_url=url, hoy_iso=hoy_iso)
+        if not promos:
+            return [], "Portal Patagonia HTML sin promos parseables"
+        return promos, f"Portal Patagonia HTML · {len(promos)} promos"
+    except Exception as exc:
+        return [], f"Portal Patagonia HTML error ({type(exc).__name__})"
+
+
+def _deduplicar_patagonia_html_vs_playdigital(
+    promos_pd: Sequence[dict],
+    promos_html: Sequence[dict],
+) -> List[dict]:
+    """
+    Combina promos de Banco Patagonia (Play Digital + HTML) deduplicando coincidencias
+    por comercio normalizado + segmento + porcentaje/cuotas sin inflar conteos.
+    """
+    combinadas: List[dict] = list(promos_pd)
+    claves_pd = set()
+    for p in promos_pd:
+        com_n = normalizar_clave(str(p.get("comercio") or ""))
+        seg_n = normalizar_clave(str(p.get("segmento") or "Cartera General"))
+        pct = int(round(float(p.get("porcentaje") or 0)))
+        cuo = int(p.get("cuotas_sin_interes") or 0)
+        claves_pd.add((com_n, seg_n, pct, cuo))
+        claves_pd.add((com_n, pct))
+
+    for h in promos_html:
+        com_n = normalizar_clave(str(h.get("comercio") or ""))
+        seg_n = normalizar_clave(str(h.get("segmento") or "Cartera General"))
+        pct = int(round(float(h.get("porcentaje") or 0)))
+        cuo = int(h.get("cuotas_sin_interes") or 0)
+        if (com_n, seg_n, pct, cuo) in claves_pd or (pct > 0 and (com_n, pct) in claves_pd):
+            continue
+        combinadas.append(h)
+
+    return deduplicar_candidatas_inteligente(combinadas)
+
+
 def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[str]]:
     """
     Recolecta promos de bancos Ola 1 (BBVA, ICBC, Patagonia, Hipotecario, Credicoop, Comafi)
-    vía Play Digital Slots con aislamiento por banco (un fallo/403 jamás corta el pipeline).
+    vía Play Digital Slots (y portal HTML dedicado para Banco Patagonia) con aislamiento
+    por banco (un fallo/403 jamás corta el pipeline).
     """
     if os.getenv("ENABLE_OLA1_BANCOS", "1").strip().lower() in {"0", "false", "no"}:
         return [], ["Ola 1 Bancos: deshabilitada por ENABLE_OLA1_BANCOS=0"]
@@ -2092,6 +2378,7 @@ def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[s
     logs_ola1: List[str] = []
     for cfg in PLAYDIGITAL_BANCOS_OLA1:
         entidad = cfg["entidad"]
+        extraidas_pd: List[dict] = []
         try:
             ok, estado, texto = _consultar_playdigital_api(
                 bank_uuid=cfg["bank_uuid"],
@@ -2101,21 +2388,38 @@ def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[s
             if not ok or not texto:
                 print(f"[WARN] Ola 1 Bancos · {entidad}: {estado}")
                 logs_ola1.append(f"{entidad} (Ola 1): {estado}")
-                continue
-            extraidas = _parsear_playdigital_directo(
-                entidad=entidad,
-                tipo_entidad=cfg.get("tipo_entidad", "Banco"),
-                url_fuente=cfg["url"],
-                texto_web=texto,
-                hoy_iso=hoy_iso,
-            )
-            promos_total.extend(extraidas)
-            logs_ola1.append(f"{entidad} (Ola 1): {estado} · parseadas={len(extraidas)}")
-            print(f"[INFO] Ola 1 Bancos · {entidad}: {len(extraidas)} promos vigentes")
+            else:
+                extraidas_pd = _parsear_playdigital_directo(
+                    entidad=entidad,
+                    tipo_entidad=cfg.get("tipo_entidad", "Banco"),
+                    url_fuente=cfg["url"],
+                    texto_web=texto,
+                    hoy_iso=hoy_iso,
+                )
+                logs_ola1.append(f"{entidad} (Ola 1): {estado} · parseadas={len(extraidas_pd)}")
+                print(f"[INFO] Ola 1 Bancos · {entidad}: {len(extraidas_pd)} promos vigentes (Play Digital)")
         except Exception as exc:
             msg = f"error aislado ({type(exc).__name__}: {exc})"
             print(f"[WARN] Ola 1 Bancos · {entidad}: {msg}")
             logs_ola1.append(f"{entidad} (Ola 1): {msg}")
+
+        if normalizar_clave(entidad) == "banco patagonia":
+            promos_html: List[dict] = []
+            try:
+                promos_html, estado_html = obtener_promos_patagonia_html(
+                    url=cfg["url"],
+                    hoy_iso=hoy_iso,
+                )
+                logs_ola1.append(f"Banco Patagonia (HTML): {estado_html}")
+                print(f"[INFO] Ola 1 Bancos · Banco Patagonia HTML: {estado_html}")
+            except Exception as exc:
+                msg_html = f"error aislado HTML ({type(exc).__name__}: {exc})"
+                print(f"[WARN] Ola 1 Bancos · Banco Patagonia HTML: {msg_html}")
+                logs_ola1.append(f"Banco Patagonia (HTML): {msg_html}")
+            combinadas_pat = _deduplicar_patagonia_html_vs_playdigital(extraidas_pd, promos_html)
+            promos_total.extend(combinadas_pat)
+        else:
+            promos_total.extend(extraidas_pd)
     return promos_total, logs_ola1
 
 
@@ -4763,6 +5067,9 @@ def evaluar_veracidad_promo(pm: dict, hoy_iso: str = "") -> Tuple[str, List[str]
 
     if motivos:
         return "Pendiente_verificacion", motivos
+    estado_prev = str(pm.get("estado_auditoria") or "").strip()
+    if estado_prev in {"Verificada_parcial", "Pendiente_verificacion"}:
+        return estado_prev, []
     return "Verificada", []
 
 
