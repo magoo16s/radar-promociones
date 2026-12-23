@@ -136,3 +136,49 @@ jobs:
             fi
             exit "$RC"
           fi
+
+      - name: Auditoría diaria y notificación por Telegram
+        if: always()
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          RADAR_BASE_URL: https://radar-promociones.onrender.com
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set +e
+          OUT="$(python scripts/auditoria_diaria.py 2>&1)"
+          RC=$?
+          echo "$OUT"
+
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            python - <<'PY' "$OUT" "$RC"
+          import json, os, sys, urllib.request
+
+          msg = sys.argv[1].strip()
+          rc = sys.argv[2]
+          if len(msg) > 3900:
+              msg = msg[:3900] + "\n... (truncado)"
+          if rc != "0":
+              msg = f"🚨 auditoria_diaria.py exit={rc}\n\n{msg}"
+
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          chat_id = os.environ["TELEGRAM_CHAT_ID"]
+          url = f"https://api.telegram.org/bot{token}/sendMessage"
+          payload = json.dumps({
+              "chat_id": chat_id,
+              "text": msg,
+              "disable_web_page_preview": True,
+          }).encode("utf-8")
+
+          req = urllib.request.Request(
+              url,
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              resp.read()
+          PY
+          fi
+          exit 0
