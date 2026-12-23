@@ -37,7 +37,14 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ADMIN_SECRET: ${{ secrets.ADMIN_SECRET }}
           CACHE_REFRESH_TOKEN: ${{ secrets.CACHE_REFRESH_TOKEN }}
-        run: ${{ github.event.schedule == '30 15 * * *' && 'python actualizar_promos_turso.py --mediodia' || 'python actualizar_promos_turso.py' }}
+        run: |
+          CMD="${{ github.event.schedule == '30 15 * * *' && 'python actualizar_promos_turso.py --mediodia' || 'python actualizar_promos_turso.py' }}"
+          set +e
+          $CMD 2>&1 | tee /tmp/scrape_out.log
+          SCRAPE_RC=${PIPESTATUS[0]}
+          set -e
+          grep -E '\[WARN\] (Mercado Pago|Naranja X|Ualá) \(Fintech\).*fallback a promos_curadas\.json' /tmp/scrape_out.log > /tmp/fintech_fallbacks.txt || true
+          test "$SCRAPE_RC" -eq 0
 
       - name: Invalidar caché de Render y verificar post-refresh
         if: success()
