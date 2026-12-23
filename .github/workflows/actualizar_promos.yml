@@ -178,7 +178,11 @@ jobs:
               method="POST",
           )
           with urllib.request.urlopen(req, timeout=20) as resp:
-              resp.read()
+              body = resp.read().decode("utf-8")
+              print("Telegram response:", body)
+              data = json.loads(body)
+              if not data.get("ok"):
+                  raise RuntimeError(f"Telegram sendMessage failed: {body}")
           PY
           fi
           exit 0
