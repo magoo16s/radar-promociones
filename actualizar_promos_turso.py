@@ -883,22 +883,46 @@ def normalizar_vigencia_detalle(vigencia_detalle: Any, fecha_fin: Any) -> str:
 
 
 VIGENCIA_DETALLE_GENERICA_CLAVE = normalizar_clave("Vigente según portal oficial")
+VIGENCIA_DETALLE_GENERICAS_CLAVE = {
+    VIGENCIA_DETALLE_GENERICA_CLAVE,
+    normalizar_clave("Sincronizado automáticamente desde MODO"),
+}
 
 
 def elegir_vigencia_detalle_merge(
     vig_existente: Any,
     vig_nueva: Any,
     fecha_fin: Any,
+    porcentaje_nuevo: Optional[Any] = None,
 ) -> str:
     """
-    Combina vigencia_detalle en UPDATE evitando que el texto genérico
-    'Vigente según portal oficial' pise un valor más específico ya guardado
-    o un dato nuevo más completo.
+    Combina vigencia_detalle en UPDATE evitando que textos genéricos
+    ('Vigente según portal oficial', 'Sincronizado automáticamente desde MODO')
+    pisen un valor más específico ya guardado o un dato nuevo más completo.
+    Si la nueva vigencia es específica y coincide con `porcentaje_nuevo` mientras
+    la existente explicita un porcentaje distinto, adopta la nueva vigencia para
+    evitar desincronización entre porcentaje y texto.
     """
     ex = normalizar_vigencia_detalle(vig_existente, fecha_fin)
     nu = normalizar_vigencia_detalle(vig_nueva, fecha_fin)
-    ex_es_gen = normalizar_clave(ex) == VIGENCIA_DETALLE_GENERICA_CLAVE
-    nu_es_gen = normalizar_clave(nu) == VIGENCIA_DETALLE_GENERICA_CLAVE
+    ex_es_gen = normalizar_clave(ex) in VIGENCIA_DETALLE_GENERICAS_CLAVE
+    nu_es_gen = normalizar_clave(nu) in VIGENCIA_DETALLE_GENERICAS_CLAVE
+
+    if (
+        ex
+        and not ex_es_gen
+        and nu
+        and not nu_es_gen
+        and porcentaje_nuevo not in (None, "", False)
+    ):
+        ex_ok, _, ex_pcts = validar_porcentaje_vs_vigencia_detalle(
+            {"porcentaje": porcentaje_nuevo, "vigencia_detalle": ex}
+        )
+        nu_ok, _, nu_pcts = validar_porcentaje_vs_vigencia_detalle(
+            {"porcentaje": porcentaje_nuevo, "vigencia_detalle": nu}
+        )
+        if ex_pcts and not ex_ok and nu_pcts and nu_ok:
+            return nu
 
     if ex and not ex_es_gen:
         return ex
@@ -1198,11 +1222,66 @@ def normalizar_estado_acumulable(estado: Any, entidad: str = "") -> str:
 _FRASES_SIN_TOPE = ("sin tope", "sin límite", "sin limite")
 _PALABRAS_CINE_2X1 = ("cine", "cinema", "2x1", "dos por uno")
 
+TOPE_MIN_VALIDO = 100
+TOPE_MAX_VALIDO = 5_000_000
+TOPE_ANIO_ANOMALO_MIN = 2020
+TOPE_ANIO_ANOMALO_MAX = 2039
+
+_RE_PROMO_2X1 = re.compile(r"\b(?:2\s*x\s*1|dos\s+por\s+uno)\b", flags=re.IGNORECASE)
+_RE_PCT_EXPLICITO = re.compile(r"(?<!\d)(\d{1,3})(?:[.,](\d{1,2}))?\s*%")
+_RE_PREFIJO_TASA_FINANCIERA = re.compile(
+    r"\b(?:tna|tea|cft|cftna|cftea|iva)\s*:?\s*$",
+    flags=re.IGNORECASE,
+)
+_RE_SUFIJO_INTERES = re.compile(r"^\s*(?:de\s+)?inter[eé]s\b", flags=re.IGNORECASE)
+
 
 def _menciona_sin_tope(texto: Any) -> bool:
     """Devuelve True si el texto menciona explícitamente ausencia de tope (case-insensitive)."""
     low = str(texto or "").lower()
     return any(frase in low for frase in _FRASES_SIN_TOPE)
+
+
+def es_tope_anomalo(tope: Any) -> Tuple[bool, str]:
+    """
+    Detecta topes numéricos anómalos que no corresponden a un monto real de reintegro:
+    - Valores negativos (< 0).
+    - Años calendario capturados por error (2020..2039, p. ej. 2026/2027).
+    - Montos positivos absurdamente bajos (0 < tope < 100, p. ej. cuotas o días).
+    - Montos desproporcionados (> 5.000.000, p. ej. presupuestos totales de campaña).
+    Devuelve (es_anomalo, motivo). Para 0/None/vacío devuelve (False, "").
+    """
+    if tope in (None, "", False):
+        return False, ""
+    if isinstance(tope, bool):
+        return True, "tope_booleano"
+    try:
+        val = int(round(float(tope)))
+    except (TypeError, ValueError):
+        return True, f"tope_no_numerico:{tope}"
+    if val == 0:
+        return False, ""
+    if val < 0:
+        return True, f"tope_negativo:{val}"
+    if TOPE_ANIO_ANOMALO_MIN <= val <= TOPE_ANIO_ANOMALO_MAX:
+        return True, f"tope_parece_anio:{val}"
+    if val < TOPE_MIN_VALIDO:
+        return True, f"tope_muy_bajo:{val}"
+    if val > TOPE_MAX_VALIDO:
+        return True, f"tope_excesivo:{val}"
+    return False, ""
+
+
+def _es_promo_2x1(pm: dict) -> bool:
+    """Devuelve True si la promoción corresponde a un beneficio 2x1 / dos por uno."""
+    if not isinstance(pm, dict):
+        return False
+    if bool(pm.get("promo_dos_por_uno")):
+        return True
+    if str(pm.get("promoDosPorUno") or "").strip().upper() == "S":
+        return True
+    texto = " ".join(str(pm.get(k) or "") for k in ("vigencia_detalle", "comercio"))
+    return bool(_RE_PROMO_2X1.search(texto))
 
 
 def _es_promo_solo_cuotas_sin_interes(pm: dict) -> bool:
@@ -1224,6 +1303,72 @@ def _es_promo_solo_cuotas_sin_interes(pm: dict) -> bool:
         return True
     vig = str(pm.get("vigencia_detalle") or "")
     return bool(re.search(r"\bcuotas?\b", vig, flags=re.IGNORECASE))
+
+
+def extraer_porcentajes_explicitos_vigencia(vigencia_detalle: Any) -> List[float]:
+    """
+    Extrae porcentajes explícitos de descuento (> 0 y <= 100) desde vigencia_detalle,
+    ignorando tasas financieras (TNA/TEA/CFT/CFTNA/CFTEA/IVA) y menciones de interés.
+    """
+    texto = str(vigencia_detalle or "").strip()
+    if not texto:
+        return []
+    encontrados: List[float] = []
+    for m in _RE_PCT_EXPLICITO.finditer(texto):
+        prefijo = texto[max(0, m.start() - 18) : m.start()]
+        sufijo = texto[m.end() : min(len(texto), m.end() + 20)]
+        if _RE_PREFIJO_TASA_FINANCIERA.search(prefijo):
+            continue
+        if _RE_SUFIJO_INTERES.search(sufijo):
+            continue
+        ent_part = m.group(1)
+        dec_part = m.group(2)
+        val = float(f"{ent_part}.{dec_part}") if dec_part else float(int(ent_part))
+        if val <= 0 or val > 100:
+            continue
+        if all(abs(val - prev) > 1e-6 for prev in encontrados):
+            encontrados.append(val)
+    return encontrados
+
+
+def validar_porcentaje_vs_vigencia_detalle(pm: dict) -> Tuple[bool, str, List[float]]:
+    """
+    Verifica que `porcentaje` coincida con alguno de los porcentajes explícitos en `vigencia_detalle`.
+    - Ignora promos 2x1 / dos por uno.
+    - Ignora promos de solo cuotas sin interés (porcentaje == 0 con cuotas).
+    - Si `vigencia_detalle` no menciona un porcentaje explícito, se considera válido.
+    - Admite sumas explícitas tipo '20% + 5%' cuando hay '+' entre dos porcentajes.
+    Devuelve (es_valido, motivo, porcentajes_en_vigencia).
+    """
+    if not isinstance(pm, dict):
+        return False, "promo_no_dict", []
+    if _es_promo_2x1(pm) or _es_promo_solo_cuotas_sin_interes(pm):
+        return True, "", []
+
+    vig = str(pm.get("vigencia_detalle") or "").strip()
+    pcts_vig = extraer_porcentajes_explicitos_vigencia(vig)
+    if not pcts_vig:
+        return True, "", []
+
+    pct_raw = pm.get("porcentaje", 0)
+    if isinstance(pct_raw, bool):
+        return False, f"porcentaje_invalido:{pct_raw}", pcts_vig
+    try:
+        pct = float(0 if pct_raw in (None, "") else pct_raw)
+    except (TypeError, ValueError):
+        return False, f"porcentaje_invalido:{pct_raw}", pcts_vig
+
+    if any(abs(pct - p) < 1e-6 for p in pcts_vig):
+        return True, "", pcts_vig
+
+    if len(pcts_vig) >= 2 and "+" in vig:
+        suma_dos = pcts_vig[0] + pcts_vig[1]
+        if suma_dos <= 100 and abs(pct - suma_dos) < 1e-6:
+            return True, "", pcts_vig
+
+    pct_fmt = str(int(pct)) if pct.is_integer() else str(pct)
+    vig_fmt = ",".join(str(int(p)) if p.is_integer() else str(p) for p in pcts_vig)
+    return False, f"pct_no_coincide_vigencia:{pct_fmt}_vs_{vig_fmt}", pcts_vig
 
 
 def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
@@ -1292,10 +1437,18 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
 
     out["porcentaje"] = int(pct) if pct.is_integer() else pct
 
+    pct_vig_ok, motivo_pct_vig, _ = validar_porcentaje_vs_vigencia_detalle(out)
+    if not pct_vig_ok and motivo_pct_vig:
+        motivos.append(motivo_pct_vig)
+
     tope_raw = out.get("tope_reintegro", 0)
     try:
         tope = max(0, int(round(float(0 if tope_raw in (None, "", False) else tope_raw))))
     except (TypeError, ValueError):
+        tope = 0
+    tope_anom, motivo_tope_anom = es_tope_anomalo(tope)
+    if tope_anom:
+        motivos.append(f"tope_anomalo_anulado:{motivo_tope_anom}")
         tope = 0
     out["tope_reintegro"] = tope
 
@@ -1320,7 +1473,8 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
         for k in ("vigente según portal oficial", "verificar topes, tarjetas participantes")
     )
     contradiccion_dura = any(
-        m.startswith(("pct_contradice_texto", "cuotas_12_mas_pct_alto")) for m in motivos
+        m.startswith(("pct_contradice_texto", "pct_no_coincide_vigencia", "cuotas_12_mas_pct_alto"))
+        for m in motivos
     ) or (cuotas > 0 and not tiene_respaldo_cuotas and (not texto_legal.strip() or texto_generico))
     if contradiccion_dura and es_llm:
         out["en_revision"] = 1
@@ -1335,9 +1489,12 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
     Guardrail defensivo previo a insertar/actualizar una promoción en Turso.
     - Maneja claves faltantes sin lanzar KeyError (incluyendo fecha_fin).
     - Valida descuento en [0, 100] y cuotas_sin_interes >= 0.
+    - Detecta y anula topes anómalos (años 2020..2039 como 2026/2027, montos < 100 o > 5.000.000).
+    - Verifica que porcentaje coincida con el porcentaje explícito en vigencia_detalle
+      (ignorando 2x1 y promos de solo cuotas sin interés).
     - Asegura que estado_acumulable nunca caiga en 'Condicional' (default: 'Ver requisitos').
     - Limpia vigencia_detalle cuando solo repite fecha_fin.
-    Devuelve un dict normalizado listo para guardar, o None si la promo es inválida/vencida.
+    Devuelve un dict normalizado listo para guardar, o None si la promo es inválida/vencida/inconsistente.
     """
     if not isinstance(pm, dict):
         return None
@@ -1365,6 +1522,13 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
             tope_reintegro = max(0, int(round(float(0 if tope_raw in (None, "") else tope_raw))))
         except (TypeError, ValueError):
             tope_reintegro = 0
+    tope_anom, motivo_tope_anom = es_tope_anomalo(tope_reintegro)
+    if tope_anom:
+        print(
+            f"[GUARDRAIL] Tope anómalo anulado ({motivo_tope_anom}) en "
+            f"{entidad} · {comercio}: {tope_reintegro} -> 0"
+        )
+        tope_reintegro = 0
 
     cuotas_raw = pm.get("cuotas_sin_interes", 0)
     if isinstance(cuotas_raw, bool):
@@ -1406,6 +1570,22 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         or "Verificar topes, tarjetas participantes y vigencia en el portal oficial"
     )
     vigencia_detalle = normalizar_vigencia_detalle(pm.get("vigencia_detalle"), fecha_fin)
+    promo_dos_por_uno = _es_promo_2x1({**pm, "comercio": comercio, "vigencia_detalle": vigencia_detalle})
+    pct_vig_ok, motivo_pct_vig, _ = validar_porcentaje_vs_vigencia_detalle(
+        {
+            "porcentaje": porcentaje,
+            "cuotas_sin_interes": cuotas_sin_interes,
+            "vigencia_detalle": vigencia_detalle,
+            "comercio": comercio,
+            "promo_dos_por_uno": promo_dos_por_uno,
+        }
+    )
+    if not pct_vig_ok:
+        print(
+            f"[GUARDRAIL] Promo descartada antes de upsert ({motivo_pct_vig}) en "
+            f"{entidad} · {comercio}"
+        )
+        return None
     if tope_reintegro == 0 and (
         _menciona_sin_tope(vigencia_detalle) or _menciona_sin_tope(pm.get("vigencia_detalle"))
     ):
@@ -1452,6 +1632,7 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         "estado_acumulable": estado_acumulable,
         "detalle_acumulable": detalle_acumulable,
         "solo_actualizar_si_no_es_modo": bool(pm.get("solo_actualizar_si_no_es_modo")),
+        "promo_dos_por_uno": promo_dos_por_uno,
     }
 
 
@@ -2106,7 +2287,16 @@ def _consultar_playdigital_api(
             rows = [str(item.get("text")).strip() for item in c.get("content", {}).get("row", []) if item.get("text")]
             if len(rows) >= 2:
                 comercio, beneficio = rows[0], rows[1]
-                tope = next((r_txt for r_txt in rows[2:] if r_txt.isdigit() and int(r_txt) > 0), "")
+                tope = next(
+                    (
+                        r_txt
+                        for r_txt in rows[2:]
+                        if r_txt.isdigit()
+                        and int(r_txt) > 0
+                        and not es_tope_anomalo(int(r_txt))[0]
+                    ),
+                    "",
+                )
                 tope_txt = f" | Tope ${tope}" if tope else ""
                 extras_texto = [
                     r_txt for r_txt in rows[2:]
@@ -2451,7 +2641,7 @@ def _extraer_tope_patagonia_texto(
     if not num_str.isdigit():
         return None, ""
     val = int(num_str)
-    if not (100 <= val <= 5_000_000):
+    if es_tope_anomalo(val)[0]:
         return None, ""
 
     ctx_low = m.group(0).lower()
@@ -2892,13 +3082,13 @@ def _extraer_tope_texto_generico(texto: str) -> Tuple[int, str]:
         num = m.group(1).replace(".", "")
         if num.isdigit():
             val = int(num)
-            if 100 <= val <= 5_000_000:
+            if not es_tope_anomalo(val)[0]:
                 tope = val
     elif re.fullmatch(r"[\d.]+(?:,\d+)?", s):
         num = s.split(",", 1)[0].replace(".", "")
         if num.isdigit():
             val = int(num)
-            if 100 <= val <= 5_000_000:
+            if not es_tope_anomalo(val)[0]:
                 tope = val
     if "seman" in low:
         freq = "Por semana"
@@ -4270,10 +4460,10 @@ def _parsear_playdigital_directo(
         partes = [p.strip() for p in resto.split("|")]
         beneficio = partes[0] if partes else ""
 
-        m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
-        if not m_pct:
+        pcts_ben = extraer_porcentajes_explicitos_vigencia(beneficio)
+        if not pcts_ben:
             continue
-        pct = int(m_pct.group(1))
+        pct = int(round(pcts_ben[0]))
         if pct <= 0 or pct > 80:
             continue
 
@@ -4286,7 +4476,11 @@ def _parsear_playdigital_directo(
             m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", p, flags=re.I)
             if m_tope:
                 if tope == 0:
-                    tope = int(m_tope.group(1).replace(".", ""))
+                    num_str = m_tope.group(1).replace(".", "")
+                    if num_str.isdigit():
+                        tope_cand = int(num_str)
+                        if not es_tope_anomalo(tope_cand)[0]:
+                            tope = tope_cand
                 continue
             fecha_pt = extraer_fecha_fin_desde_texto(p) or validar_fecha_iso_estricta(p)
             if fecha_pt:
@@ -4378,7 +4572,9 @@ def _parsear_galicia_directo(
         m_tope = re.search(r"tope[^$\d]*\$?\s*([\d.]+)", beneficio, flags=re.I)
         if m_tope:
             try:
-                tope = int(m_tope.group(1).replace(".", ""))
+                tope_cand = int(m_tope.group(1).replace(".", ""))
+                if not es_tope_anomalo(tope_cand)[0]:
+                    tope = tope_cand
             except ValueError:
                 tope = 0
 
@@ -4470,7 +4666,9 @@ def _parsear_bna_directo(
             fecha_pt = extraer_fecha_fin_desde_texto(pt)
             if m_tope:
                 try:
-                    tope = int(m_tope.group(1).replace(".", ""))
+                    tope_cand = int(m_tope.group(1).replace(".", ""))
+                    if not es_tope_anomalo(tope_cand)[0]:
+                        tope = tope_cand
                 except ValueError:
                     tope = 0
             elif fecha_pt:
@@ -4520,10 +4718,10 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
         if ":" not in linea:
             continue
         comercio, beneficio = [x.strip() for x in linea.split(":", 1)]
-        m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
-        if not m_pct:
+        pcts_ben = extraer_porcentajes_explicitos_vigencia(beneficio)
+        if not pcts_ben:
             continue
-        pct = int(m_pct.group(1))
+        pct = int(round(pcts_ben[0]))
         if pct <= 0 or pct > 80:
             continue
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
@@ -4732,34 +4930,37 @@ def _parsear_fecha_ciudad_art(valor: Any) -> str:
 
 def _extraer_tope_ciudad(legales: str, resumen: str = "") -> Tuple[int, str]:
     """Extrae monto de tope numérico y frecuencia de forma conservadora desde legales/resumen."""
+    patron_tope = re.compile(
+        r"tope(?:\s+m[aá]ximo)?(?:\s+de\s+(?:reintegro|devoluci[oó]n|descuento|ahorro))?"
+        r"(?:[^.$\n]{0,60}?)\$\s*([\d.]+)",
+        flags=re.IGNORECASE,
+    )
+    menciona_sin_tope = False
     for fuente_txt in (legales, resumen):
         txt = _limpiar_html_legales(fuente_txt, max_chars=0)
         if not txt:
             continue
-        m = re.search(
-            r"tope(?:\s+m[aá]ximo)?(?:\s+de\s+(?:reintegro|devoluci[oó]n|descuento|ahorro))?"
-            r"(?:[^.$\n]{0,60}?)\$\s*([\d.]+)",
-            txt,
-            flags=re.IGNORECASE,
-        )
-        if not m:
-            continue
-        num_str = m.group(1).replace(".", "")
-        if not num_str.isdigit():
-            continue
-        val = int(num_str)
-        if not (100 <= val <= 5_000_000):
-            continue
-        ventana = txt[max(0, m.start() - 25) : min(len(txt), m.end() + 45)].lower()
-        if "semanal" in ventana or "por semana" in ventana:
-            freq = "Por semana"
-        elif "por transacci" in ventana or "por compra" in ventana:
-            freq = "Por transacción"
-        elif "diario" in ventana or "por día" in ventana or "por dia" in ventana:
-            freq = "Por día"
-        else:
-            freq = "Por mes"
-        return val, freq
+        if _menciona_sin_tope(txt):
+            menciona_sin_tope = True
+        for m in patron_tope.finditer(txt):
+            num_str = m.group(1).replace(".", "")
+            if not num_str.isdigit():
+                continue
+            val = int(num_str)
+            if es_tope_anomalo(val)[0]:
+                continue
+            ventana = txt[max(0, m.start() - 25) : min(len(txt), m.end() + 45)].lower()
+            if "semanal" in ventana or "por semana" in ventana:
+                freq = "Por semana"
+            elif "por transacci" in ventana or "por compra" in ventana:
+                freq = "Por transacción"
+            elif "diario" in ventana or "por día" in ventana or "por dia" in ventana:
+                freq = "Por día"
+            else:
+                freq = "Por mes"
+            return val, freq
+    if menciona_sin_tope:
+        return 0, "Sin tope"
     return 0, ""
 
 
@@ -4911,6 +5112,7 @@ def _parsear_ciudad_directo(
             "exclusiones_criticas": exclusiones,
             "legales": legales,
             "solo_actualizar_si_no_es_modo": False,
+            "promo_dos_por_uno": dos_por_uno,
         })
     return promos
 
@@ -5694,8 +5896,16 @@ def evaluar_veracidad_promo(pm: dict, hoy_iso: str = "") -> Tuple[str, List[str]
         motivos.append(f"pct_fuera_de_rango:{pct}")
     if pct == 0 and cuotas <= 0 and not es_solo_cuotas:
         motivos.append("sin_porcentaje_ni_cuotas")
-    if tope < 0 or tope > 5_000_000 or (0 < tope < 100):
-        motivos.append(f"tope_imposible:{tope}")
+    tope_anom, motivo_tope_anom = es_tope_anomalo(tope)
+    if tope_anom:
+        if motivo_tope_anom.startswith("tope_parece_anio:"):
+            motivos.append(f"tope_anomalo:{motivo_tope_anom}")
+        else:
+            motivos.append(f"tope_imposible:{tope}")
+
+    pct_vig_ok, motivo_pct_vig, _ = validar_porcentaje_vs_vigencia_detalle(pm)
+    if not pct_vig_ok and motivo_pct_vig:
+        motivos.append(motivo_pct_vig)
 
     fecha_raw = str(pm.get("fecha_fin") or "").strip()
     fecha_iso = validar_fecha_iso_estricta(fecha_raw)
@@ -6506,6 +6716,27 @@ def ejecutar_actualizacion_turso(
                 pid = existente["id"]
                 if pid in ids_actualizados:
                     continue
+                fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
+                fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
+                freq_tope_nueva = str(pm.get("frecuencia_tope") or "").strip()
+                vigencia_detalle_update = elegir_vigencia_detalle_merge(
+                    existente.get("vigencia_detalle"),
+                    pm["vigencia_detalle"],
+                    fecha_fin_update,
+                    porcentaje_nuevo=pm["porcentaje"],
+                )
+                pct_upd_ok, motivo_pct_upd, _ = validar_porcentaje_vs_vigencia_detalle(
+                    {
+                        **pm,
+                        "vigencia_detalle": vigencia_detalle_update,
+                    }
+                )
+                if not pct_upd_ok:
+                    print(
+                        f"[GUARDRAIL] UPDATE omitido ({motivo_pct_upd}) en "
+                        f"id={pid} {pm['entidad']} · {pm['comercio']}"
+                    )
+                    continue
                 ids_actualizados.add(pid)
                 preferir_url_existente = (
                     pm["solo_actualizar_si_no_es_modo"]
@@ -6528,18 +6759,17 @@ def ejecutar_actualizacion_turso(
                     pm["url_comercio_oficial"]
                     or (resolver_dominio_oficial_comercio(pm["comercio"]) if url_es_generica_update else "")
                 )
-                fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
-                fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
-                freq_tope_nueva = str(pm.get("frecuencia_tope") or "").strip()
-                vigencia_detalle_update = elegir_vigencia_detalle_merge(
-                    existente.get("vigencia_detalle"),
-                    pm["vigencia_detalle"],
-                    fecha_fin_update,
-                )
                 tope_existente_int = int(round(float(existente.get("tope_reintegro") or 0)))
+                tope_existente_anomalo, motivo_tope_ex = es_tope_anomalo(tope_existente_int)
+                if tope_existente_anomalo:
+                    print(
+                        f"[GUARDRAIL] Tope existente anómalo anulado ({motivo_tope_ex}) en "
+                        f"id={pid} {pm['entidad']} · {pm['comercio']}: {tope_existente_int} -> 0"
+                    )
+                tope_existente_efectivo = 0 if tope_existente_anomalo else tope_existente_int
                 if (
                     pm["tope_reintegro"] == 0
-                    and tope_existente_int == 0
+                    and tope_existente_efectivo == 0
                     and _menciona_sin_tope(vigencia_detalle_update)
                 ):
                     freq_tope_nueva = "Sin tope"
@@ -6590,6 +6820,7 @@ def ejecutar_actualizacion_turso(
                         tope_reintegro = CASE
                             WHEN LOWER(TRIM(?)) = 'sin tope' THEN 0
                             WHEN ? > 0 THEN ?
+                            WHEN ? = 1 THEN 0
                             ELSE tope_reintegro
                         END,
                         frecuencia_tope = CASE
@@ -6629,6 +6860,7 @@ def ejecutar_actualizacion_turso(
                         freq_tope_nueva,
                         pm["tope_reintegro"],
                         pm["tope_reintegro"],
+                        1 if tope_existente_anomalo else 0,
                         freq_tope_nueva,
                         pm["tope_reintegro"],
                         freq_tope_nueva,
@@ -7180,6 +7412,13 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
     actualizadas = 0
     for item in promos_uala:
         saneada, _ = sanear_promo_antes_de_turso(item)
+        pct_ok, motivo_pct, _ = validar_porcentaje_vs_vigencia_detalle(saneada)
+        if not pct_ok:
+            print(
+                f"[GUARDRAIL] Ualá upsert omitido ({motivo_pct}) en "
+                f"{item.get('comercio')}"
+            )
+            continue
         clave = item["clave_externa"]
         pct = int(saneada.get("porcentaje", item.get("porcentaje") or 0))
         tope = int(saneada.get("tope_reintegro", item.get("tope_reintegro") or 0))
@@ -7211,6 +7450,8 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
             tuple(base_args + [item.get("exclusiones_criticas", ""), clave, clave]),
         ))
         insertadas += 1  # estimación previa; ver conteo real post-sync si hace falta
+    if not stmts:
+        return (0, 0)
     turso_execute_pipeline(pipeline_url, token, stmts)
     return (insertadas, actualizadas)
 
