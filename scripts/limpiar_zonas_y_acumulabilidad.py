@@ -49,13 +49,13 @@ LOCALIDADES_Y_ZONAS = [
     ("Ushuaia", ["ushuaia"]),
     ("Puerto Madryn", ["puerto madryn", "madryn"]),
 
-    # Centro / Cuyo / Norte
+    # Centro / Cuyo / Norte (localidades clave primero)
     ("Villa Carlos Paz", ["villa carlos paz", "carlos paz"]),
     ("Rosario", ["rosario", "alto rosario"]),
-    ("Córdoba Capital", ["cordoba shopping", "córdoba shopping", "nuevocentro", "patio olmos"]),
-    ("Mendoza Capital", ["mendoza plaza", "palmares"]),
+    ("Córdoba Capital", ["cordoba shopping", "córdoba shopping", "nuevocentro", "patio olmos", "córdoba capital", "cordoba capital"]),
+    ("Mendoza Capital", ["mendoza plaza", "palmares", "mendoza capital"]),
     ("Salta Capital", ["alto noa", "salta capital"]),
-    ("Tucumán", ["tucuman", "tucumán", "yerba buena"]),
+    ("San Miguel de Tucumán", ["san miguel de tucumán", "san miguel de tucuman", "yerba buena"]),
 
     # Provincias
     ("Río Negro", ["río negro", "rio negro"]),
@@ -66,13 +66,13 @@ LOCALIDADES_Y_ZONAS = [
     ("Mendoza", ["mendoza"]),
     ("Salta", ["salta"]),
     ("Jujuy", ["jujuy"]),
+    ("Tucumán", ["tucumán", "tucuman"]),
     ("Santa Fe", ["santa fe"]),
     ("Córdoba", ["córdoba", "cordoba"]),
     ("Entre Ríos", ["entre ríos", "entre rios", "paraná", "parana"]),
     ("Corrientes", ["corrientes"]),
     ("Misiones", ["misiones", "posadas", "iguazú", "iguazu"]),
 ]
-
 def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -> str:
     ent = (entidad or "").lower()
     txt = f"{entidad} {comercio} {vigencia}".lower()
