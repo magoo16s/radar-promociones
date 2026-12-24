@@ -81,6 +81,13 @@ ZONAS_POR_COMERCIO = {
     "supermercado todo": "Bariloche",
     "farmacia general paz": "Córdoba",
     "supermercados petrelli": "CABA y GBA",
+    "supermercados todo": "Bariloche",
+    "hipertehuelche": "Río Negro",
+    "supermercados almacor": "Córdoba",
+    "supermercados federal": "CABA y GBA",
+    "mayorista nini": "La Plata",
+    "farmacias del puente": "Rosario",
+    "farmacias farmava": "Mendoza",
 }
 
 def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -> str:

@@ -43,7 +43,7 @@ jobs:
           $CMD 2>&1 | tee /tmp/scrape_out.log
           SCRAPE_RC=${PIPESTATUS[0]}
           set -e
-          grep -E '\[WARN\] (Mercado Pago|Naranja X|Ualá) \(Fintech\).*fallback a promos_curadas\.json' /tmp/scrape_out.log > /tmp/fintech_fallbacks.txt || true
+          grep -E '\[WARN\] (Mercado Pago|Naranja X|Ualá) \(Fintech\).*fallback a promos_curadas\.json' /tmp/scrape_out.log | grep -Ev 'sin catálogo JSON estático \(promos in-app/client-side\)' > /tmp/fintech_fallbacks.txt || true
           test "$SCRAPE_RC" -eq 0
 
       - name: Invalidar caché de Render y verificar post-refresh
