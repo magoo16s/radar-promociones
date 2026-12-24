@@ -73,7 +73,22 @@ LOCALIDADES_Y_ZONAS = [
     ("Corrientes", ["corrientes"]),
     ("Misiones", ["misiones", "posadas", "iguazú", "iguazu"]),
 ]
+
+# Mapeo directo para cadenas claramente regionales que no mencionan ciudad en el texto
+ZONAS_POR_COMERCIO = {
+    "el tunel": "Santa Fe",
+    "el túnel": "Santa Fe",
+    "supermercado todo": "Bariloche",
+    "farmacia general paz": "Córdoba",
+    "supermercados petrelli": "CABA y GBA",
+}
+
 def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -> str:
+
+    com_low = str(comercio or "").lower()
+    for com_kw, zona_dest in ZONAS_POR_COMERCIO.items():
+        if com_kw in com_low:
+            return zona_dest
     ent = (entidad or "").lower()
     txt = f"{entidad} {comercio} {vigencia}".lower()
 
