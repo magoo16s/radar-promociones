@@ -2630,6 +2630,47 @@ def limpiar_cache():
     clear_asistente_cache()
     return {"status": "ok", "cache_cleared": True, "asistente_cache_cleared": True}
 
+
+# Mapa de jerarquía geográfica: localidad/región -> etiquetas padre aceptadas
+JERARQUIA_ZONAS = {
+    "mar del plata": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba"],
+    "pinamar / cariló": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba", "pinamar", "cariló", "carilo"],
+    "villa gesell": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba", "gesell"],
+    "necochea / miramar": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba"],
+    "partido de la costa": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba"],
+    "la plata": ["prov. de bs. as.", "buenos aires", "pba", "gba"],
+    "tandil": ["prov. de bs. as.", "buenos aires", "pba"],
+    "bahía blanca": ["prov. de bs. as.", "buenos aires", "pba"],
+    "tigre / nordelta": ["gba", "amba", "prov. de bs. as.", "buenos aires"],
+    "pilar": ["gba", "amba", "prov. de bs. as.", "buenos aires"],
+    "bariloche": ["río negro", "rio negro", "patagonia"],
+    "san martín de los andes": ["neuquén", "neuquen", "patagonia"],
+    "villa la angostura": ["neuquén", "neuquen", "patagonia"],
+    "el calafate": ["santa cruz", "patagonia"],
+    "ushuaia": ["tierra del fuego", "patagonia"],
+    "puerto madryn": ["chubut", "patagonia"],
+    "villa carlos paz": ["córdoba", "cordoba"],
+    "córdoba capital": ["córdoba", "cordoba"],
+    "rosario": ["santa fe"],
+    "mendoza capital": ["mendoza"],
+    "salta capital": ["salta"],
+    "san miguel de tucumán": ["tucumán", "tucuman"],
+    "caba": ["caba y gba", "amba", "prov. de bs. as."],
+    "gba": ["caba y gba", "amba", "prov. de bs. as."],
+}
+
+def coincide_zona_jerarquica(zona_filtro: str, zona_item: str) -> bool:
+    zf = (zona_filtro or "").strip().lower()
+    if not zf or zf in ("todas las zonas", "todo el país", "todo el pais", "todos"):
+        return True
+    zi = (zona_item or "todo el país").strip().lower()
+    if not zi or "todo el país" in zi or "todo el pais" in zi:
+        return True
+    if zf in zi or zi in zf:
+        return True
+    padres = JERARQUIA_ZONAS.get(zf, [])
+    return any(pad in zi for pad in padres)
+
 @app.get("/promos")
 def listar_promociones(
     entidades: Optional[str] = Query(None, description="Entidades separadas por coma, ej: Banco Macro,BBVA"),
@@ -2699,10 +2740,8 @@ def listar_promociones(
         if dia and dia.lower() != "todos los días":
             if not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
                 continue
-        if zona and zona.lower() != "todo el país":
-            z_item = str(item.get("zona_geografica", "Todo el país")).lower()
-            if z_item != "todo el país" and zona.lower() not in z_item:
-                continue
+        if zona and not coincide_zona_jerarquica(zona, str(item.get("zona_geografica", "Todo el país"))):
+            continue
 
         ahorro, neto = calcular_ahorro(
             float(item.get("porcentaje") or 0),
