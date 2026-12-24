@@ -2638,7 +2638,7 @@ JERARQUIA_ZONAS = {
     "villa gesell": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba", "gesell"],
     "necochea / miramar": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba"],
     "partido de la costa": ["buenos aires (costa)", "prov. de bs. as.", "buenos aires", "pba"],
-    "la plata": ["prov. de bs. as.", "buenos aires", "pba", "gba"],
+    "la plata": ["prov. de bs. as.", "buenos aires", "pba"],
     "tandil": ["prov. de bs. as.", "buenos aires", "pba"],
     "bahía blanca": ["prov. de bs. as.", "buenos aires", "pba"],
     "tigre / nordelta": ["gba", "amba", "prov. de bs. as.", "buenos aires"],
