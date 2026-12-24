@@ -2716,7 +2716,7 @@ def coincide_zona_jerarquica(zona_filtro: str, zona_item: str, item_texto: str =
         return True
     zi = _norm_zona(zona_item or "todo el país")
     if zf == "costa atlantica":
-        haystack = _norm(f"{zi} {item_texto}")
+        haystack = _norm_zona(f"{zi} {item_texto}")
         return any(kw in haystack for kw in COSTA_ATLANTICA_LOCALIDADES)
     if not zi or "todo el pais" in zi:
         return True
