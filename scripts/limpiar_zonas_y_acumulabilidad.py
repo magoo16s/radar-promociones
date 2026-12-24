@@ -88,6 +88,8 @@ ZONAS_POR_COMERCIO = {
     "mayorista nini": "La Plata",
     "farmacias del puente": "Rosario",
     "farmacias farmava": "Mendoza",
+    "cooperativa obrera": "Bahía Blanca",
+    "granja benedetti": "Santa Fe",
 }
 
 def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -> str:
