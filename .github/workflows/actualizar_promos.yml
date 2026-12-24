@@ -46,6 +46,20 @@ jobs:
           grep -E '\[WARN\] (Mercado Pago|Naranja X|Ualá) \(Fintech\).*fallback a promos_curadas\.json' /tmp/scrape_out.log | grep -Ev 'sin catálogo JSON estático \(promos in-app/client-side\)' > /tmp/fintech_fallbacks.txt || true
           test "$SCRAPE_RC" -eq 0
 
+      - name: Actualizar promos Payway y shoppings (watchlist)
+        continue-on-error: true
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python scrapers/watchlist_payway.py
+          python scrapers/rescue_shoppings_payway.py
+          python scrapers/parse_payway_to_turso.py
+          python scrapers/push_payway_turso.py --push-turso
+          python scripts/sync_payway_to_promociones.py
+
       - name: Invalidar caché de Render y verificar post-refresh
         if: success()
         env:
@@ -242,16 +256,3 @@ jobs:
           fi
           exit 0
 
-      - name: Actualizar promos Payway y shoppings (watchlist)
-        continue-on-error: true
-        env:
-          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
-          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          python scrapers/watchlist_payway.py
-          python scrapers/rescue_shoppings_payway.py
-          python scrapers/parse_payway_to_turso.py
-          python scrapers/push_payway_turso.py --push-turso
-          python scripts/sync_payway_to_promociones.py
