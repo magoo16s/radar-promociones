@@ -2696,6 +2696,12 @@ COSTA_ATLANTICA_LOCALIDADES = (
     "partido de la costa",
     "necochea",
     "monte hermoso",
+    "costa esmeralda",
+    "ostende",
+    "valeria del mar",
+    "chapadmalal",
+    "mar chiquita",
+    "santa clara",
 )
 
 def _norm_zona(texto: str) -> str:
