@@ -3027,7 +3027,16 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
                 <span>Verificá en caja y en legales si ambos beneficios acumulan según el QR o medio de pago utilizado.</span>
               </div>
-            </article>
+            
+                <!-- radar-combo-chips-v1 -->
+                ${window.radarRenderChipsHtml ? window.radarRenderChipsHtml({
+                  entidad: [c.entidad_1, c.entidad_2].filter(Boolean).join(" + ") || "Combo",
+                  medio_pago: c.medio_pago || c.canal || "Combinado",
+                  tope_reintegro: c.tope_reintegro || c.tope_total || 0,
+                  estado_acumulable: c.estado_acumulable || "Acumulable",
+                  zona_geografica: c.zona_geografica || "Todo el país"
+                }) : ""}
+              </article>
           `;
         }).join("");
       }
