@@ -254,3 +254,4 @@ jobs:
           python scrapers/rescue_shoppings_payway.py
           python scrapers/parse_payway_to_turso.py
           python scrapers/push_payway_turso.py --push-turso
+          python scripts/sync_payway_to_promociones.py
