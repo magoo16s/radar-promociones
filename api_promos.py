@@ -2679,19 +2679,46 @@ JERARQUIA_ZONAS = {
 }
 
 # Macro-regiones: expandir a provincias/localidades hijas
-def _expandir_zona_consulta(zona_q: str) -> set:
-    z = zona_q.strip().lower()
-    permitidas = {z}
-    for p in JERARQUIA_ZONAS.get(z, []):
-        permitidas.add(p.lower())
-    return permitidas
+import unicodedata
 
-def coincide_zona_jerarquica(zona_filtro: str, zona_item: str) -> bool:
-    zf = (zona_filtro or "").strip().lower()
+COSTA_ATLANTICA_LOCALIDADES = (
+    "costa atlantica",
+    "mar del plata",
+    "miramar",
+    "pinamar",
+    "villa gesell",
+    "gesell",
+    "carilo",
+    "mar de ajo",
+    "san bernardo",
+    "santa teresita",
+    "san clemente",
+    "partido de la costa",
+    "necochea",
+    "monte hermoso",
+)
+
+def _norm_zona(texto: str) -> str:
+    n = unicodedata.normalize("NFD", str(texto or ""))
+    return "".join(ch for ch in n if unicodedata.category(ch) != "Mn").lower().strip()
+
+def _expandir_zona_consulta(zona_q: str) -> set:
+    z = _norm_zona(zona_q)
+    if not z:
+        return set()
+    if z == "costa atlantica":
+        return set(COSTA_ATLANTICA_LOCALIDADES)
+    return {z}
+
+def coincide_zona_jerarquica(zona_filtro: str, zona_item: str, item_texto: str = "") -> bool:
+    zf = _norm_zona(zona_filtro)
     if not zf or zf in ("todas las zonas", "todo el país", "todo el pais", "todos"):
         return True
-    zi = (zona_item or "todo el país").strip().lower()
-    if not zi or "todo el país" in zi or "todo el pais" in zi:
+    zi = _norm_zona(zona_item or "todo el país")
+    if zf == "costa atlantica":
+        haystack = _norm(f"{zi} {item_texto}")
+        return any(kw in haystack for kw in COSTA_ATLANTICA_LOCALIDADES)
+    if not zi or "todo el pais" in zi:
         return True
     if zf in zi or zi in zf:
         return True
@@ -2767,7 +2794,8 @@ def listar_promociones(
         if dia and dia.lower() != "todos los días":
             if not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
                 continue
-        if zona and not coincide_zona_jerarquica(zona, str(item.get("zona_geografica", "Todo el país"))):
+        texto_zona = " ".join(str(item.get(k) or "") for k in ("comercio", "titulo", "descripcion", "legales", "exclusiones_criticas"))
+        if zona and not coincide_zona_jerarquica(zona, str(item.get("zona_geografica", "Todo el país")), texto_zona):
             continue
 
         ahorro, neto = calcular_ahorro(
