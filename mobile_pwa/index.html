@@ -2953,7 +2953,7 @@
                   ${item.vigencia_detalle ? ` ${escaparHtml(item.vigencia_detalle)}` : ` ${escaparHtml(item.dias_semana || "Todos los días")}`}
                   ${fechaFinTxt ? ` · <strong>Válido hasta:</strong> ${escaparHtml(fechaFinTxt)}` : ""}
                   ${item.alerta_vencimiento ? ` · ${escaparHtml(item.alerta_vencimiento)}` : ""}
-                  ${item.zona_geografica ? `<div style="margin-top:3px;"><strong>Alcance:</strong> ${escaparHtml(item.zona_geografica)}${item.segmento ? ` · <strong>Segmento:</strong> ${escaparHtml(item.segmento)}` : ""}</div>` : ""}
+                  ${window.radarRenderChipsHtml ? window.radarRenderChipsHtml(item) : (item.zona_geografica ? `<div style="margin-top:3px;"><strong>Alcance:</strong> ${escaparHtml(item.zona_geografica)}</div>` : "")}
                 </div>
 
                 ${item.exclusiones_criticas ? `
@@ -3050,7 +3050,23 @@
           const res = await fetch(`${API_BASE_URL}/promos?${params.toString()}`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          state.promos = data.items || [];
+          let itemsZona = data.items || [];
+          const zonaSel = (window.radarGetZonaActiva ? window.radarGetZonaActiva() : "Todas las zonas");
+          if (zonaSel && zonaSel !== "Todas las zonas" && zonaSel !== "Todo el país") {
+            const zLow = zonaSel.toLowerCase();
+            const matchZona = (it) => {
+              const zi = (it.zona_geografica || "Todo el país").toLowerCase();
+              if (zi.includes("todo el país") || zi.includes("todo el pais")) return true;
+              if (zi.includes(zLow) || zLow.includes(zi)) return true;
+              if ((zLow.includes("pinamar") || zLow.includes("gesell") || zLow.includes("mar del plata") || zLow.includes("la plata") || zLow.includes("tandil")) &&
+                  (zi.includes("bs. as") || zi.includes("buenos aires") || zi.includes("costa"))) return true;
+              if (zLow.includes("carlos paz") && zi.includes("córdoba")) return true;
+              if (zLow.includes("rosario") && zi.includes("santa fe")) return true;
+              return false;
+            };
+            itemsZona = itemsZona.filter(matchZona);
+          }
+          state.promos = itemsZona;
         } else if (state.vista === "combos") {
           const params = new URLSearchParams();
           if (state.dia) params.set("dia", state.dia);
@@ -3624,7 +3640,10 @@
       if (z === window.radarGetZonaActiva()) opt.selected = true;
       sel.appendChild(opt);
     });
-    sel.addEventListener("change", () => window.radarSetZonaActiva(sel.value));
+    sel.addEventListener("change", () => {
+      window.radarSetZonaActiva(sel.value);
+      if (typeof cargarDatos === "function") cargarDatos();
+    });
     bar.appendChild(lbl);
     bar.appendChild(sel);
     contenedor.prepend(bar);

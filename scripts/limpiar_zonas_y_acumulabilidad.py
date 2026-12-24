@@ -1,5 +1,4 @@
 import os
-import re
 import requests
 
 url = os.environ["TURSO_DATABASE_URL"].strip().rstrip("/")
@@ -28,29 +27,80 @@ def run_sql(sql, args=None):
 def val(cell):
     return None if cell.get("type") == "null" else cell.get("value")
 
-def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -> str:
-    # Respetar zonas ya específicas
-    if zona_actual and zona_actual != "Todo el país":
-        return zona_actual
+# Orden importante: primero localidades específicas, después provincias/regiones
+LOCALIDADES_Y_ZONAS = [
+    # Costa Atlántica / PBA interior
+    ("Mar del Plata", ["mar del plata", "mdp", "batan", "batán"]),
+    ("Pinamar / Cariló", ["pinamar", "carilo", "cariló", "ostende", "valeria del mar"]),
+    ("Villa Gesell", ["villa gesell", "gesell", "mar de las pampas", "mar azul"]),
+    ("Necochea / Miramar", ["necochea", "miramar"]),
+    ("Partido de la Costa", ["san bernardo", "santa teresita", "mar de ajo", "mar de ajó", "san clemente", "costa del este"]),
+    ("La Plata", ["la plata"]),
+    ("Tandil", ["tandil"]),
+    ("Bahía Blanca", ["bahía blanca", "bahia blanca"]),
+    ("Tigre / Nordelta", ["nordelta", "tigre", "remanso"]),
+    ("Pilar", ["pilar"]),
 
+    # Patagonia / Turismo
+    ("Bariloche", ["bariloche", "san carlos de bariloche", "cerro catedral"]),
+    ("San Martín de los Andes", ["san martin de los andes", "san martín de los andes", "chapelco"]),
+    ("Villa La Angostura", ["villa la angostura", "angostura"]),
+    ("El Calafate", ["el calafate", "calafate"]),
+    ("Ushuaia", ["ushuaia"]),
+    ("Puerto Madryn", ["puerto madryn", "madryn"]),
+
+    # Centro / Cuyo / Norte
+    ("Villa Carlos Paz", ["villa carlos paz", "carlos paz"]),
+    ("Rosario", ["rosario", "alto rosario"]),
+    ("Córdoba Capital", ["cordoba shopping", "córdoba shopping", "nuevocentro", "patio olmos"]),
+    ("Mendoza Capital", ["mendoza plaza", "palmares"]),
+    ("Salta Capital", ["alto noa", "salta capital"]),
+    ("Tucumán", ["tucuman", "tucumán", "yerba buena"]),
+
+    # Provincias
+    ("Río Negro", ["río negro", "rio negro"]),
+    ("Neuquén", ["neuquén", "neuquen"]),
+    ("Chubut", ["chubut"]),
+    ("Santa Cruz", ["santa cruz"]),
+    ("Tierra del Fuego", ["tierra del fuego"]),
+    ("Mendoza", ["mendoza"]),
+    ("Salta", ["salta"]),
+    ("Jujuy", ["jujuy"]),
+    ("Santa Fe", ["santa fe"]),
+    ("Córdoba", ["córdoba", "cordoba"]),
+    ("Entre Ríos", ["entre ríos", "entre rios", "paraná", "parana"]),
+    ("Corrientes", ["corrientes"]),
+    ("Misiones", ["misiones", "posadas", "iguazú", "iguazu"]),
+]
+
+def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -> str:
     ent = (entidad or "").lower()
     txt = f"{entidad} {comercio} {vigencia}".lower()
 
+    # 1. Buscar localidad o provincia específica en el texto (salvo que diga explícitamente todo el país)
+    es_nacional = "todo el país" in txt or "todo el pais" in txt
+    if not es_nacional:
+        for etiqueta, keywords in LOCALIDADES_Y_ZONAS:
+            if any(k in txt for k in keywords):
+                return etiqueta
+
+    # 2. Respetar zonas ya específicas que no sean genéricas
+    if zona_actual and zona_actual not in ("Todo el país", ""):
+        return zona_actual
+
+    # 3. Reglas por banco/entidad regional
     if "cuenta dni" in ent or "banco provincia" in ent or "bapro" in ent:
-        if any(k in txt for k in ["mar del plata", "pinamar", "gesell", "costa atlántica", "costa atlantica", "necocha", "miramar"]):
+        if any(k in txt for k in ["costa atlántica", "costa atlantica", "verano", "balneario"]):
             return "Buenos Aires (Costa)"
         return "CABA, GBA y Prov. de Bs. As."
     if "banco ciudad" in ent:
         return "CABA y GBA"
-    if "bancor" in ent or "banco de córdoba" in ent or "cordoba shopping" in txt or "córdoba" in txt:
-        if "todo el país" not in txt and "todo el pais" not in txt:
-            return "Córdoba"
-    if "banco santa fe" in ent or "alto rosario" in txt or "rosario" in txt:
-        if "todo el país" not in txt and "todo el pais" not in txt:
-            return "Santa Fe"
-    if "banco mendoza" in ent or "mendoza" in txt:
-        if "todo el país" not in txt and "todo el pais" not in txt:
-            return "Mendoza"
+    if "bancor" in ent or "banco de córdoba" in ent:
+        return "Córdoba"
+    if "banco santa fe" in ent:
+        return "Santa Fe"
+    if "banco mendoza" in ent:
+        return "Mendoza"
     if "caba" in txt or "capital federal" in txt or "amba" in txt:
         if "gba" in txt or "amba" in txt:
             return "CABA y GBA"
@@ -62,13 +112,10 @@ def inferir_zona(entidad: str, comercio: str, vigencia: str, zona_actual: str) -
 
 def inferir_acumulable(vigencia: str, detalle_acum: str, estado_actual: str) -> str:
     txt = f"{estado_actual} {detalle_acum} {vigencia}".lower()
-
-    # No tocar si ya es claro
     if estado_actual in ("Acumulable", "No acumulable"):
         return estado_actual
     if "acumulable ·" in (estado_actual or "").lower():
         return "Acumulable"
-
     if any(k in txt for k in ["no acumulable", "no es acumulable", "no combinable", "excluye otras promociones"]):
         return "No acumulable"
     if any(k in txt for k in ["acumulable con", "se acumula", "acumulable"]):
@@ -105,7 +152,6 @@ for r in rows:
 
 print(f"Promos activas evaluadas: {len(rows)} | A actualizar: {len(updates)}")
 
-# Ejecutar en lotes de 100
 for i in range(0, len(updates), 100):
     batch = updates[i:i+100]
     reqs = []
@@ -125,10 +171,10 @@ for i in range(0, len(updates), 100):
     resp = requests.post(endpoint, headers=headers, json={"requests": reqs}, timeout=45)
     resp.raise_for_status()
 
-print("\n-- Nuevas zonas en Turso --")
+print("\n-- Zonas / Localidades en Turso --")
 for k, v in sorted(conteo_zonas.items(), key=lambda x: -x[1]):
     print(f"  {k!r}: {v}")
 
-print("\n-- Nuevo estado_acumulable en Turso --")
+print("\n-- Estado acumulable en Turso --")
 for k, v in sorted(conteo_acum.items(), key=lambda x: -x[1]):
     print(f"  {k!r}: {v}")
