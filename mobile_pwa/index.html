@@ -3047,6 +3047,8 @@
           if (state.dia) params.set("dia", state.dia);
           if (state.bancos.length > 0) params.set("entidades", state.bancos.join(","));
           if (state.monto && state.monto > 0) params.set("monto_simulador", String(state.monto));
+          const zonaActiva = (window.radarGetZonaActiva ? window.radarGetZonaActiva() : "Todas las zonas");
+          if (zonaActiva && zonaActiva !== "Todas las zonas") params.set("zona", zonaActiva);
           const res = await fetch(`${API_BASE_URL}/promos?${params.toString()}`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
