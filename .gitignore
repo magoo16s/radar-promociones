@@ -7,3 +7,9 @@ cron_lunes.log
 experimental/
 snapshots/
 *.bak
+
+# Payway watchlist outputs
+data/payway_detectadas.json
+data/payway_promos_normalizadas.json
+data/payway_promos_limpias.json
+!data/watchlist_tiendas.json

@@ -241,3 +241,16 @@ jobs:
           PY
           fi
           exit 0
+
+      - name: Actualizar promos Payway y shoppings (watchlist)
+        continue-on-error: true
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python scrapers/watchlist_payway.py
+          python scrapers/rescue_shoppings_payway.py
+          python scrapers/parse_payway_to_turso.py
+          python scrapers/push_payway_turso.py --push-turso
