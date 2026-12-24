@@ -1805,7 +1805,17 @@
         max-width: 78%;
       }
     }
-  </style>
+  
+/* Radar Payway/Zona polish - chips limpios */
+.radar-zona-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+.radar-zona-select{padding:6px 10px;border-radius:10px;border:1px solid rgba(148,163,184,.35);background:var(--card-bg,rgba(30,41,59,.75));color:inherit;font-size:13px}
+.radar-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.radar-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid rgba(148,163,184,.28);background:rgba(148,163,184,.12)}
+.radar-chip--ok{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.14)}
+.radar-chip--warn{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.14)}
+.radar-chip--no{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.14)}
+
+</style>
 </head>
 <body>
   <header class="header">
@@ -3554,5 +3564,77 @@
       });
     }
   </script>
+
+<script id="radar-zona-chips-helper">
+(function(){
+  const ZONAS = [
+    "Todas las zonas",
+    "CABA",
+    "CABA y GBA",
+    "CABA, GBA y Prov. de Bs. As.",
+    "Córdoba",
+    "Santa Fe",
+    "Todo el país"
+  ];
+  window.radarGetZonaActiva = function(){
+    return localStorage.getItem("radar_zona_geografica") || "Todas las zonas";
+  };
+  window.radarSetZonaActiva = function(z){
+    localStorage.setItem("radar_zona_geografica", z);
+    window.dispatchEvent(new CustomEvent("radar:zona-change", { detail: { zona: z } }));
+  };
+  window.radarRenderChipsHtml = function(promo){
+    const medio = (promo.medio_pago || promo.rail_pago || "Consultar").toString();
+    const topeNum = Number(promo.tope_reintegro || 0);
+    const freq = (promo.frecuencia_tope || "").trim();
+    const topeTxt = topeNum > 0
+      ? ("Tope $" + topeNum.toLocaleString("es-AR") + (freq ? " / " + freq : ""))
+      : "Tope: Consultar";
+    const acumRaw = (promo.estado_acumulable || "Condicional").toString();
+    const acumLow = acumRaw.toLowerCase();
+    const cls = acumLow.startsWith("no acumulable") ? "radar-chip--no"
+              : acumLow.startsWith("acumulable") ? "radar-chip--ok"
+              : "radar-chip--warn";
+    const zona = (promo.zona_geografica || "Todo el país").toString();
+    return (
+      '<div class="radar-chips">' +
+        '<span class="radar-chip">💳 ' + medio.replace(/</g,"&lt;") + '</span>' +
+        '<span class="radar-chip">🎯 ' + topeTxt.replace(/</g,"&lt;") + '</span>' +
+        '<span class="radar-chip ' + cls + '">🔗 ' + acumRaw.replace(/</g,"&lt;") + '</span>' +
+        '<span class="radar-chip">📍 ' + zona.replace(/</g,"&lt;") + '</span>' +
+      '</div>'
+    );
+  };
+  window.radarMontarSelectorZona = function(contenedor){
+    if (!contenedor || contenedor.dataset.radarZonaMounted) return;
+    contenedor.dataset.radarZonaMounted = "1";
+    const bar = document.createElement("div");
+    bar.className = "radar-zona-bar";
+    const lbl = document.createElement("label");
+    lbl.textContent = "Zona:";
+    lbl.style.fontSize = "13px";
+    lbl.style.fontWeight = "600";
+    const sel = document.createElement("select");
+    sel.className = "radar-zona-select";
+    sel.setAttribute("aria-label", "Filtrar por zona geográfica");
+    ZONAS.forEach(z => {
+      const opt = document.createElement("option");
+      opt.value = z;
+      opt.textContent = z;
+      if (z === window.radarGetZonaActiva()) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener("change", () => window.radarSetZonaActiva(sel.value));
+    bar.appendChild(lbl);
+    bar.appendChild(sel);
+    contenedor.prepend(bar);
+  };
+  document.addEventListener("DOMContentLoaded", () => {
+    const host = document.querySelector("header, main, .filters, #root") || document.body;
+    window.radarMontarSelectorZona(host);
+  });
+})();
+</script>
+
 </body>
 </html>
