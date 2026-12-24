@@ -3332,5 +3332,5 @@ if os.path.isdir(WEB_DIST_EXPO_DIR):
 if os.path.isdir(WEB_DIST_ASSETS_DIR):
     app.mount("/assets", StaticFiles(directory=WEB_DIST_ASSETS_DIR), name="web_assets")
 
-app.mount("/pwa", StaticFiles(directory="mobile_pwa"), name="pwa")
+app.mount("/pwa", StaticFiles(directory="mobile_pwa", html=True), name="pwa")
 
