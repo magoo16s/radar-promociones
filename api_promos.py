@@ -2678,6 +2678,14 @@ JERARQUIA_ZONAS = {
     "tierra del fuego": ['patagonia'],
 }
 
+# Macro-regiones: expandir a provincias/localidades hijas
+def _expandir_zona_consulta(zona_q: str) -> set:
+    z = zona_q.strip().lower()
+    permitidas = {z}
+    for p in JERARQUIA_ZONAS.get(z, []):
+        permitidas.add(p.lower())
+    return permitidas
+
 def coincide_zona_jerarquica(zona_filtro: str, zona_item: str) -> bool:
     zf = (zona_filtro or "").strip().lower()
     if not zf or zf in ("todas las zonas", "todo el país", "todo el pais", "todos"):
@@ -2687,8 +2695,8 @@ def coincide_zona_jerarquica(zona_filtro: str, zona_item: str) -> bool:
         return True
     if zf in zi or zi in zf:
         return True
-    padres = JERARQUIA_ZONAS.get(zf, [])
-    return any(pad in zi for pad in padres)
+    expandidas = _expandir_zona_consulta(zf)
+    return any(ex in zi or zi in ex for ex in expandidas)
 
 @app.get("/promos")
 def listar_promociones(
