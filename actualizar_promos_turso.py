@@ -2287,6 +2287,20 @@ def _consultar_playdigital_api(
             rows = [str(item.get("text")).strip() for item in c.get("content", {}).get("row", []) if item.get("text")]
             if len(rows) >= 2:
                 comercio, beneficio = rows[0], rows[1]
+                extra_txt = f"{c.get('title') or ''} {c.get('search_tags') or ''}".lower()
+                for loc_kw, loc_label in [
+                    ("pinamar", "Pinamar"),
+                    ("carilo", "Cariló"),
+                    ("mar del plata", "Mar del Plata"),
+                    ("villa gesell", "Villa Gesell"),
+                    ("gesell", "Villa Gesell"),
+                    ("miramar", "Miramar"),
+                    ("necochea", "Necochea"),
+                    ("costa esmeralda", "Costa Esmeralda"),
+                ]:
+                    if loc_kw in extra_txt and loc_kw not in comercio.lower():
+                        comercio = f"{comercio} ({loc_label})"
+                        break
                 tope = next(
                     (
                         r_txt
