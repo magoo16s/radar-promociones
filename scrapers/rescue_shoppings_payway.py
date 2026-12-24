@@ -26,6 +26,25 @@ PROMO_KEYS = list(BANCOS_KEYS.keys()) + [
     "cuotas sin interes", "cuotas sin interés", "% off", "off ", "beneficios", "descuentos"
 ]
 
+RUIDO_SUCURSAL_CAJERO = (
+    "cajero", "cajeros", "cajero automatico", "cajeros automaticos",
+    "red banelco", "red link", "bancos / cajeros", "planta baja",
+    "sucursal", "tel:", "telefono", "website", "horario de atencion",
+    "atencion al cliente",
+)
+SENALES_PROMO = (
+    "%", "off", "cuotas", "sin interes", "reintegro", "ahorro",
+    "2x1", "3x2", "tope", "devolucion", "beneficio", "descuento",
+)
+
+def _es_ruido_sucursal_o_cajero(texto: str) -> bool:
+    low = " ".join((texto or "").lower().split())
+    if not low:
+        return True
+    tiene_ruido = any(k in low for k in RUIDO_SUCURSAL_CAJERO)
+    tiene_promo = any(k in low for k in SENALES_PROMO)
+    return tiene_ruido and not tiene_promo
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -62,7 +81,8 @@ def probar_target(t: dict) -> dict | None:
                     if 15 <= len(txt) <= 280:
                         low = txt.lower()
                         if any(k in low for k in PROMO_KEYS):
-                            candidatos.append(txt)
+                            if not _es_ruido_sucursal_o_cajero(txt):
+                                candidatos.append(txt)
                             for bk, bname in BANCOS_KEYS.items():
                                 if bk in low:
                                     bancos.add(bname)
