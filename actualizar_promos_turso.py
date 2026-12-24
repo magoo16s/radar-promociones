@@ -1621,6 +1621,7 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         "fuente": fuente,
         "fecha_fin": fecha_fin,
         "url_fuente": url_fuente,
+        "zona_geografica": str(pm.get("zona_geografica") or "").strip() or "Todo el país",
         "clave_externa": clave_externa,
         "url_fuente_es_generica": url_fuente_es_generica,
         "url_comercio_oficial": url_comercio_oficial,
@@ -3382,6 +3383,46 @@ def _consultar_modo_api(limit_total: int = 50) -> Tuple[bool, str, str]:
         return False, f"API MODO error ({type(exc).__name__})", ""
 
 
+_LOCALIDADES_COSTA_BNA = (
+    ("mar del plata", "Mar del Plata"),
+    ("mardelplata", "Mar del Plata"),
+    ("miramar", "Miramar"),
+    ("pinamar", "Pinamar"),
+    ("carilo", "Cariló"),
+    ("villa gesell", "Villa Gesell"),
+    ("mar de ajo", "Mar de Ajó"),
+    ("san bernardo", "San Bernardo"),
+    ("santa teresita", "Santa Teresita"),
+    ("san clemente", "San Clemente"),
+    ("necochea", "Necochea"),
+    ("monte hermoso", "Monte Hermoso"),
+    ("partido de la costa", "Partido de la Costa"),
+)
+
+def _detectar_zona_costa_bna(titulo: str, slug: str, descripcion: str = "") -> str:
+    texto = normalizar_clave(f"{titulo} {slug} {descripcion}")
+    if not texto:
+        return ""
+    for kw, label in _LOCALIDADES_COSTA_BNA:
+        if kw in texto:
+            return f"Costa Atlántica · {label}"
+    if "costa atlantica" in texto:
+        return "Costa Atlántica"
+    return ""
+
+def _construir_nombre_bna(titulo: str, slug: str, url_slug: str) -> str:
+    tit = " ".join(str(titulo or "").split()).strip()
+    sl = " ".join(str(slug or "").replace("-", " ").split()).strip()
+    u_sl = " ".join(str(url_slug or "").replace("-", " ").split()).strip()
+    tit_norm = normalizar_clave(tit)
+    if not tit or tit_norm in {"todos los dias", "lunes a domingos"}:
+        return sl or u_sl
+    if re.search(r"\s-\s*[A-Z]{2}$", tit) and u_sl and normalizar_clave(u_sl) not in tit_norm:
+        ciudad = re.sub(r"\s*-\s*[A-Z]{2}$", "", tit).strip()
+        evento = u_sl.title() if u_sl.islower() else u_sl
+        return f"{evento} ({ciudad})"
+    return tit
+
 def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
     api_url = "https://backend.activx.production.digiventures.la/api/promotions/"
     headers = {
@@ -3403,8 +3444,23 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
         for it in items:
             inc = it.get("incentive") or {}
             disc = inc.get("discount") or {}
+            if it.get("disabled") is True:
+                continue
+            ctas = it.get("ctas") or []
+            if any("agotad" in str(c.get("label") or "").lower() for c in ctas if isinstance(c, dict)):
+                continue
+            hasta = (it.get("endDate") or "")[:10]
+            hoy_iso_bna = datetime.now(TZ_AR).strftime("%Y-%m-%d")
+            if validar_fecha_iso_estricta(hasta) and hasta < hoy_iso_bna:
+                continue
             pct = disc.get("value") or 0
-            if not pct or pct <= 0:
+            inst_vals = [
+                int(v)
+                for v in ((inc.get("installment") or {}).get("value") or [])
+                if isinstance(v, (int, float)) and v > 0
+            ]
+            cuotas = max(inst_vals) if inst_vals else 0
+            if (not pct or pct <= 0) and cuotas <= 0:
                 continue
             titulo = (it.get("promotionTitle") or "").strip()
             slug = (it.get("name") or "").replace("-", " ").strip()
@@ -3415,7 +3471,16 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
             dias = "Todos los días" if len(raw_days) == 7 else ", ".join(dias_map.get(d, d) for d in raw_days)
             hasta = (it.get("endDate") or "")[:10]
             nombre = titulo or slug
-            lineas.append(f"- {nombre} [{cats}]: {pct}% de descuento{tope_txt} | {dias} | hasta {hasta} | Banco Nación")
+            zona_bna = _detectar_zona_costa_bna(titulo, slug, str(it.get("description") or ""))
+            zona_txt = f" | zona:{zona_bna}" if zona_bna else ""
+            nombre = _construir_nombre_bna(titulo, slug, str(it.get("url") or "").strip())
+            if pct > 0 and cuotas > 0:
+                ben_txt = f"{pct}% de descuento y hasta {cuotas} cuotas sin interés"
+            elif pct > 0:
+                ben_txt = f"{pct}% de descuento"
+            else:
+                ben_txt = f"Hasta {cuotas} cuotas sin interés"
+            lineas.append(f"- {nombre} [{cats}]: {ben_txt}{tope_txt} | {dias} | hasta {hasta}{zona_txt} | Banco Nación")
             if len(lineas) >= limit_total:
                 break
         texto = "\n".join(lineas)[:15000]
@@ -4666,16 +4731,20 @@ def _parsear_bna_directo(
         beneficio = partes[0] if partes else ""
 
         m_pct = re.search(r"(\d{1,2})\s*%", beneficio)
-        if not m_pct:
-            continue
-        pct = int(m_pct.group(1))
-        if pct <= 0 or pct > 80:
+        pct = int(m_pct.group(1)) if m_pct else 0
+        m_cuotas_benef = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
+        cuotas_benef = int(m_cuotas_benef.group(1)) if m_cuotas_benef else 0
+        if (pct <= 0 and cuotas_benef <= 0) or pct > 80:
             continue
 
         tope = 0
         dias_raw = ""
         fecha_fin = ""
+        zona_geografica = "Todo el país"
         for pt in partes[1:]:
+            if pt.lower().startswith("zona:"):
+                zona_geografica = pt.split(":", 1)[1].strip() or "Todo el país"
+                continue
             m_tope = re.search(r"Tope\s*\$\s*([\d.]+)", pt, flags=re.I)
             fecha_pt = extraer_fecha_fin_desde_texto(pt)
             if m_tope:
@@ -4693,11 +4762,9 @@ def _parsear_bna_directo(
         if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
             continue
 
-        m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
-        cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
-
+        cuotas = cuotas_benef
         comercio_limpio = limpiar_comercio(comercio_raw)
-        clave = (comercio_limpio.lower(), pct, tope)
+        clave = (comercio_limpio.lower(), pct, cuotas, tope)
         if clave in vistos:
             continue
         vistos.add(clave)
@@ -4707,6 +4774,7 @@ def _parsear_bna_directo(
             "tipo_entidad": tipo_entidad,
             "segmento": "Cartera General",
             "rubro": _inferir_rubro_modo(f"{comercio_limpio} {cats_raw}"),
+            "zona_geografica": zona_geografica,
             "comercio": comercio_limpio,
             "dias_semana": normalizar_dias(dias_raw),
             "porcentaje": pct,
@@ -6845,6 +6913,12 @@ def ejecutar_actualizacion_turso(
                         END,
                         dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
                         rubro = CASE WHEN COALESCE(NULLIF(TRIM(rubro), ''), 'Otros') = 'Otros' AND ? != 'Otros' THEN ? ELSE rubro END,
+                        zona_geografica = CASE
+                            WHEN COALESCE(NULLIF(TRIM(zona_geografica), ''), 'Todo el país') = 'Todo el país'
+                                 AND ? != 'Todo el país'
+                            THEN ?
+                            ELSE zona_geografica
+                        END,
                         vigencia_detalle = ?,
                         fecha_fin = ?,
                         ultima_actualizacion = ?,
@@ -6885,6 +6959,8 @@ def ejecutar_actualizacion_turso(
                         pm["dias_semana"],
                         rubro_final_update,
                         rubro_final_update,
+                        pm["zona_geografica"],
+                        pm["zona_geografica"],
                         vigencia_detalle_update,
                         fecha_fin_update,
                         hoy_iso,
@@ -6969,7 +7045,7 @@ def ejecutar_actualizacion_turso(
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, 1,
-                        ?, ?, 'Todo el país', ?,
+                        ?, ?, ?, ?,
                         ?, 'Presencial y tienda online oficial', ?, ?,
                         'En resumen o en cuenta según condiciones', ?, ?, ?, 0,
                         ?, ?, ?,
@@ -6992,6 +7068,7 @@ def ejecutar_actualizacion_turso(
                         pm["fuente"],
                         hoy_iso,
                         ahora_str,
+                        pm["zona_geografica"],
                         estado_acum,
                         detalle_acum,
                         rail_pago,
