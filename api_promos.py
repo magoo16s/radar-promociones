@@ -2659,7 +2659,7 @@ JERARQUIA_ZONAS = {
     "gba": ["caba y gba", "amba", "prov. de bs. as."],
     "noa": ['salta', 'tucumán', 'tucuman', 'jujuy', 'catamarca', 'la rioja', 'santiago del estero'],
     "nea": ['misiones', 'corrientes', 'chaco', 'formosa'],
-    "litoral": ['santa fe', 'entre ríos', 'entre rios', 'corrientes', 'misiones', 'chaco', 'formosa'],
+    "litoral": ['santa fe', 'rosario', 'entre ríos', 'entre rios', 'corrientes', 'misiones', 'chaco', 'formosa'],
     "cuyo": ['mendoza', 'san juan', 'san luis'],
     "patagonia": ['río negro', 'rio negro', 'neuquén', 'neuquen', 'chubut', 'santa cruz', 'tierra del fuego', 'bariloche'],
     "salta": ['noa'],
