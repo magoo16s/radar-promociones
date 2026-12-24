@@ -11,7 +11,7 @@ BANCOS_VALIDOS = {
     "Banco Galicia",
     "Banco Galicia (Éminent)",
     "Banco Macro",
-    "Santander",
+    "Banco Santander",
     "BBVA",
     "Banco Nación",
     "ICBC",

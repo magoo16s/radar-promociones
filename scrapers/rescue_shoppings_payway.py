@@ -11,7 +11,7 @@ BANCOS_KEYS = {
     "eminent": "Banco Galicia (Éminent)",
     "éminent": "Banco Galicia (Éminent)",
     "macro": "Banco Macro",
-    "santander": "Santander",
+    "santander": "Banco Santander",
     "bbva": "BBVA",
     "nacion": "Banco Nación",
     "nación": "Banco Nación",
