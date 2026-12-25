@@ -214,7 +214,7 @@ for r in rows:
     firmas_vistas.add(firma_lote)
 
     segmento = seg_inferido if (seg_inferido != "General" and (not seg_raw or norm_txt(seg_raw) == "general")) else (seg_raw or seg_inferido)
-    tipo_entidad = "Billetera / QR" if entidad in BILLETERAS else "Banco"
+    tipo_entidad = "Billetera" if entidad in BILLETERAS else "Banco"
     clave = f"payway:{id_ext}"
     claves_validas.add(clave)
     medio_pago = f"Tarjeta ({canal})" if tipo_entidad == "Banco" else canal

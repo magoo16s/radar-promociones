@@ -1465,13 +1465,53 @@ def consultar_promos_para_asistente(
                         firmas_n2.add(firma_pw)
                         nivel2.append((4, pw))
 
+        cross_bank_fallback = False
+        if not nivel2 and bancos_norm and (rubros_expandidos or tokens_comercio_q):
+            for it in todas_vigentes:
+                if normalizar_texto(it.get("entidad", "")) in bancos_resueltos:
+                    continue
+                if dia_explicito and not it.get("aplica_dia_referencia"):
+                    continue
+                rub_it = normalizar_texto(it.get("rubro", ""))
+                com_it = normalizar_texto(it.get("comercio", ""))
+                ok_rub = bool(rubros_expandidos) and rub_it in rubros_expandidos
+                ok_com = bool(tokens_comercio_q) and _evaluar_match_comercio(
+                    tokens_comercio_q, query_compact, com_it
+                )[0]
+                if not (ok_rub or ok_com):
+                    continue
+                if zona_detectada and not coincide_zona_jerarquica(
+                    zona_detectada,
+                    str(it.get("zona_geografica") or "Todo el país"),
+                    com_it,
+                ):
+                    continue
+                firma_cb = (
+                    normalizar_texto(it.get("entidad", "")),
+                    com_it,
+                    int(round(float(it.get("porcentaje") or 0))),
+                    int(it.get("cuotas_sin_interes") or 0),
+                )
+                if firma_cb not in firmas_n2:
+                    firmas_n2.add(firma_cb)
+                    nivel2.append((2, it))
+            if nivel2:
+                cross_bank_fallback = True
+                max_items = min(max_items, 3)
+
         if nivel2:
             nivel_match = 2
             seleccion = nivel2
-            fallback_nota = (
-                "No encontramos una promoción exacta para tu búsqueda, "
-                "pero sí estas opciones vigentes en rubros o comercios cercanos."
-            )
+            if cross_bank_fallback:
+                fallback_nota = (
+                    f"No encontramos promociones vigentes de {', '.join(bancos_limpios)} para tu búsqueda, "
+                    "pero sí estas opciones activas con otras entidades."
+                )
+            else:
+                fallback_nota = (
+                    "No encontramos una promoción exacta para tu búsqueda, "
+                    "pero sí estas opciones vigentes en rubros o comercios cercanos."
+                )
         else:
             # --- NIVEL 3: Top 3 alternativas del día / bancos del usuario ---
             nivel_match = 3
