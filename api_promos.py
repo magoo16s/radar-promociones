@@ -891,6 +891,149 @@ def _fuzzy_similar(a: str, b: str, threshold: float = 0.78) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= threshold
 
 
+_ENTIDAD_ALIASES = {
+    "macro": "banco macro",
+    "galicia": "banco galicia",
+    "santander": "banco santander",
+    "santander rio": "banco santander",
+    "banco santander rio": "banco santander",
+    "frances": "bbva",
+    "banco frances": "bbva",
+    "bbva frances": "bbva",
+    "provincia": "banco provincia",
+    "bapro": "banco provincia",
+    "ciudad": "banco ciudad",
+    "nacion": "banco nacion",
+    "bna": "banco nacion",
+    "supervielle": "banco supervielle",
+    "patagonia": "banco patagonia",
+    "hipotecario": "banco hipotecario",
+    "credicoop": "banco credicoop",
+    "comafi": "banco comafi",
+    "mercadopago": "mercado pago",
+    "mp": "mercado pago",
+    "naranja": "naranja x",
+    "personalpay": "personal pay",
+    "cuentadni": "cuenta dni",
+}
+_TOKENS_ENTIDAD_GENERICOS = {"banco", "cuenta", "mercado", "personal"}
+
+
+def _entidad_coincide_fuzzy(
+    consulta_norm: str,
+    entidad_norm: str,
+    threshold: float = 0.82,
+) -> bool:
+    q = normalizar_texto(consulta_norm)
+    e = normalizar_texto(entidad_norm)
+    if not q or not e:
+        return False
+    q_compact = re.sub(r"\s+", "", q)
+    e_compact = re.sub(r"\s+", "", e)
+    if _fuzzy_similar(q, e, threshold=threshold) or _fuzzy_similar(q_compact, e_compact, threshold=threshold):
+        return True
+    e_sin_banco = re.sub(r"^banco\s+", "", e).strip()
+    if e_sin_banco and _fuzzy_similar(q_compact, re.sub(r"\s+", "", e_sin_banco), threshold=threshold):
+        return True
+    q_tokens = [
+        t for t in re.findall(r"[a-z0-9]+", q)
+        if len(t) >= 5 and t not in _TOKENS_ENTIDAD_GENERICOS
+    ]
+    e_tokens = [
+        t for t in re.findall(r"[a-z0-9]+", e)
+        if len(t) >= 5 and t not in _TOKENS_ENTIDAD_GENERICOS
+    ]
+    for qt in q_tokens:
+        for et in e_tokens:
+            if _fuzzy_similar(qt, et, threshold=threshold):
+                return True
+    return False
+
+
+def _resolver_entidades_filtro(
+    bancos_norm: set,
+    entidades_disponibles: set,
+    threshold: float = 0.82,
+) -> set:
+    """
+    Resuelve entidades consultadas contra las disponibles:
+    1) Match exacto o por alias.
+    2) Si no hubo match, fallback con _fuzzy_similar (threshold=0.82, >= 5 chars).
+    """
+    if not bancos_norm:
+        return set()
+    resueltas = set()
+    for b_n in bancos_norm:
+        if not b_n:
+            continue
+        if b_n in entidades_disponibles:
+            resueltas.add(b_n)
+            continue
+        alias_target = _ENTIDAD_ALIASES.get(b_n)
+        if alias_target and alias_target in entidades_disponibles:
+            resueltas.add(alias_target)
+            continue
+        if b_n not in _TOKENS_ENTIDAD_GENERICOS:
+            por_palabra = {
+                ent for ent in entidades_disponibles
+                if re.search(rf"\b{re.escape(b_n)}\b", ent)
+            }
+            if por_palabra:
+                resueltas.update(por_palabra)
+                continue
+        for ent in entidades_disponibles:
+            if _entidad_coincide_fuzzy(b_n, ent, threshold=threshold):
+                resueltas.add(ent)
+    return resueltas
+
+
+def _coincide_rubro_fuzzy(
+    consulta_norm: str,
+    rubro_norm: str,
+    threshold: float = 0.80,
+) -> bool:
+    q = normalizar_texto(consulta_norm)
+    r = normalizar_texto(rubro_norm)
+    if not q or not r:
+        return False
+    q_compact = re.sub(r"\s+", "", q)
+    r_compact = re.sub(r"\s+", "", r)
+    if _fuzzy_similar(q, r, threshold=threshold) or _fuzzy_similar(q_compact, r_compact, threshold=threshold):
+        return True
+    q_tokens = [t for t in re.findall(r"[a-z0-9]+", q) if len(t) >= 5]
+    r_tokens = [t for t in re.findall(r"[a-z0-9]+", r) if len(t) >= 5]
+    for qt in q_tokens:
+        if _fuzzy_similar(qt, r_compact, threshold=threshold):
+            return True
+        for rt in r_tokens:
+            if _fuzzy_similar(qt, rt, threshold=threshold):
+                return True
+    return False
+
+
+def _resolver_rubros_filtro(
+    rubro_consulta: str,
+    rubros_disponibles: set,
+    threshold: float = 0.80,
+) -> set:
+    """
+    Resuelve un rubro consultado: coincidencia directa -> expandida/sinónimo -> fallback fuzzy.
+    """
+    rn = normalizar_texto(rubro_consulta)
+    if not rn or rn == "todos":
+        return set()
+    if rn in rubros_disponibles:
+        return {rn}
+    expandidos = {r for r in RUBROS_CERCANOS.get(rn, ()) if r in rubros_disponibles}
+    if expandidos:
+        return expandidos
+    for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
+        rubro_key = normalizar_texto(rubro_nombre)
+        if rn in sin_set and rubro_key in rubros_disponibles:
+            return {rubro_key}
+    return {r for r in rubros_disponibles if _coincide_rubro_fuzzy(rn, r, threshold=threshold)}
+
+
 def _evaluar_match_comercio(
     tokens_comercio_q: Sequence[str],
     query_compact: str,
@@ -1030,6 +1173,14 @@ def consultar_promos_para_asistente(
     bancos_norm = {normalizar_texto(b) for b in bancos_limpios}
 
     rows = get_promos_vigentes()
+    entidades_disponibles_norm = {
+        normalizar_texto(r.get("entidad", "")) for r in rows if r.get("entidad")
+    }
+    bancos_resueltos = (
+        _resolver_entidades_filtro(bancos_norm, entidades_disponibles_norm, threshold=0.82)
+        if bancos_norm
+        else set()
+    )
 
     hoy_iso_art = ahora_art().strftime("%Y-%m-%d")
     dia_ref_norm = normalizar_texto(dia_referencia)
@@ -1068,7 +1219,7 @@ def consultar_promos_para_asistente(
             )
         )
         todas_vigentes.append(item)
-        if not bancos_norm or normalizar_texto(item.get("entidad", "")) in bancos_norm:
+        if not bancos_norm or normalizar_texto(item.get("entidad", "")) in bancos_resueltos:
             filtradas.append(item)
 
     tokens = [
@@ -1077,17 +1228,46 @@ def consultar_promos_para_asistente(
     ]
     tokens_set = set(tokens)
     zona_detectada = _detectar_zona_consulta_asistente(pregunta_norm)
+    zona_detectada_norm = _norm_zona(zona_detectada)
     zona_tokens = set(re.findall(r"[a-z0-9]+", normalizar_texto(zona_detectada)))
+    tokens_zona_fuzzy = set()
+    if zona_detectada_norm:
+        zona_compact = re.sub(r"\s+", "", zona_detectada_norm)
+        for t in tokens:
+            if len(t) < 5 or t in zona_tokens or t in _TOKENS_ZONA_GENERICOS:
+                continue
+            if _fuzzy_similar(t, zona_compact) or any(
+                _fuzzy_similar(t, zt) for zt in zona_tokens if len(zt) >= 5 and zt not in _TOKENS_ZONA_GENERICOS
+            ):
+                tokens_zona_fuzzy.add(t)
+
+    entidades_catalogo_norm = set(URLS_OFICIALES_ENTIDAD.keys()) | {
+        normalizar_texto(it.get("entidad", "")) for it in filtradas if it.get("entidad")
+    }
     tokens_entidades_set = set()
-    for ent_key in URLS_OFICIALES_ENTIDAD:
+    for ent_key in entidades_catalogo_norm:
         tokens_entidades_set.update(re.findall(r"[a-z0-9]+", ent_key))
+    tokens_entidades_set.update(_ENTIDAD_ALIASES.keys())
+
+    comercios_tokens_exactos = set()
     for it in filtradas:
-        tokens_entidades_set.update(re.findall(r"[a-z0-9]+", normalizar_texto(it.get("entidad", ""))))
-    tokens_comercio_q = [
-        t for t in tokens
-        if t not in _TOKENS_GENERICOS_RUBRO and t not in tokens_entidades_set and t not in zona_tokens
-    ]
-    query_compact = "".join(tokens_comercio_q)
+        comercios_tokens_exactos.update(re.findall(r"[a-z0-9]+", normalizar_texto(it.get("comercio", ""))))
+
+    tokens_entidad_fuzzy = set()
+    for t in tokens:
+        if (
+            len(t) < 5
+            or t in tokens_entidades_set
+            or t in _TOKENS_ENTIDAD_GENERICOS
+            or t in _TOKENS_GENERICOS_RUBRO
+            or t in zona_tokens
+            or t in tokens_zona_fuzzy
+            or t in comercios_tokens_exactos
+        ):
+            continue
+        if any(_entidad_coincide_fuzzy(t, ent_k, threshold=0.82) for ent_k in entidades_catalogo_norm):
+            tokens_entidad_fuzzy.add(t)
+
     rubros_objetivo = set()
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
         if any(
@@ -1098,7 +1278,39 @@ def consultar_promos_para_asistente(
         ):
             rubros_objetivo.add(normalizar_texto(rubro_nombre))
 
-    zona_detectada_norm = _norm_zona(zona_detectada)
+    rubros_disponibles_norm = {normalizar_texto(r) for r in SINONIMOS_RUBRO} | {
+        normalizar_texto(it.get("rubro", "")) for it in filtradas if it.get("rubro")
+    }
+    rubros_objetivo_fuzzy = set()
+    tokens_rubro_fuzzy = set()
+    if not rubros_objetivo:
+        for t in tokens:
+            if (
+                len(t) < 5
+                or t in _TOKENS_GENERICOS_RUBRO
+                or t in tokens_entidades_set
+                or t in tokens_entidad_fuzzy
+                or t in zona_tokens
+                or t in tokens_zona_fuzzy
+                or t in comercios_tokens_exactos
+            ):
+                continue
+            coincidencias_r = [r for r in rubros_disponibles_norm if _coincide_rubro_fuzzy(t, r, threshold=0.80)]
+            if coincidencias_r:
+                rubros_objetivo_fuzzy.update(coincidencias_r)
+                tokens_rubro_fuzzy.add(t)
+
+    tokens_comercio_q = [
+        t for t in tokens
+        if t not in _TOKENS_GENERICOS_RUBRO
+        and t not in tokens_entidades_set
+        and t not in tokens_entidad_fuzzy
+        and t not in zona_tokens
+        and t not in tokens_zona_fuzzy
+        and t not in tokens_rubro_fuzzy
+    ]
+    query_compact = "".join(tokens_comercio_q)
+
     puntuadas = []
     for item in filtradas:
         score = 0
@@ -1123,13 +1335,20 @@ def consultar_promos_para_asistente(
         score += bonus_comercio
         match_zona = False
         match_zona_explicita = False
+        match_zona_fuzzy = False
         if zona_detectada:
             haystack_zona = _norm_zona(f"{zona_n} {comercio_n} {extras_n}")
-            match_zona = coincide_zona_jerarquica(
-                zona_detectada,
-                str(item.get("zona_geografica") or "Todo el país"),
+            zi_item = _norm_zona(str(item.get("zona_geografica") or "Todo el país"))
+            match_zona_exacta = _coincide_zona_exacta_jerarquica(
+                zona_detectada_norm,
+                zi_item,
                 f"{comercio_n} {extras_n}",
             ) or (bool(zona_detectada_norm) and zona_detectada_norm in haystack_zona)
+            if match_zona_exacta:
+                match_zona = True
+            elif _coincide_zona_fuzzy(zona_detectada_norm, zi_item, f"{comercio_n} {extras_n}"):
+                match_zona = True
+                match_zona_fuzzy = True
             match_zona_explicita = bool(zona_detectada_norm) and (
                 zona_detectada_norm in haystack_zona
                 or (
@@ -1140,10 +1359,14 @@ def consultar_promos_para_asistente(
 
         if rubro_n in rubros_objetivo:
             score += 4
+        elif rubro_n in rubros_objetivo_fuzzy:
+            score += 2
         if match_zona_explicita:
             score += 6
-        elif match_zona and zona_n and "todo el pais" not in zona_n:
+        elif match_zona and not match_zona_fuzzy and zona_n and "todo el pais" not in zona_n:
             score += 3
+        elif match_zona_fuzzy:
+            score += 2
         for tok in tokens:
             if tok in _TOKENS_GENERICOS_RUBRO:
                 if _token_coincide_texto(tok, rubro_n):
@@ -1157,12 +1380,23 @@ def consultar_promos_para_asistente(
                 score += 3
             elif _token_coincide_texto(tok, extras_n):
                 score += 2
+            elif tok in tokens_entidad_fuzzy and _entidad_coincide_fuzzy(tok, entidad_n, threshold=0.82):
+                score += 2
+            elif (
+                tok in tokens_rubro_fuzzy
+                and rubro_n not in rubros_objetivo
+                and rubro_n not in rubros_objetivo_fuzzy
+                and _coincide_rubro_fuzzy(tok, rubro_n, threshold=0.80)
+            ):
+                score += 2
         puntuadas.append((score, item, match_comercio, match_zona))
 
     dia_explicito = bool(dia_pregunta) or bool(
         dia and normalizar_texto(dia) not in {"todos", "todos los dias"}
     )
-    tiene_criterio_busqueda = bool(tokens_comercio_q or rubros_objetivo or zona_detectada or tokens)
+    tiene_criterio_busqueda = bool(
+        tokens_comercio_q or rubros_objetivo or rubros_objetivo_fuzzy or zona_detectada or tokens
+    )
 
     # --- NIVEL 1: Match exacto (comercio / entidad / rubro / zona / día) ---
     nivel_match = 1
@@ -1186,7 +1420,7 @@ def consultar_promos_para_asistente(
     else:
         # --- NIVEL 2: Cercano / Sinónimos (rubros cercanos + promos_payway vigentes + relajar día) ---
         rubros_expandidos = set()
-        for r_obj in rubros_objetivo:
+        for r_obj in (rubros_objetivo or rubros_objetivo_fuzzy):
             rubros_expandidos.update(RUBROS_CERCANOS.get(r_obj, (r_obj,)))
 
         nivel2 = []
@@ -1194,8 +1428,17 @@ def consultar_promos_para_asistente(
         for sc, it, m_com, m_zona in puntuadas:
             rub_it = normalizar_texto(it.get("rubro", ""))
             en_rubro_cercano = bool(rubros_expandidos) and rub_it in rubros_expandidos
-            if en_rubro_cercano or m_com or (zona_detectada and m_zona and sc > 0) or (not tokens_comercio_q and sc > 0):
-                bonus = 3 if en_rubro_cercano else 0
+            en_rubro_fuzzy = (
+                not en_rubro_cercano
+                and bool(rub_it)
+                and any(
+                    _coincide_rubro_fuzzy(tok, rub_it, threshold=0.80)
+                    for tok in tokens
+                    if len(tok) >= 5 and tok not in tokens_entidades_set and tok not in tokens_entidad_fuzzy
+                )
+            )
+            if en_rubro_cercano or en_rubro_fuzzy or m_com or (zona_detectada and m_zona and sc > 0) or (not tokens_comercio_q and sc > 0):
+                bonus = 3 if en_rubro_cercano else (1 if en_rubro_fuzzy else 0)
                 nivel2.append((sc + bonus, it))
                 firmas_n2.add((
                     normalizar_texto(it.get("entidad", "")),
@@ -1206,7 +1449,7 @@ def consultar_promos_para_asistente(
 
         if tokens_comercio_q or "indumentaria y shoppings" in rubros_expandidos:
             for pw in _cargar_promos_payway_fallback(monto_efectivo=monto_efectivo):
-                if bancos_norm and normalizar_texto(pw["entidad"]) not in bancos_norm:
+                if bancos_norm and normalizar_texto(pw["entidad"]) not in bancos_resueltos:
                     continue
                 pw_com = normalizar_texto(pw["comercio"])
                 pw_rub = normalizar_texto(pw["rubro"])
@@ -1280,16 +1523,7 @@ def consultar_promos_para_asistente(
     if monto_efectivo is not None and monto_efectivo > 0:
         puntuadas_dia = [(sc, it) for sc, it, _, _ in puntuadas if it.get("aplica_dia_referencia")]
 
-        tokens_entidades = set()
-        for ent_key in URLS_OFICIALES_ENTIDAD:
-            tokens_entidades.update(re.findall(r"[a-z0-9]+", ent_key))
-        for it in filtradas:
-            tokens_entidades.update(re.findall(r"[a-z0-9]+", normalizar_texto(it.get("entidad", ""))))
-
-        tokens_comercio = [
-            t for t in tokens
-            if t not in _TOKENS_GENERICOS_RUBRO and t not in tokens_entidades
-        ]
+        tokens_comercio = list(tokens_comercio_q)
 
         con_comercio_dia = []
         if tokens_comercio:
@@ -1299,12 +1533,13 @@ def consultar_promos_para_asistente(
                 if _evaluar_match_comercio(tokens_comercio, q_comp_div, com_n)[0]:
                     con_comercio_dia.append(it)
 
+        rubros_div = rubros_objetivo or rubros_objetivo_fuzzy
         if con_comercio_dia:
             promos_para_division = con_comercio_dia
-        elif rubros_objetivo:
+        elif rubros_div:
             por_rubro_dia = [
                 it for _, it in puntuadas_dia
-                if normalizar_texto(it.get("rubro", "")) in rubros_objetivo
+                if normalizar_texto(it.get("rubro", "")) in rubros_div
             ]
             promos_para_division = por_rubro_dia if por_rubro_dia else [it for _, it in puntuadas_dia]
         else:
@@ -2353,7 +2588,7 @@ def registrar_metrica_uso(evento: str, detalle: str = "") -> dict:
 
 
 def _detectar_zona_consulta_asistente(pregunta_norm: str) -> str:
-    """Detecta una zona o localidad conocida mencionada en la pregunta del usuario."""
+    """Detecta una zona o localidad conocida mencionada en la pregunta del usuario (exacta o fuzzy)."""
     p = _norm_zona(pregunta_norm)
     if not p:
         return ""
@@ -2380,7 +2615,66 @@ def _detectar_zona_consulta_asistente(pregunta_norm: str) -> str:
         zn = _norm_zona(z_key)
         if zn and re.search(rf"\b{re.escape(zn)}\b", p):
             return z_key.title()
-    return ""
+
+    # Fallback fuzzy contra nombres normalizados de zonas/localidades (tokens >= 5 chars)
+    palabras = re.findall(r"[a-z0-9]+", p)
+    candidatos_tokens = [
+        t for t in palabras
+        if len(t) >= 5
+        and t not in STOPWORDS_ES
+        and t not in DIAS_MAP
+        and t not in _TOKENS_GENERICOS_RUBRO
+        and t not in _TOKENS_ZONA_GENERICOS
+    ]
+    if not palabras:
+        return ""
+
+    candidatos_zonas = [
+        (loc, etiquetas_costa.get(loc, loc.title()))
+        for loc in COSTA_ATLANTICA_LOCALIDADES
+    ]
+    for z_key in JERARQUIA_ZONAS.keys():
+        zn = _norm_zona(z_key)
+        if zn:
+            candidatos_zonas.append((zn, z_key.title()))
+    candidatos_zonas.extend([
+        ("cordoba", "Córdoba"),
+        ("santa fe", "Santa Fe"),
+        ("buenos aires", "Buenos Aires"),
+    ])
+
+    mejor_etiqueta = ""
+    mejor_ratio = 0.0
+    for zn, etiqueta in candidatos_zonas:
+        zn_words = re.findall(r"[a-z0-9]+", zn)
+        if not zn_words:
+            continue
+        if len(zn_words) == 1:
+            if len(zn) < 5 or zn in _TOKENS_ZONA_GENERICOS:
+                continue
+            for tok in candidatos_tokens:
+                if _fuzzy_similar(tok, zn):
+                    ratio = difflib.SequenceMatcher(None, tok, zn).ratio()
+                    if ratio > mejor_ratio:
+                        mejor_ratio = ratio
+                        mejor_etiqueta = etiqueta
+        else:
+            n = len(zn_words)
+            for i in range(0, len(palabras) - n + 1):
+                ventana = " ".join(palabras[i : i + n])
+                if _fuzzy_similar(ventana, zn):
+                    ratio = difflib.SequenceMatcher(None, ventana, zn).ratio()
+                    if ratio > mejor_ratio:
+                        mejor_ratio = ratio
+                        mejor_etiqueta = etiqueta
+            zn_compact = "".join(zn_words)
+            for tok in candidatos_tokens:
+                if _fuzzy_similar(tok, zn_compact):
+                    ratio = difflib.SequenceMatcher(None, tok, zn_compact).ratio()
+                    if ratio > mejor_ratio:
+                        mejor_ratio = ratio
+                        mejor_etiqueta = etiqueta
+    return mejor_etiqueta
 
 
 def _sanitizar_query_busqueda_fallida(query: str, max_chars: int = 200) -> str:
@@ -3155,6 +3449,13 @@ COSTA_ATLANTICA_LOCALIDADES = (
     "santa clara",
 )
 
+_TOKENS_ZONA_GENERICOS = {
+    "villa", "santa", "puerto", "monte", "costa", "partido",
+    "capital", "provincia", "buenos", "aires", "ciudad", "region",
+    "todos", "todas", "norte", "sur", "este", "oeste",
+}
+
+
 def _norm_zona(texto: str) -> str:
     n = unicodedata.normalize("NFD", str(texto or ""))
     return "".join(ch for ch in n if unicodedata.category(ch) != "Mn").lower().strip()
@@ -3167,11 +3468,9 @@ def _expandir_zona_consulta(zona_q: str) -> set:
         return set(COSTA_ATLANTICA_LOCALIDADES)
     return {z}
 
-def coincide_zona_jerarquica(zona_filtro: str, zona_item: str, item_texto: str = "") -> bool:
-    zf = _norm_zona(zona_filtro)
+def _coincide_zona_exacta_jerarquica(zf: str, zi: str, item_texto: str = "") -> bool:
     if not zf or zf in ("todas las zonas", "todo el país", "todo el pais", "todos"):
         return True
-    zi = _norm_zona(zona_item or "todo el país")
     if zf == "costa atlantica":
         haystack = _norm_zona(f"{zi} {item_texto}")
         return any(kw in haystack for kw in COSTA_ATLANTICA_LOCALIDADES)
@@ -3181,6 +3480,54 @@ def coincide_zona_jerarquica(zona_filtro: str, zona_item: str, item_texto: str =
         return True
     expandidas = _expandir_zona_consulta(zf)
     return any(ex in zi or zi in ex for ex in expandidas)
+
+def _coincide_zona_fuzzy(zf: str, zi: str, item_texto: str = "") -> bool:
+    if not zf:
+        return False
+    zona_resuelta = _detectar_zona_consulta_asistente(zf)
+    if zona_resuelta:
+        zr = _norm_zona(zona_resuelta)
+        if zr and zr != zf and _coincide_zona_exacta_jerarquica(zr, zi, item_texto):
+            return True
+
+    if zi and "todo el pais" not in zi:
+        zf_compact = re.sub(r"\s+", "", zf)
+        zi_compact = re.sub(r"\s+", "", zi)
+        if _fuzzy_similar(zf, zi) or _fuzzy_similar(zf_compact, zi_compact):
+            return True
+        zf_tokens = [
+            t for t in re.findall(r"[a-z0-9]+", zf)
+            if len(t) >= 5 and t not in _TOKENS_ZONA_GENERICOS
+        ]
+        zi_tokens = [
+            t for t in re.findall(r"[a-z0-9]+", zi)
+            if len(t) >= 5 and t not in _TOKENS_ZONA_GENERICOS
+        ]
+        for zt in zf_tokens:
+            for itok in zi_tokens:
+                if _fuzzy_similar(zt, itok):
+                    return True
+
+    zf_efectiva = _norm_zona(zona_resuelta) if zona_resuelta else zf
+    if zf_efectiva == "costa atlantica":
+        haystack = _norm_zona(f"{zi} {item_texto}")
+        h_tokens = [
+            t for t in re.findall(r"[a-z0-9]+", haystack)
+            if len(t) >= 5 and t not in _TOKENS_ZONA_GENERICOS
+        ]
+        costa_tokens = [kw for kw in COSTA_ATLANTICA_LOCALIDADES if " " not in kw and len(kw) >= 5]
+        for ht in h_tokens:
+            if any(_fuzzy_similar(ht, kw) for kw in costa_tokens):
+                return True
+
+    return False
+
+def coincide_zona_jerarquica(zona_filtro: str, zona_item: str, item_texto: str = "") -> bool:
+    zf = _norm_zona(zona_filtro)
+    zi = _norm_zona(zona_item or "todo el país")
+    if _coincide_zona_exacta_jerarquica(zf, zi, item_texto):
+        return True
+    return _coincide_zona_fuzzy(zf, zi, item_texto)
 
 @app.get("/promos")
 def listar_promociones(
@@ -3194,7 +3541,20 @@ def listar_promociones(
 ):
     rows = get_promos_vigentes()
 
-    ent_list = [e.strip().lower() for e in entidades.split(",") if e.strip()] if entidades else []
+    ent_norm_set = {normalizar_texto(e) for e in entidades.split(",") if e.strip()} if entidades else set()
+    entidades_disp_norm = {normalizar_texto(r.get("entidad", "")) for r in rows if r.get("entidad")}
+    ent_resueltas = (
+        _resolver_entidades_filtro(ent_norm_set, entidades_disp_norm, threshold=0.82)
+        if ent_norm_set
+        else set()
+    )
+    rubros_disp_norm = {normalizar_texto(r.get("rubro", "")) for r in rows if r.get("rubro")}
+    rubro_activo = bool(rubro and normalizar_texto(rubro) != "todos")
+    rubros_resueltos = (
+        _resolver_rubros_filtro(rubro, rubros_disp_norm, threshold=0.80)
+        if rubro_activo
+        else set()
+    )
     resultados = []
 
     for r in rows:
@@ -3244,9 +3604,9 @@ def listar_promociones(
             continue
         if excluir_pendientes and item["estado_auditoria"] == "Pendiente_verificacion":
             continue
-        if ent_list and item["entidad"].lower() not in ent_list:
+        if ent_norm_set and normalizar_texto(item["entidad"]) not in ent_resueltas:
             continue
-        if rubro and rubro.lower() != "todos" and item["rubro"].lower() != rubro.lower():
+        if rubro_activo and normalizar_texto(item["rubro"]) not in rubros_resueltos:
             continue
         if dia and dia.lower() != "todos los días":
             if not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
