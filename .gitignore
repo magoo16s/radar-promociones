@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 cron_lunes.log
+logs/
 .env
 .venv/
 .agents/
