@@ -1,5 +1,6 @@
 import base64
 import copy
+import difflib
 import json
 import logging
 import os
@@ -881,6 +882,54 @@ def _token_coincide_texto(tok: str, texto_norm: str) -> bool:
     return tok in texto_norm
 
 
+def _fuzzy_similar(a: str, b: str, threshold: float = 0.78) -> bool:
+    if len(a) < 5 or len(b) < 5:
+        return False
+    lo, hi = (len(a), len(b)) if len(a) <= len(b) else (len(b), len(a))
+    if (2.0 * lo) / (lo + hi) < threshold:
+        return False
+    return difflib.SequenceMatcher(None, a, b).ratio() >= threshold
+
+
+def _evaluar_match_comercio(
+    tokens_comercio_q: Sequence[str],
+    query_compact: str,
+    comercio_n: str,
+) -> Tuple[bool, int]:
+    """
+    Evalúa match de comercio tolerando espacios faltantes/sobrantes y errores de tipeo.
+    Devuelve (coincide, bonus_score), dando mayor puntaje a matches exactos que a fuzzy.
+    """
+    if not tokens_comercio_q or not comercio_n:
+        return False, 0
+
+    comercio_compact = re.sub(r"\s+", "", comercio_n)
+    exact_token = any(_token_coincide_texto(tok, comercio_n) for tok in tokens_comercio_q)
+    exact_tok_compact = any(len(tok) >= 5 and tok in comercio_compact for tok in tokens_comercio_q)
+    exact_query_compact = len(query_compact) >= 5 and query_compact in comercio_compact
+
+    if exact_token or exact_tok_compact or exact_query_compact:
+        if exact_token:
+            return True, (2 if exact_query_compact else 0)
+        return True, (6 if exact_query_compact else 5)
+
+    # Fuzzy match solo para tokens/frases de longitud >= 5 (evita falsos positivos cortos)
+    if _fuzzy_similar(query_compact, comercio_compact):
+        return True, 3
+
+    comercio_tokens = re.findall(r"[a-z0-9]+", comercio_n)
+    for tok in tokens_comercio_q:
+        if len(tok) < 5:
+            continue
+        if _fuzzy_similar(tok, comercio_compact):
+            return True, 3
+        for ctok in comercio_tokens:
+            if _fuzzy_similar(tok, ctok):
+                return True, 3
+
+    return False, 0
+
+
 def _cargar_promos_payway_fallback(monto_efectivo: Optional[float] = None) -> List[dict]:
     """Lee promos_payway vigentes (best-effort) y las adapta al esquema del asistente."""
     sql = (
@@ -1038,6 +1087,7 @@ def consultar_promos_para_asistente(
         t for t in tokens
         if t not in _TOKENS_GENERICOS_RUBRO and t not in tokens_entidades_set and t not in zona_tokens
     ]
+    query_compact = "".join(tokens_comercio_q)
     rubros_objetivo = set()
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
         if any(
@@ -1067,9 +1117,10 @@ def consultar_promos_para_asistente(
             ])
         )
 
-        match_comercio = bool(tokens_comercio_q) and any(
-            _token_coincide_texto(tok, comercio_n) for tok in tokens_comercio_q
+        match_comercio, bonus_comercio = _evaluar_match_comercio(
+            tokens_comercio_q, query_compact, comercio_n
         )
+        score += bonus_comercio
         match_zona = False
         match_zona_explicita = False
         if zona_detectada:
@@ -1159,10 +1210,8 @@ def consultar_promos_para_asistente(
                     continue
                 pw_com = normalizar_texto(pw["comercio"])
                 pw_rub = normalizar_texto(pw["rubro"])
-                if (
-                    any(_token_coincide_texto(tok, pw_com) for tok in tokens_comercio_q)
-                    or pw_rub in rubros_expandidos
-                ):
+                pw_match_com, _ = _evaluar_match_comercio(tokens_comercio_q, query_compact, pw_com)
+                if pw_match_com or pw_rub in rubros_expandidos:
                     firma_pw = (
                         normalizar_texto(pw["entidad"]),
                         pw_com,
@@ -1244,9 +1293,10 @@ def consultar_promos_para_asistente(
 
         con_comercio_dia = []
         if tokens_comercio:
+            q_comp_div = "".join(tokens_comercio)
             for _, it in puntuadas_dia:
                 com_n = normalizar_texto(it.get("comercio", ""))
-                if any(tok in com_n for tok in tokens_comercio):
+                if _evaluar_match_comercio(tokens_comercio, q_comp_div, com_n)[0]:
                     con_comercio_dia.append(it)
 
         if con_comercio_dia:
