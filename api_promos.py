@@ -197,7 +197,8 @@ SINONIMOS_RUBRO = {
     },
     "Indumentaria y Shoppings": {
         "ropa", "indumentaria", "shopping", "shoppings", "campera", "jean",
-        "zara", "abasto", "unicenter", "palermo", "dot", "alcorta", "remera",
+        "zara", "abasto", "unicenter", "palermo", "alto palermo", "dot",
+        "dot baires", "alcorta", "patio bullrich", "galerias pacifico", "remera",
         "regalo", "regalos", "navidad", "madre", "mama", "padre", "papa",
     },
     "Deportes y Calzado": {
@@ -248,6 +249,20 @@ SINONIMOS_RUBRO = {
         "transporte", "movilidad", "subte", "colectivo", "colectivos", "tren",
         "sube", "telepase", "peaje", "peajes", "uber", "cabify",
     },
+}
+
+RUBROS_CERCANOS = {
+    "indumentaria y shoppings": ("indumentaria y shoppings", "deportes y calzado"),
+    "deportes y calzado": ("deportes y calzado", "indumentaria y shoppings"),
+    "gastronomia": ("gastronomia",),
+    "supermercados": ("supermercados", "comercios de barrio", "carnicerias y granjas"),
+    "comercios de barrio": ("comercios de barrio", "supermercados", "ferias y mercados"),
+    "carnicerias y granjas": ("carnicerias y granjas", "supermercados", "comercios de barrio"),
+    "cines, librerias y ocio": ("cines, librerias y ocio", "cine", "libreria"),
+    "cine": ("cine", "cines, librerias y ocio"),
+    "libreria": ("libreria", "cines, librerias y ocio"),
+    "electro y tecnologia": ("electro y tecnologia", "hogar y construccion"),
+    "hogar y construccion": ("hogar y construccion", "electro y tecnologia"),
 }
 
 URLS_OFICIALES_ENTIDAD = {
@@ -478,6 +493,7 @@ _TOKENS_GENERICOS_RUBRO = {
     "shoppings", "libreria", "librerias", "electro", "electrodomesticos",
     "hogar", "construccion", "deporte", "deportes", "calzado", "indumentaria",
     "ropa", "cine", "cines", "barrio", "comercio", "comercios",
+    "tienda", "tiendas",
     "turismo", "viaje", "viajes", "hotel", "hoteles",
     "mascota", "mascotas", "veterinaria", "veterinarias",
     "educacion", "transporte", "movilidad",
@@ -857,6 +873,84 @@ def calcular_division_optima(monto: float, promos: list, max_pagos: int = 3) -> 
     return resultado
 
 
+def _token_coincide_texto(tok: str, texto_norm: str) -> bool:
+    if not tok or not texto_norm:
+        return False
+    if len(tok) <= 3:
+        return bool(re.search(rf"\b{re.escape(tok)}\b", texto_norm))
+    return tok in texto_norm
+
+
+def _cargar_promos_payway_fallback(monto_efectivo: Optional[float] = None) -> List[dict]:
+    """Lee promos_payway vigentes (best-effort) y las adapta al esquema del asistente."""
+    sql = (
+        "SELECT id_externo, comercio, banco, segmento, canal_pago, porcentaje_off, "
+        "cuotas_sin_interes, tope_texto, vigencia_texto, rubro, zonas_json, url, resumen_corto "
+        "FROM promos_payway "
+        "WHERE COALESCE(porcentaje_off, 0) > 0 OR COALESCE(cuotas_sin_interes, 0) > 0"
+    )
+    try:
+        if usar_turso():
+            raw_rows = turso_query(sql)
+        else:
+            conn = get_db()
+            try:
+                raw_rows = [dict(r) for r in conn.execute(sql).fetchall()]
+            finally:
+                conn.close()
+    except Exception:
+        return []
+
+    ruido_kw = ("cajero", "banelco", "red link", "sucursal", "planta baja", "horario de atencion")
+    adaptadas: List[dict] = []
+    for idx, r in enumerate(raw_rows):
+        comercio = str(r.get("comercio") or "").strip()
+        banco = str(r.get("banco") or "").strip()
+        resumen = str(r.get("resumen_corto") or "").strip()
+        vig = str(r.get("vigencia_texto") or "").strip()
+        if not comercio or not banco:
+            continue
+        if any(k in normalizar_texto(f"{comercio} {resumen} {vig}") for k in ruido_kw):
+            continue
+        banco_n = normalizar_texto(banco)
+        if banco_n == "santander":
+            banco = "Banco Santander"
+        elif "eminent" in banco_n:
+            banco = "Banco Galicia"
+        pct = float(r.get("porcentaje_off") or 0)
+        cuotas = int(r.get("cuotas_sin_interes") or 0)
+        if pct <= 0 and cuotas <= 0:
+            continue
+        if monto_efectivo is not None and monto_efectivo > 0:
+            ahorro, neto = calcular_ahorro(pct, 0.0, monto_efectivo)
+        else:
+            ahorro, neto = 0.0, 0.0
+        adaptadas.append({
+            "id": f"payway:{r.get('id_externo') or idx}",
+            "entidad": banco,
+            "segmento": str(r.get("segmento") or "Cartera General").strip(),
+            "rubro": str(r.get("rubro") or "Indumentaria y Shoppings").strip(),
+            "comercio": comercio,
+            "dias_semana": "Todos los días",
+            "porcentaje": pct,
+            "tope_reintegro": 0,
+            "frecuencia_tope": str(r.get("tope_texto") or "").strip(),
+            "medio_pago": str(r.get("canal_pago") or "Payway").strip(),
+            "rail_pago": str(r.get("canal_pago") or "Payway").strip(),
+            "cuotas_sin_interes": cuotas,
+            "vigencia_detalle": f"{resumen} · {vig}".strip(" ·") or "Vigente según comercio",
+            "exclusiones_criticas": "Verificar topes y tarjetas participantes en el comercio",
+            "zona_geografica": "Todo el país",
+            "fuente": "Watchlist Payway",
+            "url_fuente": str(r.get("url") or "").strip(),
+            "estado_auditoria": "Verificada",
+            "aplica_dia_referencia": True,
+            "ahorro_simulado": ahorro,
+            "neto_simulado": neto,
+        })
+    return adaptadas
+
+
 def consultar_promos_para_asistente(
     pregunta: str,
     bancos: Optional[List[str]] = None,
@@ -891,6 +985,7 @@ def consultar_promos_para_asistente(
     hoy_iso_art = ahora_art().strftime("%Y-%m-%d")
     dia_ref_norm = normalizar_texto(dia_referencia)
     filtradas = []
+    todas_vigentes = []
     for r in rows:
         item = dict(r)
         estado_aud = str(item.get("estado_auditoria") or "Verificada").strip()
@@ -902,8 +997,6 @@ def consultar_promos_para_asistente(
             continue
         fecha_fin_item = str(item.get("fecha_fin") or "").strip()
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha_fin_item) and fecha_fin_item < hoy_iso_art:
-            continue
-        if bancos_norm and normalizar_texto(item.get("entidad", "")) not in bancos_norm:
             continue
 
         if monto_efectivo is not None:
@@ -925,13 +1018,26 @@ def consultar_promos_para_asistente(
                 or re.search(rf"\b{re.escape(dia_ref_norm)}\b", dias_norm)
             )
         )
-        filtradas.append(item)
+        todas_vigentes.append(item)
+        if not bancos_norm or normalizar_texto(item.get("entidad", "")) in bancos_norm:
+            filtradas.append(item)
 
     tokens = [
         t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
         if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
     ]
     tokens_set = set(tokens)
+    zona_detectada = _detectar_zona_consulta_asistente(pregunta_norm)
+    zona_tokens = set(re.findall(r"[a-z0-9]+", normalizar_texto(zona_detectada)))
+    tokens_entidades_set = set()
+    for ent_key in URLS_OFICIALES_ENTIDAD:
+        tokens_entidades_set.update(re.findall(r"[a-z0-9]+", ent_key))
+    for it in filtradas:
+        tokens_entidades_set.update(re.findall(r"[a-z0-9]+", normalizar_texto(it.get("entidad", ""))))
+    tokens_comercio_q = [
+        t for t in tokens
+        if t not in _TOKENS_GENERICOS_RUBRO and t not in tokens_entidades_set and t not in zona_tokens
+    ]
     rubros_objetivo = set()
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
         if any(
@@ -942,12 +1048,14 @@ def consultar_promos_para_asistente(
         ):
             rubros_objetivo.add(normalizar_texto(rubro_nombre))
 
+    zona_detectada_norm = _norm_zona(zona_detectada)
     puntuadas = []
     for item in filtradas:
         score = 0
         comercio_n = normalizar_texto(item.get("comercio", ""))
         rubro_n = normalizar_texto(item.get("rubro", ""))
         entidad_n = normalizar_texto(item.get("entidad", ""))
+        zona_n = normalizar_texto(item.get("zona_geografica", ""))
         extras_n = normalizar_texto(
             " ".join([
                 str(item.get("medio_pago") or ""),
@@ -955,32 +1063,135 @@ def consultar_promos_para_asistente(
                 str(item.get("segmento") or ""),
                 str(item.get("vigencia_detalle") or ""),
                 str(item.get("programa_loyalty") or ""),
+                str(item.get("zona_geografica") or ""),
             ])
         )
 
+        match_comercio = bool(tokens_comercio_q) and any(
+            _token_coincide_texto(tok, comercio_n) for tok in tokens_comercio_q
+        )
+        match_zona = False
+        match_zona_explicita = False
+        if zona_detectada:
+            haystack_zona = _norm_zona(f"{zona_n} {comercio_n} {extras_n}")
+            match_zona = coincide_zona_jerarquica(
+                zona_detectada,
+                str(item.get("zona_geografica") or "Todo el país"),
+                f"{comercio_n} {extras_n}",
+            ) or (bool(zona_detectada_norm) and zona_detectada_norm in haystack_zona)
+            match_zona_explicita = bool(zona_detectada_norm) and (
+                zona_detectada_norm in haystack_zona
+                or (
+                    zona_detectada_norm == "costa atlantica"
+                    and any(kw in haystack_zona for kw in COSTA_ATLANTICA_LOCALIDADES)
+                )
+            )
+
         if rubro_n in rubros_objetivo:
             score += 4
+        if match_zona_explicita:
+            score += 6
+        elif match_zona and zona_n and "todo el pais" not in zona_n:
+            score += 3
         for tok in tokens:
-            if tok in comercio_n:
+            if tok in _TOKENS_GENERICOS_RUBRO:
+                if _token_coincide_texto(tok, rubro_n):
+                    score += 3
+                continue
+            if _token_coincide_texto(tok, comercio_n):
                 score += 5
-            elif tok in entidad_n:
+            elif _token_coincide_texto(tok, entidad_n):
                 score += 4
-            elif tok in rubro_n:
+            elif _token_coincide_texto(tok, rubro_n):
                 score += 3
-            elif tok in extras_n:
+            elif _token_coincide_texto(tok, extras_n):
                 score += 2
-        puntuadas.append((score, item))
-
-    con_match = [par for par in puntuadas if par[0] > 0]
-    seleccion = con_match if con_match else puntuadas
+        puntuadas.append((score, item, match_comercio, match_zona))
 
     dia_explicito = bool(dia_pregunta) or bool(
         dia and normalizar_texto(dia) not in {"todos", "todos los dias"}
     )
-    if dia_explicito:
-        solo_dia = [par for par in seleccion if par[1].get("aplica_dia_referencia")]
-        if solo_dia:
-            seleccion = solo_dia
+    tiene_criterio_busqueda = bool(tokens_comercio_q or rubros_objetivo or zona_detectada or tokens)
+
+    # --- NIVEL 1: Match exacto (comercio / entidad / rubro / zona / día) ---
+    nivel_match = 1
+    fallback_nota = ""
+    nivel1 = []
+    for sc, it, m_com, m_zona in puntuadas:
+        if tokens_comercio_q and not m_com:
+            continue
+        if zona_detectada and not m_zona:
+            continue
+        if not tokens_comercio_q and not zona_detectada and tiene_criterio_busqueda and sc <= 0:
+            continue
+        if dia_explicito and not it.get("aplica_dia_referencia"):
+            continue
+        nivel1.append((sc, it))
+
+    matches_exactos = len(nivel1)
+
+    if nivel1:
+        seleccion = nivel1
+    else:
+        # --- NIVEL 2: Cercano / Sinónimos (rubros cercanos + promos_payway vigentes + relajar día) ---
+        rubros_expandidos = set()
+        for r_obj in rubros_objetivo:
+            rubros_expandidos.update(RUBROS_CERCANOS.get(r_obj, (r_obj,)))
+
+        nivel2 = []
+        firmas_n2 = set()
+        for sc, it, m_com, m_zona in puntuadas:
+            rub_it = normalizar_texto(it.get("rubro", ""))
+            en_rubro_cercano = bool(rubros_expandidos) and rub_it in rubros_expandidos
+            if en_rubro_cercano or m_com or (zona_detectada and m_zona and sc > 0) or (not tokens_comercio_q and sc > 0):
+                bonus = 3 if en_rubro_cercano else 0
+                nivel2.append((sc + bonus, it))
+                firmas_n2.add((
+                    normalizar_texto(it.get("entidad", "")),
+                    normalizar_texto(it.get("comercio", "")),
+                    int(round(float(it.get("porcentaje") or 0))),
+                    int(it.get("cuotas_sin_interes") or 0),
+                ))
+
+        if tokens_comercio_q or "indumentaria y shoppings" in rubros_expandidos:
+            for pw in _cargar_promos_payway_fallback(monto_efectivo=monto_efectivo):
+                if bancos_norm and normalizar_texto(pw["entidad"]) not in bancos_norm:
+                    continue
+                pw_com = normalizar_texto(pw["comercio"])
+                pw_rub = normalizar_texto(pw["rubro"])
+                if (
+                    any(_token_coincide_texto(tok, pw_com) for tok in tokens_comercio_q)
+                    or pw_rub in rubros_expandidos
+                ):
+                    firma_pw = (
+                        normalizar_texto(pw["entidad"]),
+                        pw_com,
+                        int(round(float(pw.get("porcentaje") or 0))),
+                        int(pw.get("cuotas_sin_interes") or 0),
+                    )
+                    if firma_pw not in firmas_n2:
+                        firmas_n2.add(firma_pw)
+                        nivel2.append((4, pw))
+
+        if nivel2:
+            nivel_match = 2
+            seleccion = nivel2
+            fallback_nota = (
+                "No encontramos una promoción exacta para tu búsqueda, "
+                "pero sí estas opciones vigentes en rubros o comercios cercanos."
+            )
+        else:
+            # --- NIVEL 3: Top 3 alternativas del día / bancos del usuario ---
+            nivel_match = 3
+            base_alt = [it for it in filtradas if it.get("aplica_dia_referencia")] or filtradas
+            if not base_alt:
+                base_alt = [it for it in todas_vigentes if it.get("aplica_dia_referencia")] or todas_vigentes
+            seleccion = [(0, it) for it in base_alt]
+            max_items = min(max_items, 3)
+            fallback_nota = (
+                f"No encontramos promociones exactas para tu búsqueda, pero estas son las "
+                f"3 mejores alternativas vigentes para {dia_referencia}."
+            )
 
     if monto_efectivo is not None and monto_efectivo > 0:
         seleccion.sort(
@@ -1018,7 +1229,7 @@ def consultar_promos_para_asistente(
 
     division_optima = None
     if monto_efectivo is not None and monto_efectivo > 0:
-        puntuadas_dia = [(sc, it) for sc, it in puntuadas if it.get("aplica_dia_referencia")]
+        puntuadas_dia = [(sc, it) for sc, it, _, _ in puntuadas if it.get("aplica_dia_referencia")]
 
         tokens_entidades = set()
         for ent_key in URLS_OFICIALES_ENTIDAD:
@@ -1084,6 +1295,10 @@ def consultar_promos_para_asistente(
         "dia": dia_referencia,
         "dia_hoy": dia_hoy,
         "monto": monto_efectivo,
+        "zona": zona_detectada,
+        "nivel_match": nivel_match,
+        "fallback_nota": fallback_nota,
+        "matches_exactos": matches_exactos,
         "total_disponibles": len(filtradas),
         "division_optima": division_optima,
     }
@@ -1116,6 +1331,11 @@ def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
         f"CONTEXTO: Bancos={bancos_txt} | Día ref={dia_ref} (hoy={dia_hoy}) | "
         f"Monto={monto_txt} | Disponibles={filtros['total_disponibles']} (mostrando {len(items_ctx)})\n\n"
     )
+    nivel_match = int(filtros.get("nivel_match") or 1)
+    fallback_nota = str(filtros.get("fallback_nota") or "").strip()
+    if nivel_match > 1 and fallback_nota:
+        etiqueta_nivel = "CERCANO_SINONIMOS" if nivel_match == 2 else "ALTERNATIVAS_DIA_BANCO"
+        encabezado += f"NIVEL_COINCIDENCIA: {etiqueta_nivel}\nNOTA_FALLBACK: {fallback_nota}\n\n"
 
     if not items_ctx:
         return (
@@ -1212,6 +1432,8 @@ SYSTEM_PROMPT_ASISTENTE = (
     "(si hubo monto, mencioná la diferencia de ahorro en pesos; si no hubo monto, compará brevemente por porcentaje y tope). "
     "Si el día de referencia ya es el mejor día, confirmalo brevemente.\n"
     "4. Si no hay promociones que coincidan con lo pedido, decilo con total honestidad en 1 o 2 líneas y sugerí agregar más bancos en 'Mis Bancos'.\n"
+    "4b. Si figura NIVEL_COINCIDENCIA = CERCANO_SINONIMOS o ALTERNATIVAS_DIA_BANCO, aclaralo con total honestidad en la primera oración "
+    "(por ejemplo: 'No hay promo exacta para ese comercio, pero tenés estas alternativas vigentes...') y recomendá brevemente las opciones listadas sin inventar nada.\n"
     "5. Manejo del monto de compra y división óptima de pagos:\n"
     "   - Si el usuario NO especifica un monto (ni en el campo de monto ni en el texto de su pregunta), JAMÁS inventes ni asumas un monto de compra (como $25.000 u otro importe de ejemplo).\n"
     "   - Cuando figure el bloque CALCULO EXACTO DE DIVISION OPTIMA DE PAGOS PARA EL DIA DE REFERENCIA, usá EXCLUSIVAMENTE esos importes, reintegros, totales y ahorro extra exactos: JAMÁS recalcules ni inventes cifras distintas.\n"
@@ -1227,7 +1449,7 @@ GEMINI_TIMEOUT_SECONDS = 7.0
 CLAUDE_TIMEOUT_SECONDS = 7.0
 ASISTENTE_CACHE_TTL_SECONDS = 1800  # 30 minutos
 _asistente_cache_lock = threading.Lock()
-_asistente_cache: dict[Tuple[str, str, Tuple[str, ...]], dict[str, Any]] = {}
+_asistente_cache: dict[Tuple[str, str, Tuple[str, ...], str, Optional[float]], dict[str, Any]] = {}
 
 
 def normalizar_pregunta_cache(texto: str) -> str:
@@ -1239,17 +1461,21 @@ def normalizar_pregunta_cache(texto: str) -> str:
 def _construir_clave_cache_asistente(
     pregunta: str,
     bancos: Optional[List[str]] = None,
-) -> Tuple[str, str, Tuple[str, ...]]:
-    fecha_hoy = datetime.now().strftime("%Y-%m-%d")
+    dia: Optional[str] = None,
+    monto: Optional[float] = None,
+) -> Tuple[str, str, Tuple[str, ...], str, Optional[float]]:
+    fecha_hoy = ahora_art().strftime("%Y-%m-%d")
     pregunta_normalizada = normalizar_pregunta_cache(pregunta)
     entidades_ordenadas = tuple(
         sorted({normalizar_pregunta_cache(b) for b in (bancos or []) if b and b.strip()})
     )
-    return (fecha_hoy, pregunta_normalizada, entidades_ordenadas)
+    dia_norm = normalizar_pregunta_cache(dia or "")
+    monto_norm = round(float(monto), 2) if monto is not None and float(monto) > 0 else None
+    return (fecha_hoy, pregunta_normalizada, entidades_ordenadas, dia_norm, monto_norm)
 
 
 def _obtener_respuesta_cache_asistente(
-    clave: Tuple[str, str, Tuple[str, ...]],
+    clave: Tuple[str, str, Tuple[str, ...], str, Optional[float]],
 ) -> Optional[dict]:
     ahora = time.monotonic()
     with _asistente_cache_lock:
@@ -1263,7 +1489,7 @@ def _obtener_respuesta_cache_asistente(
 
 
 def _guardar_respuesta_cache_asistente(
-    clave: Tuple[str, str, Tuple[str, ...]],
+    clave: Tuple[str, str, Tuple[str, ...], str, Optional[float]],
     data: dict,
 ) -> None:
     if data.get("fallback") or data.get("respaldo") or data.get("provider") == "respaldo_local":
@@ -1653,8 +1879,15 @@ def armar_respuesta_respaldo_local(
             + resumen_filtros
         )
 
+    nivel_match = int(filtros.get("nivel_match") or 1)
+    fallback_nota = str(filtros.get("fallback_nota") or "").strip()
+    encabezado_local = (
+        fallback_nota
+        if nivel_match > 1 and fallback_nota
+        else "Estas son las mejores promociones vigentes para tu consulta:"
+    )
     lineas = [
-        "Estas son las mejores promociones vigentes para tu consulta:",
+        encabezado_local,
         resumen_filtros,
     ]
 
@@ -1846,11 +2079,38 @@ CREATE TABLE IF NOT EXISTS metricas_uso (
 )
 """
 
+SQL_CREATE_BUSQUEDAS_FALLIDAS = """
+CREATE TABLE IF NOT EXISTS busquedas_fallidas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    query TEXT NOT NULL,
+    entidad_filtro TEXT DEFAULT '',
+    zona_filtro TEXT DEFAULT '',
+    nivel_fallback INTEGER DEFAULT 0,
+    origen TEXT DEFAULT 'chat',
+    fecha TEXT NOT NULL
+)
+"""
+
+SQL_TOP_BUSQUEDAS_FALLIDAS_7D = """
+SELECT
+    LOWER(TRIM(query)) AS query_norm,
+    MIN(TRIM(query)) AS ejemplo_query,
+    COUNT(*) AS total,
+    GROUP_CONCAT(DISTINCT NULLIF(TRIM(entidad_filtro), '')) AS entidades,
+    GROUP_CONCAT(DISTINCT NULLIF(TRIM(zona_filtro), '')) AS zonas,
+    MAX(fecha) AS ultima_fecha
+FROM busquedas_fallidas
+WHERE fecha >= ?
+GROUP BY LOWER(TRIM(query))
+ORDER BY total DESC, ultima_fecha DESC
+LIMIT ?
+"""
+
 
 def asegurar_tablas_monitoreo() -> None:
     """
-    Crea de forma segura (idempotente) las tablas errores_app y metricas_uso
-    en Turso (o en SQLite local si Turso no está configurado).
+    Crea de forma segura (idempotente) las tablas errores_app, metricas_uso
+    y busquedas_fallidas en Turso (o en SQLite local si Turso no está configurado).
     """
     backend = "turso" if usar_turso() else "sqlite"
     with _monitoreo_schema_lock:
@@ -1860,8 +2120,10 @@ def asegurar_tablas_monitoreo() -> None:
         stmts: List[Tuple[str, Sequence[Any]]] = [
             (SQL_CREATE_ERRORES_APP, ()),
             (SQL_CREATE_METRICAS_USO, ()),
+            (SQL_CREATE_BUSQUEDAS_FALLIDAS, ()),
             ("CREATE INDEX IF NOT EXISTS idx_errores_app_fecha ON errores_app(fecha_hora)", ()),
             ("CREATE INDEX IF NOT EXISTS idx_metricas_uso_fecha_evento ON metricas_uso(fecha_hora, evento)", ()),
+            ("CREATE INDEX IF NOT EXISTS idx_busquedas_fallidas_fecha ON busquedas_fallidas(fecha)", ()),
         ]
 
         if backend == "turso":
@@ -2038,6 +2300,145 @@ def registrar_metrica_uso(evento: str, detalle: str = "") -> dict:
         "evento": evento_limpio,
         "detalle": detalle_limpio,
     }
+
+
+def _detectar_zona_consulta_asistente(pregunta_norm: str) -> str:
+    """Detecta una zona o localidad conocida mencionada en la pregunta del usuario."""
+    p = _norm_zona(pregunta_norm)
+    if not p:
+        return ""
+    etiquetas_costa = {
+        "costa atlantica": "Costa Atlántica",
+        "mar del plata": "Mar del Plata",
+        "villa gesell": "Villa Gesell",
+        "carilo": "Cariló",
+        "mar de ajo": "Mar de Ajó",
+        "san bernardo": "San Bernardo",
+        "santa teresita": "Santa Teresita",
+        "san clemente": "San Clemente",
+        "partido de la costa": "Partido de la Costa",
+        "monte hermoso": "Monte Hermoso",
+        "costa esmeralda": "Costa Esmeralda",
+        "valeria del mar": "Valeria del Mar",
+        "mar chiquita": "Mar Chiquita",
+        "santa clara": "Santa Clara",
+    }
+    for loc in sorted(COSTA_ATLANTICA_LOCALIDADES, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(loc)}\b", p):
+            return etiquetas_costa.get(loc, loc.title())
+    for z_key in sorted(JERARQUIA_ZONAS.keys(), key=len, reverse=True):
+        zn = _norm_zona(z_key)
+        if zn and re.search(rf"\b{re.escape(zn)}\b", p):
+            return z_key.title()
+    return ""
+
+
+def _sanitizar_query_busqueda_fallida(query: str, max_chars: int = 200) -> str:
+    """Normaliza espacios, trunca a max_chars y remueve emails o números largos (DNI/tel/tarjeta)."""
+    texto = re.sub(r"\s+", " ", str(query or "")).strip()
+    if not texto:
+        return ""
+    texto = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b", "[email]", texto)
+    texto = re.sub(r"(?<!\d)(?:\+?\d[\d\s\-]{7,}\d)(?!\d)", "[num]", texto)
+    return texto[:max_chars].strip()
+
+
+def registrar_busqueda_fallida(
+    query: str,
+    entidad_filtro: str = "",
+    zona_filtro: str = "",
+    nivel_fallback: int = 0,
+    origen: str = "chat",
+) -> Optional[dict]:
+    """Persiste una búsqueda sin resultado exacto en `busquedas_fallidas` (Turso o SQLite)."""
+    query_limpia = _sanitizar_query_busqueda_fallida(query, max_chars=200)
+    if not query_limpia:
+        return None
+    asegurar_tablas_monitoreo()
+    fecha_iso = ahora_art().isoformat(timespec="seconds")
+    entidad_limpia = re.sub(r"\s+", " ", str(entidad_filtro or "")).strip()[:200]
+    zona_limpia = re.sub(r"\s+", " ", str(zona_filtro or "")).strip()[:120]
+    origen_limpio = re.sub(r"\s+", " ", str(origen or "chat")).strip()[:40] or "chat"
+    nivel_val = int(nivel_fallback or 0)
+
+    sql_ins = (
+        "INSERT INTO busquedas_fallidas "
+        "(query, entidad_filtro, zona_filtro, nivel_fallback, origen, fecha) "
+        "VALUES (?, ?, ?, ?, ?, ?)"
+    )
+    params = (query_limpia, entidad_limpia, zona_limpia, nivel_val, origen_limpio, fecha_iso)
+
+    if usar_turso():
+        turso_execute_pipeline([(sql_ins, params)])
+    else:
+        conn = get_db()
+        try:
+            cur = conn.cursor()
+            cur.execute(sql_ins, params)
+            conn.commit()
+        finally:
+            conn.close()
+
+    return {
+        "query": query_limpia,
+        "entidad_filtro": entidad_limpia,
+        "zona_filtro": zona_limpia,
+        "nivel_fallback": nivel_val,
+        "origen": origen_limpio,
+        "fecha": fecha_iso,
+    }
+
+
+def _registrar_busqueda_fallida_no_bloqueante(
+    query: str,
+    entidad_filtro: str = "",
+    zona_filtro: str = "",
+    nivel_fallback: int = 0,
+    origen: str = "chat",
+) -> None:
+    """Dispara el INSERT en un hilo daemon sin bloquear ni romper la respuesta al usuario."""
+    def _worker() -> None:
+        try:
+            registrar_busqueda_fallida(
+                query=query,
+                entidad_filtro=entidad_filtro,
+                zona_filtro=zona_filtro,
+                nivel_fallback=nivel_fallback,
+                origen=origen,
+            )
+        except Exception as exc:
+            logger.warning("[WARN] No se pudo registrar busqueda_fallida: %s", exc)
+
+    try:
+        threading.Thread(target=_worker, daemon=True).start()
+    except Exception as exc:
+        logger.warning("[WARN] No se pudo lanzar hilo para busqueda_fallida: %s", exc)
+
+
+def obtener_top_busquedas_fallidas(dias: int = 7, limite: int = 5) -> List[dict]:
+    """Devuelve el Top N de búsquedas fallidas de los últimos N días agrupado por LOWER(TRIM(query))."""
+    asegurar_tablas_monitoreo()
+    desde_iso = (ahora_art() - timedelta(days=max(int(dias), 1))).isoformat(timespec="seconds")
+    params = (desde_iso, max(int(limite), 1))
+    if usar_turso():
+        rows = turso_query(SQL_TOP_BUSQUEDAS_FALLIDAS_7D, params)
+    else:
+        conn = get_db()
+        try:
+            rows = [dict(r) for r in conn.execute(SQL_TOP_BUSQUEDAS_FALLIDAS_7D, params).fetchall()]
+        finally:
+            conn.close()
+    return [
+        {
+            "query": str(r.get("ejemplo_query") or r.get("query_norm") or "").strip(),
+            "query_norm": str(r.get("query_norm") or "").strip(),
+            "total": int(r.get("total") or 0),
+            "entidades": str(r.get("entidades") or "").strip(),
+            "zonas": str(r.get("zonas") or "").strip(),
+            "ultima_fecha": str(r.get("ultima_fecha") or "").strip(),
+        }
+        for r in rows
+    ]
 
 
 def _detectar_rubros_en_consulta(pregunta: str, items: Optional[List[dict]] = None) -> List[str]:
@@ -3008,7 +3409,12 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
     if not pregunta:
         raise HTTPException(status_code=400, detail="La pregunta no puede estar vacía.")
 
-    clave_cache = _construir_clave_cache_asistente(pregunta, payload.bancos)
+    clave_cache = _construir_clave_cache_asistente(
+        pregunta,
+        payload.bancos,
+        payload.dia,
+        payload.monto,
+    )
     respuesta_cacheada = _obtener_respuesta_cache_asistente(clave_cache)
     if respuesta_cacheada is not None:
         respuesta_cacheada["cached"] = True
@@ -3022,6 +3428,17 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             cached=True,
             fallback=False,
         )
+        promos_cache = respuesta_cacheada.get("promos") or []
+        nivel_cache = int(respuesta_cacheada.get("nivel_match") or 0)
+        if not promos_cache or nivel_cache in (2, 3):
+            bancos_cache = payload.bancos or filtros_cache.get("bancos") or []
+            _registrar_busqueda_fallida_no_bloqueante(
+                query=pregunta,
+                entidad_filtro=", ".join(b.strip() for b in bancos_cache if b and b.strip()),
+                zona_filtro=str(filtros_cache.get("zona") or _detectar_zona_consulta_asistente(normalizar_texto(pregunta))),
+                nivel_fallback=0 if not promos_cache else nivel_cache,
+                origen="chat",
+            )
         return respuesta_cacheada
 
     items, filtros = consultar_promos_para_asistente(
@@ -3031,7 +3448,9 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
         monto=payload.monto,
     )
     division_optima = filtros.get("division_optima")
-    promos_estructuradas = estructurar_promos_asistente(items, limite=5)
+    nivel_match = int(filtros.get("nivel_match") or 1)
+    limite_tarjetas = 3 if nivel_match == 3 else 5
+    promos_estructuradas = estructurar_promos_asistente(items, limite=limite_tarjetas)
     contexto = armar_contexto_promos(items, filtros)
     user_prompt = f"{contexto}\n\nPREGUNTA DEL USUARIO:\n{pregunta}"
 
@@ -3074,11 +3493,17 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             "sin promociones disponibles",
         )
     )
-    promos_finales = [] if sin_coincidencia else promos_estructuradas
+    promos_finales = (
+        []
+        if (not items or (nivel_match == 1 and sin_coincidencia))
+        else promos_estructuradas
+    )
 
     resultado = {
         "respuesta": respuesta,
         "promos": promos_finales,
+        "nivel_match": nivel_match,
+        "fallback_nota": filtros.get("fallback_nota") or None,
         "provider": provider,
         "fallback": fallback,
         "respaldo": fallback,
@@ -3102,6 +3527,22 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
         cached=False,
         fallback=fallback,
     )
+    nivel_match_actual = int(filtros.get("nivel_match") or 0)
+    matches_exactos_actual = int(filtros.get("matches_exactos", len(items)))
+    if not promos_finales or matches_exactos_actual == 0 or nivel_match_actual in (2, 3):
+        if not promos_finales:
+            nivel_fb_log = 0
+        elif nivel_match_actual in (2, 3):
+            nivel_fb_log = nivel_match_actual
+        else:
+            nivel_fb_log = 3
+        _registrar_busqueda_fallida_no_bloqueante(
+            query=pregunta,
+            entidad_filtro=", ".join(filtros.get("bancos") or []),
+            zona_filtro=str(filtros.get("zona") or ""),
+            nivel_fallback=nivel_fb_log,
+            origen="chat",
+        )
     return resultado
 
 

@@ -28,7 +28,7 @@ import re
 import sys
 import time
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -91,6 +91,18 @@ WHERE COALESCE(activa, 0) = 1
 ORDER BY id ASC
 """
 
+SQL_TOP_BUSQUEDAS_FALLIDAS_7D = """
+SELECT
+    LOWER(TRIM(query)) AS query_norm,
+    COUNT(*) AS total
+FROM busquedas_fallidas
+WHERE fecha >= ?
+  AND TRIM(COALESCE(query, '')) != ''
+GROUP BY LOWER(TRIM(query))
+ORDER BY COUNT(*) DESC, MAX(fecha) DESC
+LIMIT ?
+"""
+
 
 def cargar_env_local(env_path: Optional[Path] = None) -> Dict[str, str]:
     """Lee variables de un archivo .env local sin sobrescribir os.environ."""
@@ -120,6 +132,43 @@ def consultar_activas_turso(turso_url: str, turso_token: str) -> List[dict]:
     """Consulta en modo estrictamente solo lectura todas las promociones con activa=1 en Turso."""
     pipeline_url = _turso_pipeline_url(turso_url)
     return turso_query(pipeline_url, turso_token, SQL_SELECT_ACTIVAS_TURSO)
+
+
+def consultar_top_busquedas_fallidas_turso(
+    turso_url: str,
+    turso_token: str,
+    dias: int = 7,
+    limite: int = 5,
+    hoy_iso: str = "",
+) -> List[dict]:
+    """
+    Consulta en modo solo lectura y no bloqueante el Top N de busquedas_fallidas
+    de los últimos N días agrupado por LOWER(TRIM(query)).
+    Si la tabla aún no existe o ocurre cualquier error, devuelve [] sin ensuciar logs.
+    """
+    try:
+        ref_date = (
+            date.fromisoformat(hoy_iso)
+            if validar_fecha_iso_estricta(hoy_iso)
+            else datetime.now(TZ_AR).date()
+        )
+        desde_iso = (ref_date - timedelta(days=max(1, int(dias)))).isoformat()
+        pipeline_url = _turso_pipeline_url(turso_url)
+        rows = turso_query(
+            pipeline_url,
+            turso_token,
+            SQL_TOP_BUSQUEDAS_FALLIDAS_7D,
+            (desde_iso, max(1, int(limite))),
+        )
+        resultados: List[dict] = []
+        for row in rows:
+            q_norm = str(row.get("query_norm") or "").strip()
+            total = int(row.get("total") or 0)
+            if q_norm and total > 0:
+                resultados.append({"query_norm": q_norm, "total": total})
+        return resultados
+    except Exception:
+        return []
 
 
 def consultar_promos_render(
@@ -469,6 +518,7 @@ def ejecutar_auditoria(
     hoy_iso: str,
     mp_min_promos: int = MP_MIN_PROMOS_ESPERADAS_DEFAULT,
     mp_comercios_esperados: Sequence[str] = MP_COMERCIOS_ESPERADOS_DEFAULT,
+    busquedas_fallidas_7d: Sequence[dict] = (),
 ) -> Dict[str, Any]:
     """Ejecuta todas las validaciones de auditoría diaria en memoria y devuelve el diagnóstico."""
     paridad = verificar_paridad_turso_render(promos_turso_activas, promos_render)
@@ -511,6 +561,7 @@ def ejecutar_auditoria(
         "mercado_pago": mercado_pago,
         "topes_sospechosos": topes_sospechosos,
         "discrepancias_pct": discrepancias_pct,
+        "busquedas_fallidas_7d": list(busquedas_fallidas_7d),
     }
 
 
@@ -634,6 +685,21 @@ def formatear_reporte_telegram(
     for tipo, lista_ent in por_tipo_entidades.items():
         lineas.append(f"• {tipo}: {', '.join(lista_ent)}")
 
+    # 7. Top búsquedas sin match exacto (últimos 7 días) — solo si hay al menos 1 fila
+    fallidas_validas: List[Tuple[str, int]] = []
+    for item in (resultado.get("busquedas_fallidas_7d") or [])[:5]:
+        if not isinstance(item, dict):
+            continue
+        q_txt = str(item.get("query_norm") or item.get("query") or "").strip()
+        tot = int(item.get("total") or 0)
+        if q_txt and tot > 0:
+            fallidas_validas.append((q_txt, tot))
+    if fallidas_validas:
+        lineas.append("")
+        lineas.append("🔎 Top búsquedas sin match exacto (7 días):")
+        for q_txt, tot in fallidas_validas:
+            lineas.append(f"• {q_txt} ({tot})")
+
     return "\n".join(lineas)
 
 
@@ -708,12 +774,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"[ERROR] No se pudo completar la auditoría de solo lectura: {exc}", file=sys.stderr)
         return 2
 
+    busquedas_fallidas_7d = consultar_top_busquedas_fallidas_turso(
+        turso_url=turso_url,
+        turso_token=turso_token,
+        dias=7,
+        limite=5,
+        hoy_iso=hoy_iso,
+    )
+
     resultado = ejecutar_auditoria(
         promos_turso_activas=promos_turso,
         promos_render=promos_render,
         hoy_iso=hoy_iso,
         mp_min_promos=args.mp_min_promos,
         mp_comercios_esperados=comercios_mp,
+        busquedas_fallidas_7d=busquedas_fallidas_7d,
     )
 
     if args.json:
