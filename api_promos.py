@@ -2132,6 +2132,7 @@ def _serializar_promo_asistente(p: dict) -> dict:
         "segmento": _limpiar_texto_opcional(p.get("segmento")),
         "comercio": _limpiar_texto_opcional(p.get("comercio")),
         "rubro": _limpiar_texto_opcional(p.get("rubro")),
+        "porcentaje": _numero_limpio(porcentaje) if porcentaje > 0 else None,
         "descuento_pct": descuento_pct,
         "tope": tope,
         "frecuencia_tope": _limpiar_texto_opcional(p.get("frecuencia_tope")),

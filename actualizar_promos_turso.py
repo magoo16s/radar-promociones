@@ -823,11 +823,23 @@ def normalizar_dias(raw_dias: Any) -> str:
     return ", ".join(d for d in orden if d in encontrados)
 
 
+_RUBRO_ALIASES_NORM = {
+    "salud y bienestar": "Farmacias y Perfumerías",
+    "farmacia": "Farmacias y Perfumerías",
+    "farmacias": "Farmacias y Perfumerías",
+    "perfumeria": "Farmacias y Perfumerías",
+    "perfumerias": "Farmacias y Perfumerías",
+    "belleza": "Farmacias y Perfumerías",
+}
+
+
 def normalizar_rubro(rubro: str) -> str:
     limpio = " ".join(str(rubro or "").split())
     if limpio in RUBROS_VALIDOS:
         return limpio
     clave = normalizar_clave(limpio)
+    if clave in _RUBRO_ALIASES_NORM:
+        return _RUBRO_ALIASES_NORM[clave]
     for r in RUBROS_VALIDOS:
         if normalizar_clave(r) == clave:
             return r
@@ -3491,9 +3503,9 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
 
 def _consultar_galicia_api(
     url: str,
-    max_pages: int = 6,
+    max_pages: int = 15,
     page_size: int = 25,
-    max_chars: int = 30000,
+    max_chars: int = 80000,
 ) -> Tuple[bool, str, str]:
     api_url = "https://loyalty.bff.bancogalicia.com.ar/api/portal/personalizacion/v1/promociones/catalogo"
     headers = {
@@ -4425,7 +4437,7 @@ _REGLAS_RUBRO_MODO: Tuple[Tuple[str, re.Pattern], ...] = (
         "Farmacias y Perfumerías",
         re.compile(
             r"\b(?:farma\w*|openfarma|simplicity|pigmento|juleriaque|leloir|perfum\w*|"
-            r"beauty|selma|dr\.?\s*ahorro|farmacity|maiten)\b",
+            r"beauty|selma|dr\.?\s*ahorro|farmacity|maiten|get\s*the\s*look|getthelook)\b",
             flags=re.IGNORECASE,
         ),
     ),
