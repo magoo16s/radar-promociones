@@ -896,9 +896,9 @@ _BUSQUEDA_ALIASES: dict[str, str] = {
     "carrefur": "carrefour",
     "carrefor": "carrefour",
     "blushep": "blue sheep",
-    "farmasia": "farmacias y perfumerias",
-    "farmasias": "farmacias y perfumerias",
-    "farmacia": "farmacias y perfumerias",
+    "farmasia": "farmacia",
+    "farmasias": "farmacia",
+    "farmacia": "farmacia",
     "mar del platta": "mar del plata",
     "mardel": "mar del plata",
 }
