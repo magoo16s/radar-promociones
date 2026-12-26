@@ -1173,7 +1173,7 @@ def consultar_promos_para_asistente(
     monto: Optional[float] = None,
     max_items: int = 12,
 ):
-    pregunta_norm = normalizar_texto(pregunta)
+    pregunta_norm = _expandir_aliases_busqueda(pregunta)
     dia_hoy = DIAS_SEMANA_ES[datetime.now().weekday()]
     dia_pregunta = detectar_dia_en_pregunta(pregunta_norm)
 
