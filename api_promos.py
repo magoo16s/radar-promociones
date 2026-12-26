@@ -891,6 +891,29 @@ def _fuzzy_similar(a: str, b: str, threshold: float = 0.78) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= threshold
 
 
+
+_BUSQUEDA_ALIASES: dict[str, str] = {
+    "carrefur": "carrefour",
+    "carrefor": "carrefour",
+    "blushep": "blue sheep",
+    "farmasia": "farmacias y perfumerias",
+    "farmasias": "farmacias y perfumerias",
+    "farmacia": "farmacias y perfumerias",
+    "mar del platta": "mar del plata",
+    "mardel": "mar del plata",
+}
+
+
+def _expandir_aliases_busqueda(texto: Optional[str]) -> str:
+    if not texto:
+        return ""
+    s = re.sub(r"\s+", " ", normalizar_texto(texto))
+    for alias, canonico in _BUSQUEDA_ALIASES.items():
+        if " " in alias and alias in s:
+            s = s.replace(alias, canonico)
+    tokens = [_BUSQUEDA_ALIASES.get(tok, tok) for tok in s.split(" ")]
+    return " ".join(tokens)
+
 _ENTIDAD_ALIASES = {
     "macro": "banco macro",
     "galicia": "banco galicia",
@@ -3589,10 +3612,12 @@ def listar_promociones(
         if ent_norm_set
         else set()
     )
+    rubro_exp = _expandir_aliases_busqueda(rubro)
+    zona_exp = _expandir_aliases_busqueda(zona)
     rubros_disp_norm = {normalizar_texto(r.get("rubro", "")) for r in rows if r.get("rubro")}
-    rubro_activo = bool(rubro and normalizar_texto(rubro) != "todos")
+    rubro_activo = bool(rubro_exp and normalizar_texto(rubro_exp) != "todos")
     rubros_resueltos = (
-        _resolver_rubros_filtro(rubro, rubros_disp_norm, threshold=0.80)
+        _resolver_rubros_filtro(rubro_exp, rubros_disp_norm, threshold=0.80)
         if rubro_activo
         else set()
     )
