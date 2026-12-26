@@ -2850,7 +2850,7 @@ def obtener_top_busquedas_fallidas(dias: int = 7, limite: int = 5) -> List[dict]
 
 
 def _detectar_rubros_en_consulta(pregunta: str, items: Optional[List[dict]] = None) -> List[str]:
-    pregunta_norm = normalizar_texto(pregunta)
+    pregunta_norm = _expandir_aliases_busqueda(pregunta)
     tokens = [
         t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
         if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
