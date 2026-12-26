@@ -46,6 +46,14 @@ jobs:
           grep -E '\[WARN\] (Mercado Pago|Naranja X|Ualá) \(Fintech\).*fallback a promos_curadas\.json' /tmp/scrape_out.log | grep -Ev 'sin catálogo JSON estático \(promos in-app/client-side\)' > /tmp/fintech_fallbacks.txt || true
           test "$SCRAPE_RC" -eq 0
 
+      - name: Actualizar promos Naranja X (API aspects)
+        continue-on-error: true
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/capture_naranjax_aspects_cdp.py --sync --apply
+
       - name: Actualizar promos Payway y shoppings (watchlist)
         continue-on-error: true
         env:
