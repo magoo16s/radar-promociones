@@ -15,6 +15,25 @@ def _get(obj, *keys):
                 return v.strip()
     return ""
 
+
+MESES_ES = {
+    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6,
+    "julio": 7, "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10,
+    "noviembre": 11, "diciembre": 12,
+}
+
+def _parse_fecha_es(text):
+    if not text:
+        return ""
+    m = re.search(r"(\d{1,2})\s+de\s+([a-záéíóú]+)\s+(?:de|del)\s+(\d{4})", text.lower())
+    if not m:
+        return ""
+    dia, mes_txt, anio = int(m.group(1)), m.group(2), int(m.group(3))
+    mes = MESES_ES.get(mes_txt)
+    if not mes:
+        return ""
+    return f"{anio:04d}-{mes:02d}-{dia:02d}"
+
 def _parse_int(text, default=0):
     if not text:
         return default
@@ -63,22 +82,47 @@ def fetch_uala_promos():
         detail_txt = " | ".join(
             filter(None, [_get(p, "previewDescription"), _get(p, "mobileDetail"), extra_txt])
         )
-        vigencia = _get(p, "mobileDate", "PromotionSpecs") or "Vigente"
-        rubro = _get(p, "PromotionCategory") or "General"
-        url_promo = _get(p, "urlDeLaPromocion") or URL
-        if url_promo.startswith("/"):
-            url_promo = "https://www.uala.com.ar" + url_promo
-
-        pct_match = re.search(r"(\d{1,3})\s*%", f"{title} {detail_txt}")
-        pct = int(pct_match.group(1)) if pct_match else 0
-        tope_int = _parse_int(extra_txt, default=0)
-
         fields = p.get("fields") if isinstance(p.get("fields"), dict) else p
+        specs_list = fields.get("PromotionSpecs") or []
+        specs = specs_list[0].get("fields", {}) if specs_list and isinstance(specs_list[0], dict) else {}
+        cats_list = fields.get("PromotionCategory") or []
+        cat_name = cats_list[0].get("fields", {}).get("Category", "") if cats_list and isinstance(cats_list[0], dict) else ""
+
+        vigencia = _get(p, "mobileDate", "PromotionSpecs") or "Vigente"
+        clave = "uala_" + hashlib.sha1(f"{brand}|{title}|{vigencia}".encode()).hexdigest()[:16]
+
+        vig_spec = (specs.get("PromotionDate") or "").strip()
+        fecha_fin = _parse_fecha_es(vig_spec)
+        if vig_spec:
+            vigencia_out = vig_spec
+        else:
+            vigencia_out = vigencia
+
+        rubro = cat_name.strip() or _get(p, "PromotionCategory") or "General"
+        url_promo = _get(p, "urlDeLaPromocion") or URL
+        if url_promo and not url_promo.startswith("http"):
+            if url_promo.startswith("/"):
+                url_promo = "https://www.uala.com.ar" + url_promo
+            else:
+                url_promo = "https://www.uala.com.ar/promociones/" + url_promo
+
+        titular_spec = (specs.get("titularDescuento") or "").strip()
+        pct_match = re.search(r"(\d{1,3})\s*%", f"{titular_spec} {title} {detail_txt}")
+        pct = int(pct_match.group(1)) if pct_match else 0
+
+        cashback_txt = (specs.get("PromotionCashback") or "").strip()
+        tope_int = _parse_int(cashback_txt, default=0) if ("$" in cashback_txt or "ars" in cashback_txt.lower()) else 0
+        frecuencia_tope = cashback_txt if cashback_txt and cashback_txt.lower() not in ("no aplica", "-") else "Consultar"
+
+        dias_list = specs.get("PromotionDays") or []
+        dias_semana = ", ".join(d for d in dias_list if isinstance(d, str) and d.strip()) or "Consultar"
+
+        pagos_list = specs.get("promotionPayment") or []
+        medio_pago = ", ".join(x for x in pagos_list if isinstance(x, str) and x.strip()) or "Ualá"
+
         is_mas = bool(fields.get("isUalaMas"))
         promo_type = _get(p, "promotionType").lower()
-        loyalty = "Reintegro" if ("reintegro" in detail_txt.lower() or "cashback" in promo_type) else "Descuento Directo"
-
-        clave = "uala_" + hashlib.sha1(f"{brand}|{title}|{vigencia}".encode()).hexdigest()[:16]
+        loyalty = "Reintegro" if ("reintegro" in f"{titular_spec} {title} {detail_txt}".lower() or "cashback" in promo_type) else "Descuento Directo"
         items.append({
             "clave_externa": clave,
             "entidad": "Ualá",
@@ -86,13 +130,14 @@ def fetch_uala_promos():
             "segmento": "Ualá+" if is_mas else "Cartera General",
             "rubro": rubro,
             "comercio": brand or title,
-            "dias_semana": "Consultar",
+            "dias_semana": dias_semana,
             "porcentaje": pct,
             "tope_reintegro": tope_int,
-            "frecuencia_tope": "Consultar",
-            "medio_pago": "Ualá",
+            "frecuencia_tope": frecuencia_tope,
+            "medio_pago": medio_pago,
             "cuotas_sin_interes": 0,
-            "vigencia_detalle": f"{title} — {vigencia}" if title and title != brand else vigencia,
+            "vigencia_detalle": f"{title} — {vigencia_out}" if title and title != brand else vigencia_out,
+            "fecha_fin": fecha_fin,
             "fuente": "Ualá Next.js",
             "activa": 1,
             "ultima_actualizacion": now_iso,
@@ -146,7 +191,7 @@ def main():
                     medio_pago = ?, vigencia_detalle = ?, fuente = ?, activa = ?,
                     ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
                     estado_auditoria = ?, ultima_verificacion = ?, exclusiones_criticas = ?
-                WHERE clave_externa = ?
+                WHERE clave_externa = ? AND COALESCE(en_revision, 0) = 0
             """,
             "args": [
                 {"type": "text", "value": x["entidad"]},

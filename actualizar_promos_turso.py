@@ -7489,7 +7489,7 @@ SET
     medio_pago = ?, cuotas_sin_interes = ?, vigencia_detalle = ?, fuente = ?,
     activa = ?, ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
     estado_auditoria = ?, ultima_verificacion = ?
-WHERE clave_externa = ?
+WHERE clave_externa = ? AND COALESCE(en_revision, 0) = 0
 """
 
 SQL_INSERT_UALA_IF_MISSING = """
