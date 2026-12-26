@@ -1,8 +1,8 @@
 {
   "1986": {
     "nota": "Combustibles · YPF · 10% · Lunes · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
+    "tope_reintegro": 5000,
+    "frecuencia_tope": "Por semana",
     "vigencia_detalle": null,
     "sin_tope_confirmado": false
   },
