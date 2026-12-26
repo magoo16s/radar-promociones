@@ -118,7 +118,11 @@ def main():
         ce = (row.get("clave_externa") or "").strip()
         if ce:
             by_clave[ce] = row
-        key = (_norm(row.get("comercio") or ""), row.get("porcentaje"))
+        key = (
+            _norm(row.get("comercio") or ""),
+            row.get("porcentaje"),
+            _norm(row.get("canal_valido") or ""),
+        )
         by_key.setdefault(key, []).append(row)
 
     now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -129,11 +133,12 @@ def main():
     for item in candidatas:
         comercio = (item.get("comercio") or "").strip()
         pct = item.get("descuento_pct")
+        canal_item = CANAL_MAP.get(item.get("canal"), "Consultar en app Mercado Pago")
         clave = f"mp_hub:{item.get('mp_id')}" if item.get("mp_id") else ""
 
         match = by_clave.get(clave) if clave else None
         if not match:
-            matches = by_key.get((_norm(comercio), pct), [])
+            matches = by_key.get((_norm(comercio), pct, _norm(canal_item)), [])
             match = matches[0] if matches else None
 
         if not match:
@@ -210,8 +215,12 @@ def main():
         stmts.append({
             "sql": """
                 UPDATE promociones
-                SET rubro = COALESCE(NULLIF(rubro, ''), ?),
-                    dias_semana = COALESCE(NULLIF(?, ''), dias_semana),
+                SET tipo_entidad = 'Billetera',
+                    rubro = COALESCE(NULLIF(rubro, ''), ?),
+                    dias_semana = CASE
+                        WHEN TRIM(COALESCE(dias_semana, '')) IN ('', 'Consultar') THEN COALESCE(NULLIF(?, ''), dias_semana)
+                        ELSE dias_semana
+                    END,
                     canal_valido = COALESCE(NULLIF(canal_valido, ''), ?),
                     fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin),
                     ultima_actualizacion = ?,
