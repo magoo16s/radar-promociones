@@ -3678,7 +3678,7 @@ def listar_promociones(
             if not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
                 continue
         texto_zona = " ".join(str(item.get(k) or "") for k in ("comercio", "titulo", "descripcion", "legales", "exclusiones_criticas"))
-        if zona and not coincide_zona_jerarquica(zona, str(item.get("zona_geografica", "Todo el país")), texto_zona):
+        if zona_exp and not coincide_zona_jerarquica(zona_exp, str(item.get("zona_geografica", "Todo el país")), texto_zona):
             continue
 
         ahorro, neto = calcular_ahorro(
