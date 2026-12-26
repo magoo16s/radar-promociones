@@ -74,6 +74,7 @@ SELECT
     segmento,
     rubro,
     comercio,
+    COALESCE(canal_valido, '') AS canal_valido,
     dias_semana,
     porcentaje,
     tope_reintegro,
@@ -339,8 +340,9 @@ def verificar_mercado_pago(
     - Cantidad total >= min_esperadas.
     - Presencia de comercios esperados (normalizados).
     - Ausencia de duplicados por clave_externa no vacía o por firma semántica
-      (comercio + días + porcentaje + cuotas, y si ambos son 0, incluye vigencia_detalle),
-      evitando falsos positivos cuando un comercio ofrece descuento % y cuotas por separado.
+      (comercio + días + porcentaje + cuotas + canal_valido, y si ambos son 0, incluye vigencia_detalle),
+      evitando falsos positivos cuando un comercio ofrece descuento % y cuotas por separado
+      o beneficios diferenciados por canal (online vs presencial).
     """
     mp_rows = [
         r
@@ -366,13 +368,14 @@ def verificar_mercado_pago(
 
         com_n = normalizar_clave(str(row.get("comercio") or ""))
         dias_n = normalizar_clave(str(row.get("dias_semana") or ""))
+        canal_n = normalizar_clave(str(row.get("canal_valido") or ""))
         pct = _to_int_safe(row.get("porcentaje"))
         cuotas = _to_int_safe(row.get("cuotas_sin_interes"))
         if pct == 0 and cuotas == 0:
             vig_n = normalizar_clave(str(row.get("vigencia_detalle") or ""))
-            firma: Tuple[Any, ...] = (com_n, dias_n, pct, cuotas, vig_n)
+            firma: Tuple[Any, ...] = (com_n, dias_n, pct, cuotas, canal_n, vig_n)
         else:
-            firma = (com_n, dias_n, pct, cuotas)
+            firma = (com_n, dias_n, pct, cuotas, canal_n)
         por_firma[firma].append(row)
 
     pares_reportados: set[Tuple[int, ...]] = set()

@@ -24,6 +24,7 @@ def _promo(
     en_revision: int = 0,
     activa: int = 1,
     clave_externa: str = "",
+    canal_valido: str = "",
 ) -> dict:
     return {
         "id": pid,
@@ -32,6 +33,7 @@ def _promo(
         "segmento": "Cartera General",
         "rubro": "Supermercados",
         "comercio": comercio,
+        "canal_valido": canal_valido,
         "dias_semana": dias_semana,
         "porcentaje": porcentaje,
         "tope_reintegro": tope_reintegro,
@@ -302,6 +304,219 @@ class TestMercadoPago:
         assert len(res["duplicados"]) == 2
         criterios = {d["criterio"] for d in res["duplicados"]}
         assert criterios == {"clave_externa", "comercio_beneficio"}
+
+    def test_mp_distingue_online_vs_presencial_por_canal_valido(self):
+        assert "canal_valido" in aud.SQL_SELECT_ACTIVAS_TURSO
+        filas = _dataset_mp_sano() + [
+            _promo(
+                1965,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="Farmalife",
+                porcentaje=20,
+                tope_reintegro=0,
+                dias_semana="Todos los días",
+                vigencia_detalle="Hasta 2027-01-01",
+                canal_valido="Solo online",
+                clave_externa="mp_hub:181eb74a",
+            ),
+            _promo(
+                2016,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="Farmalife",
+                porcentaje=20,
+                tope_reintegro=0,
+                dias_semana="Todos los días",
+                vigencia_detalle="Hasta 2027-01-01",
+                canal_valido="Solo presencial en local",
+                clave_externa="mp_hub:23d858de",
+            ),
+            _promo(
+                1966,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="Buses Lep",
+                porcentaje=15,
+                tope_reintegro=0,
+                dias_semana="Miércoles",
+                vigencia_detalle="Hasta 2027-01-01",
+                canal_valido="Solo presencial en local",
+                clave_externa="mp_hub:81fa9f1e",
+            ),
+            _promo(
+                2170,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="Buses Lep",
+                porcentaje=15,
+                tope_reintegro=0,
+                dias_semana="Miércoles",
+                vigencia_detalle="Hasta 2026-12-31",
+                canal_valido="Solo online",
+                clave_externa="mp_hub:ab67f995",
+            ),
+            _promo(
+                1989,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="The Food Market",
+                porcentaje=25,
+                tope_reintegro=0,
+                dias_semana="Lunes, Domingo",
+                vigencia_detalle="Hasta 2027-01-01",
+                canal_valido="Solo online",
+                clave_externa="mp_hub:50f2d464",
+            ),
+            _promo(
+                1990,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="The Food Market",
+                porcentaje=25,
+                tope_reintegro=0,
+                dias_semana="Lunes, Domingo",
+                vigencia_detalle="Hasta 2027-01-01",
+                canal_valido="Solo presencial en local",
+                clave_externa="mp_hub:68ee61a2",
+            ),
+        ]
+        res = aud.verificar_mercado_pago(filas, min_esperadas=14)
+        assert res["ok"] is True
+        assert res["duplicados"] == []
+
+        # Si hay dos filas en el mismo canal, sí debe marcarse como duplicado real
+        filas.append(
+            _promo(
+                9999,
+                entidad="Mercado Pago",
+                tipo_entidad="Billetera",
+                comercio="Farmalife",
+                porcentaje=20,
+                tope_reintegro=0,
+                dias_semana="Todos los días",
+                vigencia_detalle="Hasta 2027-01-01",
+                canal_valido="Solo online",
+                clave_externa="mp_hub:otro",
+            )
+        )
+        res_dupe = aud.verificar_mercado_pago(filas, min_esperadas=14)
+        assert res_dupe["ok"] is False
+        assert len(res_dupe["duplicados"]) == 1
+        assert res_dupe["duplicados"][0]["ids"] == [1965, 9999]
+
+    def test_sync_mp_hub_turso_canal_y_update_sin_pisar_overrides(self, monkeypatch, tmp_path):
+        import sqlite3
+        from scripts import sync_mp_hub_turso as sync_mp
+
+        candidatas = [
+            {
+                "comercio": "Farmalife",
+                "categoria": "Salud",
+                "descuento_pct": 20,
+                "canal": "online",
+                "dias": "Todos los días",
+                "fecha_fin": "2027-01-01",
+                "mp_id": "new-online-uuid",
+            },
+            {
+                "comercio": "ChangoMás",
+                "categoria": "Súper",
+                "descuento_pct": 15,
+                "canal": "in-store",
+                "dias": "Jue",
+                "fecha_fin": "2027-02-01",
+                "mp_id": "chango-uuid",
+            },
+        ]
+        cand_file = tmp_path / "mp_hub_candidatas.json"
+        cand_file.write_text(json.dumps(candidatas), encoding="utf-8")
+        monkeypatch.setattr(sync_mp, "CANDIDATAS_PATH", cand_file)
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE promociones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entidad TEXT, tipo_entidad TEXT, segmento TEXT, rubro TEXT, comercio TEXT,
+                dias_semana TEXT, porcentaje INTEGER, tope_reintegro INTEGER, frecuencia_tope TEXT,
+                medio_pago TEXT, cuotas_sin_interes INTEGER, vigencia_detalle TEXT,
+                fuente TEXT, activa INTEGER, ultima_actualizacion TEXT, zona_geografica TEXT,
+                canal_valido TEXT, rail_pago TEXT, url_fuente TEXT, fecha_fin TEXT,
+                en_revision INTEGER, clave_externa TEXT
+            )
+            """
+        )
+        # Existente presencial sin clave_externa: NO debe machear con candidata online
+        conn.execute(
+            """
+            INSERT INTO promociones (
+                id, entidad, tipo_entidad, rubro, comercio, dias_semana, porcentaje,
+                tope_reintegro, frecuencia_tope, vigencia_detalle, fuente, activa,
+                canal_valido, fecha_fin, en_revision, clave_externa
+            ) VALUES (
+                2016, 'Mercado Pago', 'Billetera', 'Salud', 'Farmalife', 'Todos los días', 20,
+                0, 'Consultar en app', 'Hasta 2027-01-01', 'mp_infinity_slots', 1,
+                'Solo presencial en local', '2027-01-01', 0, ''
+            )
+            """
+        )
+        # Existente legacy Fintech con overrides manuales (tope, frecuencia, dias, vigencia)
+        conn.execute(
+            """
+            INSERT INTO promociones (
+                id, entidad, tipo_entidad, rubro, comercio, dias_semana, porcentaje,
+                tope_reintegro, frecuencia_tope, vigencia_detalle, fuente, activa,
+                canal_valido, fecha_fin, en_revision, clave_externa
+            ) VALUES (
+                739, 'Mercado Pago', 'Fintech', 'Supermercados', 'ChangoMás', 'Martes', 15,
+                6000, 'Por semana', 'Martes pagando con Mercado Pago · Hasta 2027-01-01',
+                'Base Inicial', 1, 'Solo presencial en local', '2027-01-01', 0, 'mp_hub:chango-uuid'
+            )
+            """
+        )
+        conn.commit()
+
+        def fake_turso_exec(statements):
+            results = []
+            for st in statements:
+                args = [
+                    None if a.get("type") == "null" else (int(a["value"]) if a.get("type") == "integer" else a.get("value"))
+                    for a in st.get("args", [])
+                ]
+                cur = conn.execute(st["sql"], args)
+                cols = [d[0] for d in cur.description] if cur.description else []
+                rows = [dict(r) for r in cur.fetchall()] if cur.description else []
+                results.append({"cols": cols, "rows": rows})
+            conn.commit()
+            return results
+
+        monkeypatch.setattr(sync_mp, "_turso_exec", fake_turso_exec)
+        monkeypatch.setattr("sys.argv", ["sync_mp_hub_turso.py", "--apply"])
+        sync_mp.main()
+
+        rows = {
+            r["id"]: dict(r)
+            for r in conn.execute("SELECT * FROM promociones ORDER BY id").fetchall()
+        }
+        # Farmalife online se inserta aparte sin pisar el presencial id=2016
+        farmalife_rows = [r for r in rows.values() if r["comercio"] == "Farmalife"]
+        assert len(farmalife_rows) == 2
+        assert {r["canal_valido"] for r in farmalife_rows} == {
+            "Solo online",
+            "Solo presencial en local",
+        }
+        # id=739 normalizó tipo_entidad='Billetera' y preservó overrides manuales
+        r739 = rows[739]
+        assert r739["tipo_entidad"] == "Billetera"
+        assert r739["dias_semana"] == "Martes"
+        assert r739["tope_reintegro"] == 6000
+        assert r739["frecuencia_tope"] == "Por semana"
+        assert r739["vigencia_detalle"] == "Martes pagando con Mercado Pago · Hasta 2027-01-01"
+        assert r739["en_revision"] == 0
+        assert r739["fecha_fin"] == "2027-02-01"
+        conn.close()
 
 
 class TestTopesSospechososYDiscrepanciasPct:
