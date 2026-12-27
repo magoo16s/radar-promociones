@@ -422,9 +422,9 @@ def detectar_dia_en_pregunta(pregunta_norm: str) -> Optional[str]:
         if re.search(rf"\b{clave}\b", pregunta_norm):
             return nombre
     if re.search(r"\bhoy\b", pregunta_norm):
-        return DIAS_SEMANA_ES[datetime.now().weekday()]
+        return DIAS_SEMANA_ES[datetime.now(TZ_ART).weekday()]
     if re.search(r"\bmanana\b", pregunta_norm):
-        return DIAS_SEMANA_ES[(datetime.now().weekday() + 1) % 7]
+        return DIAS_SEMANA_ES[(datetime.now(TZ_ART).weekday() + 1) % 7]
     return None
 
 
@@ -1174,7 +1174,7 @@ def consultar_promos_para_asistente(
     max_items: int = 12,
 ):
     pregunta_norm = _expandir_aliases_busqueda(pregunta)
-    dia_hoy = DIAS_SEMANA_ES[datetime.now().weekday()]
+    dia_hoy = DIAS_SEMANA_ES[datetime.now(TZ_ART).weekday()]
     dia_pregunta = detectar_dia_en_pregunta(pregunta_norm)
 
     if dia_pregunta:
@@ -1665,7 +1665,7 @@ def _truncar_texto(valor: Any, max_chars: int = MAX_CHARS_TEXTO_PROMO) -> str:
 
 def armar_contexto_promos(items: List[dict], filtros: dict) -> str:
     bancos_txt = ", ".join(filtros["bancos"]) if filtros["bancos"] else "Todos"
-    dia_ref = filtros["dia"] or DIAS_SEMANA_ES[datetime.now().weekday()]
+    dia_ref = filtros["dia"] or DIAS_SEMANA_ES[datetime.now(TZ_ART).weekday()]
     dia_hoy = filtros.get("dia_hoy") or dia_ref
     monto = filtros["monto"]
     monto_txt = (
@@ -2207,7 +2207,7 @@ def armar_respuesta_respaldo_local(
         detalle_error,
     )
 
-    dia_ref = filtros.get("dia") or DIAS_SEMANA_ES[datetime.now().weekday()]
+    dia_ref = filtros.get("dia") or DIAS_SEMANA_ES[datetime.now(TZ_ART).weekday()]
     bancos = filtros.get("bancos") or []
     monto = filtros.get("monto")
     division = filtros.get("division_optima")
@@ -3279,7 +3279,7 @@ def _buscar_promo_para_reporte(
 
 def _registrar_reporte_en_db(promo_id: int, motivo: str) -> dict:
     """Incrementa reportes en Turso (o SQLite) y marca en_revision = 1 si reportes >= 2."""
-    ahora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    ahora = datetime.now(TZ_ART).strftime("%d/%m/%Y %H:%M")
 
     if usar_turso():
         resultados = turso_execute_pipeline([
