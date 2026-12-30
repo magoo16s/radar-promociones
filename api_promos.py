@@ -266,6 +266,23 @@ RUBROS_CERCANOS = {
     "hogar y construccion": ("hogar y construccion", "electro y tecnologia"),
 }
 
+_RUBRO_CANONICO_MAP = {
+    "combustible": "Combustibles",
+    "combustibles": "Combustibles",
+}
+
+_RUBROS_EQUIVALENTES_FILTRO = {
+    "combustible": ("combustibles", "combustible"),
+    "combustibles": ("combustibles", "combustible"),
+}
+
+
+def _normalizar_rubro_canonico(rubro: Any) -> str:
+    limpio = str(rubro or "").strip()
+    if not limpio:
+        return ""
+    return _RUBRO_CANONICO_MAP.get(normalizar_texto(limpio), limpio)
+
 URLS_OFICIALES_ENTIDAD = {
     "banco macro": "https://www.macro.com.ar/beneficios",
     "banco galicia": "https://www.galicia.ar/personas/beneficios",
@@ -1040,11 +1057,14 @@ def _resolver_rubros_filtro(
     threshold: float = 0.80,
 ) -> set:
     """
-    Resuelve un rubro consultado: coincidencia directa -> expandida/sinónimo -> fallback fuzzy.
+    Resuelve un rubro consultado: equivalencia canónica -> coincidencia directa -> expandida/sinónimo -> fallback fuzzy.
     """
     rn = normalizar_texto(rubro_consulta)
     if not rn or rn == "todos":
         return set()
+    equivalentes_exactos = _RUBROS_EQUIVALENTES_FILTRO.get(rn)
+    if equivalentes_exactos is not None:
+        return {r for r in equivalentes_exactos if r in rubros_disponibles}
     if rn in rubros_disponibles:
         return {rn}
     expandidos = {r for r in RUBROS_CERCANOS.get(rn, ()) if r in rubros_disponibles}
@@ -1052,8 +1072,11 @@ def _resolver_rubros_filtro(
         return expandidos
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
         rubro_key = normalizar_texto(rubro_nombre)
-        if rn in sin_set and rubro_key in rubros_disponibles:
-            return {rubro_key}
+        if rn in sin_set:
+            candidatos_sin = _RUBROS_EQUIVALENTES_FILTRO.get(rubro_key, (rubro_key,))
+            encontrados = {r for r in candidatos_sin if r in rubros_disponibles}
+            if encontrados:
+                return encontrados
     return {r for r in rubros_disponibles if _coincide_rubro_fuzzy(rn, r, threshold=threshold)}
 
 
@@ -3674,6 +3697,7 @@ def listar_promociones(
             continue
         if rubro_activo and normalizar_texto(item["rubro"]) not in rubros_resueltos:
             continue
+        item["rubro"] = _normalizar_rubro_canonico(item.get("rubro")) or item.get("rubro")
         if dia and dia.lower() != "todos los días":
             if not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
                 continue

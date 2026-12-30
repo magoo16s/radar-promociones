@@ -2989,7 +2989,22 @@ def _deduplicar_patagonia_html_vs_playdigital(
     return deduplicar_candidatas_inteligente(combinadas)
 
 
-def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[str]]:
+def _filtrar_bancos_ola1(filtro: str = "") -> List[Dict[str, Any]]:
+    """Filtra PLAYDIGITAL_BANCOS_OLA1 por entidad, URL o alias 'ola1'."""
+    f_norm = normalizar_clave(filtro)
+    if not f_norm:
+        return list(PLAYDIGITAL_BANCOS_OLA1)
+    return [
+        cfg
+        for cfg in PLAYDIGITAL_BANCOS_OLA1
+        if f_norm in normalizar_clave(f"{cfg['entidad']} {cfg['url']} ola1")
+    ]
+
+
+def recolectar_promos_bancos_ola1(
+    hoy_iso: str = "",
+    filtro_entidad: str = "",
+) -> Tuple[List[dict], List[str]]:
     """
     Recolecta promos de bancos Ola 1 (BBVA, ICBC, Patagonia, Hipotecario, Credicoop, Comafi)
     vía Play Digital Slots (y portal HTML dedicado para Banco Patagonia) con aislamiento
@@ -3000,7 +3015,8 @@ def recolectar_promos_bancos_ola1(hoy_iso: str = "") -> Tuple[List[dict], List[s
 
     promos_total: List[dict] = []
     logs_ola1: List[str] = []
-    for cfg in PLAYDIGITAL_BANCOS_OLA1:
+    bancos_objetivo = _filtrar_bancos_ola1(filtro_entidad)
+    for cfg in bancos_objetivo:
         entidad = cfg["entidad"]
         extraidas_pd: List[dict] = []
         try:
@@ -4329,16 +4345,8 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}", ""
-        if "macro.com.ar" in url:
-            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=100)
-        if "santander.com.ar" in url:
-            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Banco Santander", limit=100)
 
         raw = resp.text
-        promos_detectadas = len(
-            re.findall(r"(?:reintegro|descuento|cuotas sin inter[eé]s|\b(?:15|20|25|30|35|40|50)%)", raw, flags=re.I)
-        )
-
         bloques: List[str] = []
         if BeautifulSoup is not None:
             soup = BeautifulSoup(raw, "html.parser")
@@ -4357,8 +4365,32 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
                 if 45 <= len(txt) <= 450 and ("%" in txt or "tope" in txt.lower() or "reintegro" in txt.lower()):
                     if txt not in bloques:
                         bloques.append(txt)
-        texto_limpio = "\n".join(bloques[:28])
-        return True, f"HTTP {resp.status_code} · {promos_detectadas} reglas activas", texto_limpio
+        bloques_recortados = bloques[:28]
+        texto_limpio = "\n".join(bloques_recortados)
+        if not texto_limpio:
+            return (
+                False,
+                f"HTTP {resp.status_code} · 0 bloques HTML parseables (portal sin rama API o SPA)",
+                "",
+            )
+        promos_detectadas = len(
+            re.findall(
+                r"(?:reintegro|descuento|cuotas sin inter[eé]s|\b(?:15|20|25|30|35|40|50)%)",
+                texto_limpio,
+                flags=re.I,
+            )
+        )
+        if promos_detectadas == 0:
+            return (
+                False,
+                f"HTTP {resp.status_code} · 0 señales promocionales en HTML",
+                "",
+            )
+        return (
+            True,
+            f"HTTP {resp.status_code} · {len(bloques_recortados)} bloques HTML ({promos_detectadas} señales)",
+            texto_limpio,
+        )
     except Exception as exc:
         return False, f"Sin acceso directo ({type(exc).__name__})", ""
 
@@ -5480,6 +5512,11 @@ def _es_fila_curada(row: dict) -> bool:
     return str(row.get("clave_externa") or "").strip().lower().startswith("curada:")
 
 
+def _es_fila_en_revision(row: dict) -> bool:
+    estado = normalizar_clave(str(row.get("estado_auditoria") or ""))
+    return int(row.get("en_revision") or 0) == 1 or estado == "en revision"
+
+
 def _elegir_rubro_en_update(
     rubro_existente: str,
     rubro_nuevo: str,
@@ -6100,6 +6137,9 @@ def _construir_stmts_promos_curadas(
         existente = existentes_por_clave.get(clave_ext)
         if existente is not None:
             pid = existente["id"]
+            if _es_fila_en_revision(existente):
+                ids_actualizados.add(pid)
+                continue
             ids_actualizados.add(pid)
             stmts.append((
                 """
@@ -6129,7 +6169,7 @@ def _construir_stmts_promos_curadas(
                     exclusiones_habituales_texto = ?,
                     estado_auditoria = 'Verificada',
                     activa = 1
-                WHERE id = ?
+                WHERE id = ? AND COALESCE(en_revision, 0) = 0
                 """,
                 (
                     entidad,
@@ -6620,7 +6660,8 @@ def ejecutar_actualizacion_turso(
             pipeline_url,
             turso_token,
             "SELECT id, entidad, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
-            "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, activa, "
+            "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, "
+            "COALESCE(en_revision, 0) AS en_revision, activa, "
             "url_fuente, ultima_verificacion, clave_externa, url_fuente_es_generica, url_comercio_oficial, "
             "exclusiones_criticas, exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto "
             "FROM promociones",
@@ -6810,6 +6851,13 @@ def ejecutar_actualizacion_turso(
                 pid = existente["id"]
                 if pid in ids_actualizados:
                     continue
+                if _es_fila_en_revision(existente):
+                    ids_actualizados.add(pid)
+                    print(
+                        f"[INFO] UPDATE omitido por en_revision=1 en "
+                        f"id={pid} {pm['entidad']} · {pm['comercio']}"
+                    )
+                    continue
                 fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
                 fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
                 freq_tope_nueva = str(pm.get("frecuencia_tope") or "").strip()
@@ -6953,7 +7001,7 @@ def ejecutar_actualizacion_turso(
                         exclusiones_habituales_texto = ?,
                         estado_auditoria = ?,
                         activa = 1
-                    WHERE id = ?
+                    WHERE id = ? AND COALESCE(en_revision, 0) = 0
                     """,
                     (
                         pm["porcentaje"],
@@ -6996,7 +7044,7 @@ def ejecutar_actualizacion_turso(
                 ))
                 if rubro_final_update != rubro_existente and rubro_existente != "Otros":
                     write_stmts.append((
-                        "UPDATE promociones SET rubro = ? WHERE id = ?",
+                        "UPDATE promociones SET rubro = ? WHERE id = ? AND COALESCE(en_revision, 0) = 0",
                         (rubro_final_update, pid),
                     ))
                 actualizadas += 1
@@ -7138,6 +7186,7 @@ def ejecutar_actualizacion_turso(
         write_stmts.append((
             "UPDATE promociones SET frecuencia_tope = 'Sin tope' "
             "WHERE activa = 1 "
+            "AND COALESCE(en_revision, 0) = 0 "
             "AND COALESCE(tope_reintegro, 0) = 0 "
             "AND LOWER(COALESCE(frecuencia_tope, '')) != 'sin tope' "
             "AND ("
@@ -7152,6 +7201,7 @@ def ejecutar_actualizacion_turso(
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Verificada' "
             "WHERE activa = 1 "
+            "AND COALESCE(en_revision, 0) = 0 "
             "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') = 'Verificada_parcial' "
             "AND COALESCE(fecha_fin, '') != '' "
@@ -7169,6 +7219,7 @@ def ejecutar_actualizacion_turso(
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Pendiente_verificacion' "
             "WHERE activa = 1 "
+            "AND COALESCE(en_revision, 0) = 0 "
             "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión') "
             "AND COALESCE(fecha_fin, '') = '' "
@@ -7183,6 +7234,7 @@ def ejecutar_actualizacion_turso(
         write_stmts.append((
             "UPDATE promociones SET estado_auditoria = 'Verificada_parcial' "
             "WHERE activa = 1 "
+            "AND COALESCE(en_revision, 0) = 0 "
             "AND COALESCE(clave_externa, '') NOT LIKE 'curada:%' "
             "AND COALESCE(estado_auditoria, 'Verificada') NOT IN ('Vencida', 'En revisión', 'Pendiente_verificacion') "
             "AND COALESCE(url_fuente_es_generica, 0) = 1 "
@@ -7203,6 +7255,8 @@ def ejecutar_actualizacion_turso(
         alertas_actualizadas = 0
         for row in existentes:
             pid = row["id"]
+            if _es_fila_en_revision(row):
+                continue
             nueva_alerta = calcular_alerta_vencimiento(
                 hoy,
                 str(row.get("vigencia_detalle") or ""),
@@ -7461,7 +7515,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--fuente",
         default="",
-        help="Filtro opcional por entidad/nombre para --dry-run (ej: supervielle).",
+        help="Filtro opcional por entidad/nombre para --dry-run (ej: supervielle, patagonia).",
     )
     return parser.parse_args(argv)
 
@@ -7568,7 +7622,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f for f in FEEDS_OFICIALES
             if not filtro or filtro in normalizar_clave(f"{f['entidad']} {f['nombre']} {f['url']}")
         ]
-        if not feeds:
+        bancos_ola1 = _filtrar_bancos_ola1(filtro)
+        if not feeds and not bancos_ola1:
             print(f"[WARN] Ninguna fuente coincide con --fuente={args.fuente!r}.")
             return 1
         for feed in feeds:
@@ -7593,6 +7648,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"{p['cuotas_sin_interes']}c | tope={p['tope_reintegro']} ({p['frecuencia_tope'] or '-'}) | "
                     f"{p['dias_semana']} | hasta {p['fecha_fin'] or '-'}"
                 )
+        if bancos_ola1:
+            promos_ola1, logs_ola1 = recolectar_promos_bancos_ola1(
+                hoy_iso=hoy_iso,
+                filtro_entidad=filtro,
+            )
+            promos_ola1 = desdoblar_promos_agrupadas(promos_ola1)
+            for log_line in logs_ola1:
+                print(f"[DRY-RUN][OLA1] {log_line}")
+            for cfg in bancos_ola1:
+                ent_cfg = cfg["entidad"]
+                promos_ent = [
+                    p for p in promos_ola1
+                    if normalizar_clave(str(p.get("entidad") or "")) == normalizar_clave(ent_cfg)
+                ]
+                print(f"[DRY-RUN] {ent_cfg} (Ola 1): ok={len(promos_ent) > 0} | parseadas={len(promos_ent)}")
+                for p in promos_ent[:5]:
+                    print(
+                        f"  - {p['comercio']} [{p['rubro']}] | {p['porcentaje']}% / "
+                        f"{p['cuotas_sin_interes']}c | tope={p['tope_reintegro']} ({p['frecuencia_tope'] or '-'}) | "
+                        f"{p['dias_semana']} | hasta {p['fecha_fin'] or '-'}"
+                    )
         return 0
 
     turso_url = os.getenv("TURSO_DATABASE_URL", "").strip()
