@@ -1255,21 +1255,24 @@ def consultar_promos_para_asistente(
             ahorro, neto = 0.0, 0.0
         item["ahorro_simulado"] = ahorro
         item["neto_simulado"] = neto
-        dias_norm = normalizar_texto(item.get("dias_semana", ""))
         item["aplica_dia_referencia"] = bool(
             dia_ref_norm
-            and (
-                "todos los dias" in dias_norm
-                or dias_norm == "todos"
-                or re.search(rf"\b{re.escape(dia_ref_norm)}\b", dias_norm)
-            )
+            and _coincide_dia_promo(str(item.get("dias_semana", "")), dia_referencia) > 0
         )
         todas_vigentes.append(item)
         if not bancos_norm or normalizar_texto(item.get("entidad", "")) in bancos_resueltos:
             filtradas.append(item)
 
+    entidades_catalogo_norm = set(URLS_OFICIALES_ENTIDAD.keys()) | {
+        normalizar_texto(it.get("entidad", "")) for it in filtradas if it.get("entidad")
+    } | entidades_disponibles_norm
+    entidades_mencionadas_pregunta, pregunta_sin_entidades = _detectar_entidades_en_consulta(
+        pregunta_norm,
+        entidades_catalogo_norm,
+    )
+
     tokens = [
-        t for t in re.findall(r"[a-z0-9]+", pregunta_norm)
+        t for t in re.findall(r"[a-z0-9]+", pregunta_sin_entidades if entidades_mencionadas_pregunta else pregunta_norm)
         if len(t) >= 3 and t not in STOPWORDS_ES and t not in DIAS_MAP and not t.isdigit()
     ]
     tokens_set = set(tokens)
@@ -1287,9 +1290,6 @@ def consultar_promos_para_asistente(
             ):
                 tokens_zona_fuzzy.add(t)
 
-    entidades_catalogo_norm = set(URLS_OFICIALES_ENTIDAD.keys()) | {
-        normalizar_texto(it.get("entidad", "")) for it in filtradas if it.get("entidad")
-    }
     tokens_entidades_set = set()
     for ent_key in entidades_catalogo_norm:
         tokens_entidades_set.update(re.findall(r"[a-z0-9]+", ent_key))
@@ -1315,9 +1315,10 @@ def consultar_promos_para_asistente(
             tokens_entidad_fuzzy.add(t)
 
     rubros_objetivo = set()
+    pregunta_para_rubros = pregunta_sin_entidades if entidades_mencionadas_pregunta else pregunta_norm
     for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
         if any(
-            (re.search(rf"\b{re.escape(sin)}\b", pregunta_norm) is not None)
+            (re.search(rf"\b{re.escape(sin)}\b", pregunta_para_rubros) is not None)
             if " " in sin
             else (sin in tokens_set)
             for sin in sin_set
@@ -1403,6 +1404,8 @@ def consultar_promos_para_asistente(
                 )
             )
 
+        if entidades_mencionadas_pregunta and entidad_n in entidades_mencionadas_pregunta:
+            score += 10
         if rubro_n in rubros_objetivo:
             score += 4
         elif rubro_n in rubros_objetivo_fuzzy:
@@ -1441,7 +1444,12 @@ def consultar_promos_para_asistente(
         dia and normalizar_texto(dia) not in {"todos", "todos los dias"}
     )
     tiene_criterio_busqueda = bool(
-        tokens_comercio_q or rubros_objetivo or rubros_objetivo_fuzzy or zona_detectada or tokens
+        tokens_comercio_q
+        or rubros_objetivo
+        or rubros_objetivo_fuzzy
+        or zona_detectada
+        or entidades_mencionadas_pregunta
+        or tokens
     )
 
     # --- NIVEL 1: Match exacto (comercio / entidad / rubro / zona / día) ---
@@ -1449,6 +1457,8 @@ def consultar_promos_para_asistente(
     fallback_nota = ""
     nivel1 = []
     for sc, it, m_com, m_zona in puntuadas:
+        if entidades_mencionadas_pregunta and normalizar_texto(it.get("entidad", "")) not in entidades_mencionadas_pregunta:
+            continue
         if tokens_comercio_q and not m_com:
             continue
         if zona_detectada and not m_zona:
@@ -3205,15 +3215,62 @@ def enviar_notificacion_telegram_revision(
         return False
 
 
+_DIAS_ORDEN_INDICE = {
+    "lunes": 0,
+    "lun": 0,
+    "martes": 1,
+    "mar": 1,
+    "miercoles": 2,
+    "mie": 2,
+    "jueves": 3,
+    "jue": 3,
+    "viernes": 4,
+    "vie": 4,
+    "sabado": 5,
+    "sabados": 5,
+    "sab": 5,
+    "domingo": 6,
+    "domingos": 6,
+    "dom": 6,
+}
+_RANGO_DIAS_RE = re.compile(
+    r"\b(lunes|lun|martes|mar|miercoles|mie|jueves|jue|viernes|vie|sabados?|sab|domingos?|dom)"
+    r"\s*(?:a|al|-)\s*"
+    r"(lunes|lun|martes|mar|miercoles|mie|jueves|jue|viernes|vie|sabados?|sab|domingos?|dom)\b"
+)
+
+
 def _coincide_dia_promo(dias_semana: str, dia_buscado: str) -> int:
-    """Devuelve 2 si coincide el día exacto, 1 si es 'Todos los días', 0 si no coincide."""
+    """Devuelve 2 si coincide el día exacto (o rango), 1 si es 'Todos los días'/'Consultar', 0 si no coincide."""
     dia_norm = normalizar_texto(dia_buscado)
     if not dia_norm or dia_norm in {"todos", "todos los dias"}:
         return 2
     dias_norm = normalizar_texto(dias_semana)
+    if not dias_norm:
+        return 1
     if re.search(rf"\b{re.escape(dia_norm)}\b", dias_norm):
         return 2
-    if "todos los dias" in dias_norm:
+    dia_idx = _DIAS_ORDEN_INDICE.get(dia_norm)
+    if dia_idx is not None:
+        if ("fin de semana" in dias_norm or "fines de semana" in dias_norm) and dia_idx in (5, 6):
+            return 2
+        if ("dias habiles" in dias_norm or "habiles" in dias_norm) and 0 <= dia_idx <= 4:
+            return 2
+        for m in _RANGO_DIAS_RE.finditer(dias_norm):
+            ini = _DIAS_ORDEN_INDICE.get(m.group(1))
+            fin = _DIAS_ORDEN_INDICE.get(m.group(2))
+            if ini is not None and fin is not None:
+                if ini <= fin and ini <= dia_idx <= fin:
+                    return 2
+                if ini > fin and (dia_idx >= ini or dia_idx <= fin):
+                    return 2
+    if (
+        "todos los dias" in dias_norm
+        or dias_norm == "todos"
+        or "diario" in dias_norm
+        or "toda la semana" in dias_norm
+        or "consultar" in dias_norm
+    ):
         return 1
     return 0
 
@@ -3616,12 +3673,161 @@ def coincide_zona_jerarquica(zona_filtro: str, zona_item: str, item_texto: str =
         return True
     return _coincide_zona_fuzzy(zf, zi, item_texto)
 
+def _detectar_entidades_en_consulta(
+    consulta_norm: str,
+    entidades_disponibles: set,
+) -> Tuple[set, str]:
+    """
+    Detecta entidades explícitamente mencionadas en una consulta libre
+    (priorizando frases compuestas como 'mercado pago', 'cuenta dni', 'naranja x')
+    y devuelve (entidades_resueltas, consulta_sin_frases_entidad).
+    """
+    if not consulta_norm:
+        return set(), ""
+
+    candidatos_frase = sorted(
+        set(entidades_disponibles) | set(_ENTIDAD_ALIASES.keys()),
+        key=lambda s: (len(s.split()), len(s)),
+        reverse=True,
+    )
+    encontradas: set = set()
+    restante = consulta_norm
+
+    for cand in candidatos_frase:
+        if not cand or cand in _TOKENS_ENTIDAD_GENERICOS:
+            continue
+        if len(cand) < 2:
+            continue
+        if re.search(rf"\b{re.escape(cand)}\b", restante):
+            target = _ENTIDAD_ALIASES.get(cand, cand)
+            if target in entidades_disponibles:
+                encontradas.add(target)
+                restante = re.sub(rf"\b{re.escape(cand)}\b", " ", restante)
+            elif cand in entidades_disponibles:
+                encontradas.add(cand)
+                restante = re.sub(rf"\b{re.escape(cand)}\b", " ", restante)
+
+    restante = re.sub(r"\s+", " ", restante).strip()
+    return encontradas, restante
+
+
+def _preparar_busqueda_libre(
+    q_raw: Optional[str],
+    entidades_disp_norm: set,
+    rubros_disp_norm: set,
+) -> Optional[dict]:
+    """Prepara contexto para el parámetro `q` en GET /promos."""
+    q_exp = _expandir_aliases_busqueda(q_raw)
+    if not q_exp:
+        return None
+
+    entidades_q, resto_q = _detectar_entidades_en_consulta(q_exp, entidades_disp_norm)
+    if not entidades_q and q_exp not in _TOKENS_GENERICOS_RUBRO:
+        # Fallback fuzzy solo si la consulta completa apunta a una entidad (ej: "galisia", "santader")
+        fuzzy_ent = {
+            ent for ent in entidades_disp_norm
+            if _entidad_coincide_fuzzy(q_exp, ent, threshold=0.84)
+        }
+        if fuzzy_ent:
+            entidades_q = fuzzy_ent
+            resto_q = ""
+
+    texto_termino = resto_q if entidades_q else q_exp
+    tokens_q = [
+        t for t in re.findall(r"[a-z0-9]+", texto_termino)
+        if len(t) >= 2 and t not in STOPWORDS_ES
+    ]
+    query_compact = "".join(tokens_q)
+
+    es_rubro_generico = bool(
+        texto_termino
+        and (
+            texto_termino in rubros_disp_norm
+            or any(t in _TOKENS_GENERICOS_RUBRO for t in tokens_q)
+            or any(
+                texto_termino in sin_set and texto_termino in _TOKENS_GENERICOS_RUBRO
+                for sin_set in SINONIMOS_RUBRO.values()
+            )
+        )
+    )
+    rubros_q = (
+        _resolver_rubros_filtro(texto_termino, rubros_disp_norm, threshold=0.80)
+        if es_rubro_generico
+        else set()
+    )
+    if not rubros_q and texto_termino and not entidades_q:
+        # También cubre sinónimos de rubro exactos tipo "nafta", "combustible", "super", "farmacia"
+        for rubro_nombre, sin_set in SINONIMOS_RUBRO.items():
+            if texto_termino in _TOKENS_GENERICOS_RUBRO and texto_termino in sin_set:
+                rubros_q = _resolver_rubros_filtro(rubro_nombre, rubros_disp_norm, threshold=0.80)
+                break
+
+    return {
+        "q_exp": q_exp,
+        "entidades_q": entidades_q,
+        "tokens_q": tokens_q,
+        "query_compact": query_compact,
+        "rubros_q": rubros_q,
+    }
+
+
+def _score_busqueda_libre_promo(item: dict, ctx_q: dict) -> int:
+    """Devuelve score > 0 si la promo coincide con `q`, o 0 si no coincide."""
+    entidad_n = normalizar_texto(item.get("entidad", ""))
+    comercio_n = normalizar_texto(item.get("comercio", ""))
+    rubro_n = normalizar_texto(item.get("rubro", ""))
+
+    entidades_q = ctx_q["entidades_q"]
+    tokens_q = ctx_q["tokens_q"]
+    query_compact = ctx_q["query_compact"]
+    rubros_q = ctx_q["rubros_q"]
+
+    if entidades_q and entidad_n not in entidades_q:
+        return 0
+
+    if entidades_q and not tokens_q and not rubros_q:
+        return 10
+
+    score = 8 if entidades_q else 0
+
+    matched_term = False
+    if tokens_q:
+        match_com, bonus_com = _evaluar_match_comercio(tokens_q, query_compact, comercio_n)
+        if match_com:
+            matched_term = True
+            com_compact = re.sub(r"\s+", "", comercio_n)
+            if query_compact and com_compact == query_compact:
+                score += 12
+            elif query_compact and com_compact.startswith(query_compact):
+                score += 10
+            else:
+                score += 6 + bonus_com
+
+    if rubros_q and rubro_n in rubros_q:
+        matched_term = True
+        score += 5
+
+    if not matched_term and tokens_q:
+        # Fallback para búsquedas por palabra dentro de comercio/rubro (y entidad solo si no es token genérico de rubro)
+        if all(
+            _token_coincide_texto(tok, comercio_n)
+            or _token_coincide_texto(tok, rubro_n)
+            or (tok not in _TOKENS_GENERICOS_RUBRO and _token_coincide_texto(tok, entidad_n))
+            for tok in tokens_q
+        ):
+            matched_term = True
+            score += 4
+
+    return score if matched_term else 0
+
+
 @app.get("/promos")
 def listar_promociones(
     entidades: Optional[str] = Query(None, description="Entidades separadas por coma, ej: Banco Macro,BBVA"),
     rubro: Optional[str] = Query(None, description="Rubro exacto, ej: Supermercados, Gastronomía"),
     dia: Optional[str] = Query(None, description="Día puntual, ej: Miércoles, Domingo"),
     zona: Optional[str] = Query(None, description="Zona geográfica, ej: AMBA"),
+    q: Optional[str] = Query(None, description="Búsqueda libre por comercio, entidad o rubro (tolera typos)"),
     solo_verificadas: bool = Query(False, description="Excluir promociones en revisión o no verificadas"),
     excluir_pendientes: bool = Query(False, description="Excluir promociones con estado_auditoria = Pendiente_verificacion"),
     monto_simulador: float = Query(0.0, ge=0, description="Monto de compra para calcular reintegro real en pesos"),
@@ -3644,7 +3850,10 @@ def listar_promociones(
         if rubro_activo
         else set()
     )
+    q_texto = q.strip() if isinstance(q, str) else ""
+    ctx_q = _preparar_busqueda_libre(q_texto, entidades_disp_norm, rubros_disp_norm) if q_texto else None
     resultados = []
+    q_scores: dict[int, int] = {}
 
     for r in rows:
         item = dict(r)
@@ -3698,12 +3907,17 @@ def listar_promociones(
         if rubro_activo and normalizar_texto(item["rubro"]) not in rubros_resueltos:
             continue
         item["rubro"] = _normalizar_rubro_canonico(item.get("rubro")) or item.get("rubro")
-        if dia and dia.lower() != "todos los días":
-            if not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
+        if dia and normalizar_texto(dia) not in {"todos", "todos los dias"}:
+            if _coincide_dia_promo(str(item.get("dias_semana", "")), dia) == 0:
                 continue
         texto_zona = " ".join(str(item.get(k) or "") for k in ("comercio", "vigencia_detalle", "exclusiones_criticas"))
         if zona_exp and not coincide_zona_jerarquica(zona_exp, str(item.get("zona_geografica", "Todo el país")), texto_zona):
             continue
+        if ctx_q is not None:
+            q_score = _score_busqueda_libre_promo(item, ctx_q)
+            if q_score <= 0:
+                continue
+            q_scores[id(item)] = q_score
 
         ahorro, neto = calcular_ahorro(
             float(item.get("porcentaje") or 0),
@@ -3714,7 +3928,18 @@ def listar_promociones(
         item["neto_simulado"] = neto
         resultados.append(item)
 
-    if monto_simulador > 0:
+    if ctx_q is not None:
+        if monto_simulador > 0:
+            resultados.sort(
+                key=lambda x: (q_scores.get(id(x), 0), x["ahorro_simulado"], x["porcentaje"]),
+                reverse=True,
+            )
+        else:
+            resultados.sort(
+                key=lambda x: (q_scores.get(id(x), 0), x["porcentaje"], x["tope_reintegro"]),
+                reverse=True,
+            )
+    elif monto_simulador > 0:
         resultados.sort(key=lambda x: (x["ahorro_simulado"], x["porcentaje"]), reverse=True)
     else:
         resultados.sort(key=lambda x: (x["porcentaje"], x["tope_reintegro"]), reverse=True)
