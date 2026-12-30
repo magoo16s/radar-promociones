@@ -777,6 +777,34 @@ def parsear_snapshot_naranjax(
     return candidatas, stats
 
 
+_RE_HASTA_ISO = re.compile(r"(\bHasta\s+)(\d{4}-\d{2}-\d{2})\b", flags=re.IGNORECASE)
+
+
+def resolver_vigencia_detalle_update(
+    vig_existente: Any,
+    vig_nueva: Any,
+    fecha_fin_nueva: Any,
+) -> Tuple[str, bool]:
+    """
+    Resuelve `vigencia_detalle` para UPDATE preservando textos curados:
+      - Si la existente está vacía -> usa `vig_nueva` (cambiada=True si no es vacía).
+      - Si contiene `Hasta YYYY-MM-DD` distinta de `fecha_fin_nueva` (ISO válida) ->
+        actualiza solo esa fecha preservando el resto del texto (cambiada=True).
+      - En cualquier otro caso -> conserva `vig_existente` sin cambios (cambiada=False).
+    """
+    ex = str(vig_existente or "").strip()
+    nu = str(vig_nueva or "").strip()
+    ff = apt.validar_fecha_iso_estricta(fecha_fin_nueva)
+    if not ex:
+        return nu, bool(nu)
+    if ff:
+        m = _RE_HASTA_ISO.search(ex)
+        if m and m.group(2) != ff:
+            actualizada = _RE_HASTA_ISO.sub(rf"\g<1>{ff}", ex, count=1)
+            return actualizada, actualizada != ex
+    return ex, False
+
+
 def planificar_sync(
     candidatas: Sequence[dict],
     existing_rows: Sequence[dict],
@@ -826,7 +854,10 @@ def planificar_sync(
         pid = int(match["id"])
         if pid not in ids_planificados:
             ids_planificados.add(pid)
-            to_update.append((pid, item))
+            item_con_ctx = dict(item)
+            if "vigencia_detalle" in match:
+                item_con_ctx["_vigencia_existente"] = match.get("vigencia_detalle") or ""
+            to_update.append((pid, item_con_ctx))
 
     return to_insert, to_update, protected
 
@@ -881,6 +912,18 @@ def construir_sentencias_turso(
         )
 
     for pid, item in to_update:
+        fecha_fin_nueva = apt.validar_fecha_iso_estricta(item.get("fecha_fin")) or ""
+        tiene_ctx_vig = "_vigencia_existente" in item
+        vig_existente_ctx = str(item.get("_vigencia_existente") or "").strip() if tiene_ctx_vig else ""
+        vig_resuelta, vig_debe_actualizar = (
+            resolver_vigencia_detalle_update(
+                vig_existente_ctx,
+                item["vigencia_detalle"],
+                fecha_fin_nueva,
+            )
+            if tiene_ctx_vig
+            else (item["vigencia_detalle"], False)
+        )
         stmts.append(
             {
                 "sql": """
@@ -903,13 +946,17 @@ def construir_sentencias_turso(
                         END,
                         vigencia_detalle = CASE
                             WHEN TRIM(COALESCE(vigencia_detalle, '')) = '' THEN ?
+                            WHEN ? = 1 AND TRIM(COALESCE(vigencia_detalle, '')) = ? THEN ?
+                            WHEN ? != '' AND COALESCE(fecha_fin, '') != '' AND fecha_fin != ?
+                                 AND instr(vigencia_detalle, 'Hasta ' || fecha_fin) > 0
+                            THEN replace(vigencia_detalle, 'Hasta ' || fecha_fin, 'Hasta ' || ?)
                             ELSE vigencia_detalle
                         END,
                         canal_valido = COALESCE(NULLIF(canal_valido, ''), ?),
                         fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin),
                         url_fuente = COALESCE(NULLIF(url_fuente, ''), ?),
                         estado_auditoria = CASE
-                            WHEN COALESCE(estado_auditoria, '') IN ('', 'Pendiente_verificacion') THEN ?
+                            WHEN COALESCE(estado_auditoria, '') IN ('', 'Pendiente_verificacion', 'Vencida') THEN ?
                             ELSE estado_auditoria
                         END,
                         ultima_actualizacion = ?,
@@ -927,6 +974,12 @@ def construir_sentencias_turso(
                         item["frecuencia_tope"],
                         item["dias_semana"],
                         item["vigencia_detalle"],
+                        1 if vig_debe_actualizar else 0,
+                        vig_existente_ctx,
+                        vig_resuelta,
+                        fecha_fin_nueva,
+                        fecha_fin_nueva,
+                        fecha_fin_nueva,
                         item["canal_valido"],
                         item["fecha_fin"],
                         item["url_fuente"],
@@ -1011,7 +1064,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     "sql": """
                         SELECT id, comercio, porcentaje, cuotas_sin_interes, canal_valido,
                                clave_externa, activa, COALESCE(en_revision, 0) AS en_revision,
-                               tipo_entidad, fuente
+                               tipo_entidad, fuente, vigencia_detalle, fecha_fin, estado_auditoria
                         FROM promociones
                         WHERE lower(entidad) LIKE '%naranja x%'
                     """,
