@@ -545,3 +545,81 @@ def test_guardrail_impide_desactivar_santander_ante_errores_http_parciales():
     ids_baja_ok, motivo_ok = ss.planificar_desactivacion_faltantes(candidatas, existentes, stats_ok)
     assert motivo_ok == "ok"
     assert ids_baja_ok == [11]
+
+
+def test_fail_fast_en_listado_y_en_fetches_consecutivos_retorna_exit_1(monkeypatch):
+    import pytest
+    import requests
+
+    # Evitar esperas reales durante retries en tests
+    monkeypatch.setattr(ss.time, "sleep", lambda _s: None)
+
+    # 1) Fail-fast en recolectar_marcas_santander ante 5 errores 403/timeout consecutivos
+    class _Always403Resp:
+        ok = False
+        status_code = 403
+
+    class _FailListSession:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, url, params=None, timeout=15):
+            self.calls += 1
+            if self.calls % 2 == 0:
+                raise requests.Timeout("read timed out")
+            return _Always403Resp()
+
+    sess_fail = _FailListSession()
+    with pytest.raises(ss.SantanderFailFastError, match="5 errores consecutivos"):
+        ss.recolectar_marcas_santander(
+            sess_fail,
+            base_url="https://ejemplo.test/bff-benefits",
+            scope="core",
+            delay_ms=0,
+            fail_fast_errors=5,
+        )
+    # Cortó temprano sin recorrer las 16 consultas del scope core (máximo 5 consultas * retries)
+    assert sess_fail.calls <= 15
+
+    # 2) Fail-fast en recolectar_santander_en_vivo cuando /brands/{id} falla 5 veces seguidas sin éxitos
+    class _ListOkDetailFailSession:
+        def __init__(self):
+            self.detail_calls = 0
+
+        def get(self, url, params=None, timeout=15):
+            if url.endswith("/brands"):
+                class _OkBrands:
+                    ok = True
+                    status_code = 200
+
+                    def json(self_inner):
+                        return {
+                            "totalItems": 12,
+                            "items": [{"id": i, "name": f"Marca {i}"} for i in range(1, 13)],
+                        }
+
+                return _OkBrands()
+            self.detail_calls += 1
+            raise requests.Timeout("akamai tarpit")
+
+        def close(self):
+            pass
+
+    shared_sess = _ListOkDetailFailSession()
+    monkeypatch.setattr(ss, "crear_session_santander", lambda: shared_sess)
+
+    with pytest.raises(ss.SantanderFailFastError, match="5 errores consecutivos"):
+        ss.recolectar_santander_en_vivo(
+            base_url="https://ejemplo.test/bff-benefits",
+            hoy_iso="2026-12-30",
+            scope="all",
+            max_workers=1,
+            delay_ms=0,
+            fail_fast_errors=5,
+        )
+    # Con 1 worker y 12 marcas, abortó en la 5ta marca (no intentó las 12)
+    assert shared_sess.detail_calls == 5 * ss.MAX_HTTP_RETRIES
+
+    # 3) main() captura SantanderFailFastError y sale con código 1 (para notify_on_fail.sh)
+    rc = ss.main(["--hoy", "2026-12-30", "--scope", "all", "--workers", "1", "--delay-ms", "0", "--fail-fast-errors", "5"])
+    assert rc == 1

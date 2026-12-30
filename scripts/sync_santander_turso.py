@@ -59,7 +59,12 @@ DEFAULT_PAGE_LIMIT = 100
 DEFAULT_WORKERS = 3
 DEFAULT_DELAY_MS = 120
 DEFAULT_SCOPE = "core"
+DEFAULT_FAIL_FAST_ERRORS = 5
 MAX_HTTP_RETRIES = 3
+
+
+class SantanderFailFastError(RuntimeError):
+    """Error lanzado al abortar temprano por bloqueo/tarpit consecutivo (Akamai/red)."""
 
 # Scope `core` (default): colecciones de alto valor confirmadas contra /categories?type=STA|EXC.
 # Excluye `VAR` (Otros, ~412 marcas), `IND` no destacadas (boutiques locales), `CPE` y `PELU`.
@@ -669,23 +674,30 @@ def recolectar_marcas_santander(
     page_limit: int = DEFAULT_PAGE_LIMIT,
     max_brands: int = 0,
     delay_ms: int = DEFAULT_DELAY_MS,
+    fail_fast_errors: int = DEFAULT_FAIL_FAST_ERRORS,
 ) -> Tuple[List[dict], int, int]:
     """
     Lista marcas únicas desde `/bff-benefits/brands` según `scope`:
       - `core`: consulta `CORE_CATEGORIES_SANTANDER` + `CORE_EXCLUSIVES_SANTANDER`
         (excluyendo `VAR` y boutiques de `IND` fuera de `DES`/`SEC`).
       - `all`: pagina el catálogo completo `/brands`.
+    Aplica fail-fast si fallan `fail_fast_errors` consultas consecutivas sin ningún éxito
+    (o si termina con 0 marcas y errores de listado), evitando timeouts largos ante tarpit.
     Devuelve `(marcas_unicas, total_reportado_ref, errores_listado)`.
     """
     base = base_url.rstrip("/")
     lim = max(1, int(page_limit))
+    umbral_ff = max(1, int(fail_fast_errors))
     marcas: List[dict] = []
     vistas_brand: set[int] = set()
     total_reportado = 0
     errores_listado = 0
+    errores_consecutivos = 0
+    exitos_listado = 0
+    ultimo_error = ""
 
     def _paginar_consulta(extra_params: Dict[str, Any]) -> None:
-        nonlocal total_reportado, errores_listado
+        nonlocal total_reportado, errores_listado, errores_consecutivos, exitos_listado, ultimo_error
         page = 1
         while True:
             if delay_ms > 0 and (page > 1 or marcas):
@@ -694,7 +706,16 @@ def recolectar_marcas_santander(
             data, err = _get_json_con_retry(session, f"{base}/brands", params=params)
             if err or not isinstance(data, dict):
                 errores_listado += 1
+                errores_consecutivos += 1
+                ultimo_error = err or "respuesta_invalida"
+                if exitos_listado == 0 and errores_consecutivos >= umbral_ff:
+                    raise SantanderFailFastError(
+                        f"Fail-fast en listado /brands: {errores_consecutivos} errores consecutivos "
+                        f"sin ningún éxito (último: {ultimo_error})"
+                    )
                 break
+            errores_consecutivos = 0
+            exitos_listado += 1
             tot_q = int(data.get("totalItems") or 0)
             if not extra_params and page == 1:
                 total_reportado = tot_q
@@ -731,6 +752,12 @@ def recolectar_marcas_santander(
         total_reportado = len(marcas)
     else:
         raise ValueError(f"scope inválido: {scope!r} (esperado 'core' o 'all')")
+
+    if not marcas and errores_listado > 0:
+        raise SantanderFailFastError(
+            f"Fail-fast en listado /brands: 0 marcas obtenidas tras {errores_listado} error(es) "
+            f"(último: {ultimo_error or 'desconocido'})"
+        )
 
     if max_brands > 0:
         marcas = marcas[:max_brands]
@@ -798,23 +825,40 @@ def recolectar_santander_en_vivo(
     max_brands: int = 0,
     delay_ms: int = DEFAULT_DELAY_MS,
     scope: str = DEFAULT_SCOPE,
+    fail_fast_errors: int = DEFAULT_FAIL_FAST_ERRORS,
 ) -> Tuple[List[dict], Dict[str, Any]]:
     """
     Lista marcas según `scope` (`core` por defecto o `all`) y consulta `/bff-benefits/brands/{id}`
-    en paralelo con concurrencia conservadora y retries acotados.
+    en paralelo con concurrencia conservadora, retries acotados y fail-fast ante bloqueo total.
     """
     hoy_valido = apt.validar_fecha_iso_estricta(hoy_iso) or datetime.now(apt.TZ_AR).strftime("%Y-%m-%d")
     base = base_url.rstrip("/")
+    umbral_ff = max(1, int(fail_fast_errors))
     t0 = time.perf_counter()
 
     session = crear_session_santander()
-    marcas, total_reportado, errores_listado = recolectar_marcas_santander(
-        session=session,
-        base_url=base,
-        scope=scope,
-        page_limit=page_limit,
-        max_brands=max_brands,
-        delay_ms=delay_ms,
+    try:
+        print(
+            f"[INFO] Listando marcas Santander (scope={scope}, base={base})...",
+            flush=True,
+        )
+        marcas, total_reportado, errores_listado = recolectar_marcas_santander(
+            session=session,
+            base_url=base,
+            scope=scope,
+            page_limit=page_limit,
+            max_brands=max_brands,
+            delay_ms=delay_ms,
+            fail_fast_errors=umbral_ff,
+        )
+    except Exception:
+        session.close()
+        raise
+
+    print(
+        f"[INFO] Consultando detalle de {len(marcas)} marcas "
+        f"(workers={max_workers}, delay_ms={delay_ms}, fail_fast={umbral_ff})...",
+        flush=True,
     )
 
     stats: Dict[str, Any] = {
@@ -834,6 +878,9 @@ def recolectar_santander_en_vivo(
     thread_local = threading.local()
     sesiones_creadas: List[requests.Session] = []
     sesiones_lock = threading.Lock()
+    state_lock = threading.Lock()
+    cancel_event = threading.Event()
+    worker_state = {"ok": 0, "consec_err": 0, "fail_fast_msg": ""}
 
     def _get_worker_session() -> requests.Session:
         sess = getattr(thread_local, "session", None)
@@ -847,12 +894,29 @@ def recolectar_santander_en_vivo(
     def _fetch_brand(b: dict) -> Tuple[int, str, Optional[List[dict]], Optional[str]]:
         bid = int(b["id"])
         bname = str(b.get("name") or "").strip()
+        if cancel_event.is_set():
+            return bid, bname, None, "cancelado_fail_fast"
         if delay_ms > 0:
             time.sleep(delay_ms / 1000.0)
+        if cancel_event.is_set():
+            return bid, bname, None, "cancelado_fail_fast"
         s_local = _get_worker_session()
         d, err = _get_json_con_retry(s_local, f"{base}/brands/{bid}")
         if err or not isinstance(d, dict):
-            return bid, bname, None, err or "sin_datos"
+            err_final = err or "sin_datos"
+            with state_lock:
+                worker_state["consec_err"] += 1
+                if worker_state["ok"] == 0 and worker_state["consec_err"] >= umbral_ff:
+                    if not worker_state["fail_fast_msg"]:
+                        worker_state["fail_fast_msg"] = (
+                            f"Fail-fast en /brands/{{id}}: {worker_state['consec_err']} errores consecutivos "
+                            f"sin ningún éxito (último: {err_final})"
+                        )
+                    cancel_event.set()
+            return bid, bname, None, err_final
+        with state_lock:
+            worker_state["ok"] += 1
+            worker_state["consec_err"] = 0
         return bid, bname, d.get("items") or [], None
 
     candidatas: List[dict] = []
@@ -863,9 +927,15 @@ def recolectar_santander_en_vivo(
             futs = [ex.submit(_fetch_brand, b) for b in marcas]
             for fut in as_completed(futs):
                 bid, bname, items, err = fut.result()
+                if err == "cancelado_fail_fast":
+                    continue
                 if err is not None or items is None:
                     stats["marcas_error"] += 1
                     stats["descartes_por_motivo"][f"brand_{err or 'error'}"] += 1
+                    if cancel_event.is_set():
+                        for pending in futs:
+                            pending.cancel()
+                        break
                     continue
                 stats["marcas_ok"] += 1
                 for it in items:
@@ -886,6 +956,10 @@ def recolectar_santander_en_vivo(
         session.close()
         for s_w in sesiones_creadas:
             s_w.close()
+
+    if worker_state["fail_fast_msg"]:
+        raise SantanderFailFastError(worker_state["fail_fast_msg"])
+
     candidatas.sort(key=lambda x: (x["comercio"].lower(), x["clave_externa"]))
     stats["validas"] = len(candidatas)
     stats["descartes_por_motivo"] = dict(stats["descartes_por_motivo"])
@@ -1207,6 +1281,12 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS, help="Concurrencia paralela de /brands/{id}.")
     parser.add_argument("--delay-ms", type=int, default=DEFAULT_DELAY_MS, help="Pausa amable (ms) por marca para evitar rate-limit Akamai.")
+    parser.add_argument(
+        "--fail-fast-errors",
+        type=int,
+        default=DEFAULT_FAIL_FAST_ERRORS,
+        help="Errores consecutivos sin ningún éxito tras los cuales aborta temprano (default: 5).",
+    )
     parser.add_argument("--max-brands", type=int, default=0, help="Límite opcional de marcas para pruebas acotadas (0=todas).")
     parser.add_argument("--apply", action="store_true", help="Ejecuta INSERT/UPDATE en Turso (por defecto dry-run).")
     parser.add_argument("--sample", type=int, default=20, help="Cantidad de filas a mostrar en dry-run.")
@@ -1219,14 +1299,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not apt.validar_fecha_iso_estricta(hoy_iso):
         raise ValueError(f"--hoy inválido: {hoy_iso!r}")
 
-    candidatas, stats = recolectar_santander_en_vivo(
-        base_url=args.base_url,
-        hoy_iso=hoy_iso,
-        max_workers=max(1, int(args.workers)),
-        max_brands=max(0, int(args.max_brands)),
-        delay_ms=max(0, int(args.delay_ms)),
-        scope=args.scope,
-    )
+    try:
+        candidatas, stats = recolectar_santander_en_vivo(
+            base_url=args.base_url,
+            hoy_iso=hoy_iso,
+            max_workers=max(1, int(args.workers)),
+            max_brands=max(0, int(args.max_brands)),
+            delay_ms=max(0, int(args.delay_ms)),
+            scope=args.scope,
+            fail_fast_errors=max(1, int(args.fail_fast_errors)),
+        )
+    except SantanderFailFastError as exc:
+        print(f"[ERROR][FAIL-FAST] {exc}", file=sys.stderr, flush=True)
+        return 1
 
     env_path = Path(args.env_file).expanduser() if args.env_file.strip() else None
     raw_url, token = _obtener_credenciales_turso(env_path=env_path)
@@ -1272,34 +1357,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     dist_rubro = Counter(p["rubro"] for p in candidatas)
     dist_seg = Counter(p["segmento"] for p in candidatas)
 
-    print(f"Fuente: {args.base_url} (scope={stats['scope']}, duración: {stats['duracion_segundos']}s)")
-    print(f"Modo: {'APPLY' if args.apply else 'DRY-RUN'} (fecha ref: {hoy_iso})")
+    print(f"Fuente: {args.base_url} (scope={stats['scope']}, duración: {stats['duracion_segundos']}s)", flush=True)
+    print(f"Modo: {'APPLY' if args.apply else 'DRY-RUN'} (fecha ref: {hoy_iso})", flush=True)
     print(
         f"Marcas: total_scope={stats['marcas_total_reportado']} | consultadas={stats['marcas_consultadas']} | "
-        f"ok={stats['marcas_ok']} | error={stats['marcas_error']} | err_listado={stats['errores_listado']}"
+        f"ok={stats['marcas_ok']} | error={stats['marcas_error']} | err_listado={stats['errores_listado']}",
+        flush=True,
     )
     if not corrida_segura:
         print(
             f"[WARN][GUARDRAIL] Corrida parcial ({motivo_guardrail}): "
-            "NO se desactivan filas santander:* existentes (solo upsert seguro de las obtenidas)."
+            "NO se desactivan filas santander:* existentes (solo upsert seguro de las obtenidas).",
+            flush=True,
         )
     print(
         f"Publicaciones: crudas={stats['publicaciones_crudas']} -> validas={stats['validas']} | "
-        f"descartes={stats['descartes_por_motivo']}"
+        f"descartes={stats['descartes_por_motivo']}",
+        flush=True,
     )
     print(
         f"Etiqueta MOD en candidatas={stats['con_categoria_modo']} | "
-        f"colisiones firma vs entidad MODO (activas={len(activas_modo)})={len(colisiones_modo)}"
+        f"colisiones firma vs entidad MODO (activas={len(activas_modo)})={len(colisiones_modo)}",
+        flush=True,
     )
     if turso_disponible:
         activas_san = sum(1 for r in existing_san if int(r.get("activa") or 0) == 1)
         print(
             f"Turso Santander existentes={len(existing_san)} (activas={activas_san}) -> "
             f"INSERT={len(to_insert)} | UPDATE={len(to_update)} | "
-            f"DEDUP_EXTERNAS={len(dedup_ext)} | PROTEGIDAS(en_rev=1)={len(protected)}"
+            f"DEDUP_EXTERNAS={len(dedup_ext)} | PROTEGIDAS(en_rev=1)={len(protected)}",
+            flush=True,
         )
-    print(f"Distribución por segmento: {dict(dist_seg.most_common())}")
-    print(f"Distribución por rubro: {dict(dist_rubro.most_common())}")
+    print(f"Distribución por segmento: {dict(dist_seg.most_common())}", flush=True)
+    print(f"Distribución por rubro: {dict(dist_rubro.most_common())}", flush=True)
 
     if not args.apply:
         acciones = {it["clave_externa"]: "INSERT" for it in to_insert}
@@ -1309,7 +1399,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             acciones[d["candidata"]] = f"DEDUP #{d['existente_id']}"
         n_sample = max(0, int(args.sample))
         if n_sample and candidatas:
-            print(f"\nMuestra ({min(n_sample, len(candidatas))} de {len(candidatas)}):")
+            print(f"\nMuestra ({min(n_sample, len(candidatas))} de {len(candidatas)}):", flush=True)
             for it in candidatas[:n_sample]:
                 acc = acciones.get(it["clave_externa"], "SKIP")
                 print(
@@ -1317,7 +1407,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"{it['porcentaje']}% | {it['cuotas_sin_interes']}c | "
                     f"tope={it['tope_reintegro']} ({it['frecuencia_tope']}) | "
                     f"{it['dias_semana']} | fin={it['fecha_fin'] or '-'} | "
-                    f"zona={it['zona_geografica']} | {it['clave_externa']} | {acc}"
+                    f"zona={it['zona_geografica']} | {it['clave_externa']} | {acc}",
+                    flush=True,
                 )
         return 0
 
@@ -1326,7 +1417,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     chunk_size = 40
     for i in range(0, len(stmts), chunk_size):
         _turso_exec(stmts[i : i + chunk_size], env_path=env_path)
-    print(f"Aplicado en Turso: {len(to_insert)} INSERT, {len(to_update)} UPDATE.")
+    print(f"Aplicado en Turso: {len(to_insert)} INSERT, {len(to_update)} UPDATE.", flush=True)
     return 0
 
 
