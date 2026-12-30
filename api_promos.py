@@ -2442,11 +2442,14 @@ def turso_query(sql: str, params: Sequence[Any] = ()) -> List[dict]:
 
 
 CACHE_TTL_SECONDS = 600  # 10 minutos
+COMBOS_CACHE_MAX_ENTRIES = 32
 _cache_lock = threading.Lock()
 _promos_cache = {
     "data": None,
     "expires_at": 0.0,
 }
+_combos_cache_lock = threading.Lock()
+_combos_cache: dict[str, dict[str, Any]] = {}
 _schema_lock = threading.Lock()
 _schema_asegurado_por_backend: set = set()
 _monitoreo_schema_lock = threading.Lock()
@@ -3503,14 +3506,22 @@ def get_promos_vigentes() -> List[dict]:
 
         _promos_cache["data"] = data
         _promos_cache["expires_at"] = time.monotonic() + CACHE_TTL_SECONDS
+        clear_combos_cache()
         return data
 
 
+def clear_combos_cache() -> None:
+    """Invalida el caché en memoria de /combos."""
+    with _combos_cache_lock:
+        _combos_cache.clear()
+
+
 def clear_promos_cache() -> None:
-    """Invalida el caché en memoria de promociones."""
+    """Invalida el caché en memoria de promociones y sus derivados (/combos)."""
     with _cache_lock:
         _promos_cache["data"] = None
         _promos_cache["expires_at"] = 0.0
+    clear_combos_cache()
 
 
 def calcular_ahorro(porcentaje: float, tope: float, monto: float):
@@ -3529,7 +3540,13 @@ def health_check():
 def limpiar_cache():
     clear_promos_cache()
     clear_asistente_cache()
-    return {"status": "ok", "cache_cleared": True, "asistente_cache_cleared": True}
+    clear_combos_cache()
+    return {
+        "status": "ok",
+        "cache_cleared": True,
+        "asistente_cache_cleared": True,
+        "combos_cache_cleared": True,
+    }
 
 
 # Mapa de jerarquía geográfica: localidad/región -> etiquetas padre aceptadas
@@ -4061,58 +4078,182 @@ def reportar_promocion(promo_id: int, payload: ReporteIn):
         "estado_auditoria": nuevo_estado["estado_auditoria"],
     }
 
-@app.get("/combos")
-def listar_combos(dia: Optional[str] = Query(None, description="Día de la semana, ej: Domingo")):
-    rows = get_promos_vigentes()
+_COMBOS_BILLETERAS = frozenset({
+    "MODO",
+    "Mercado Pago",
+    "Personal Pay",
+    "Ualá",
+    "Naranja X",
+    "Cuenta DNI",
+    "Buepp",
+})
+_COMBOS_MAX_ITEMS = 10
 
-    validas = []
-    for r in rows:
-        item = dict(r)
+
+def _calcular_combos(rows: Sequence[dict], dia: Optional[str] = None) -> dict[str, Any]:
+    """
+    Calcula combinaciones Banco + Billetera en el mismo rubro y comercio en tiempo
+    casi lineal:
+      1. Pre-filtra en una sola pasada y cachea la normalización canónica de rubro.
+      2. Indexa por (rubro_canonico, comercio_normalizado) separando billeteras y bancos.
+      3. Deduplica por (rubro, comercio, entidad) conservando el mejor nivel (mayor
+         porcentaje y tope) antes de cruzar pares, evitando explosiones combinatorias
+         cuando una entidad aporta múltiples niveles/segmentos en el mismo comercio.
+    """
+    dia_limpio = str(dia or "").strip()
+    patron_dia = re.compile(rf"\b{re.escape(dia_limpio)}\b", flags=re.I) if dia_limpio else None
+
+    rubro_cache: dict[Any, str] = {}
+    billeteras_idx: dict[Tuple[str, str], dict[str, Tuple[Tuple[int, float, int], int, int, dict]]] = {}
+    bancos_idx: dict[Tuple[str, str], dict[str, Tuple[Tuple[int, float, int], int, int, dict]]] = {}
+
+    for idx, item in enumerate(rows):
+        if int(item.get("en_revision") or 0) == 1:
+            continue
         estado_auditoria = "Verificada" if item.get("estado_auditoria") is None else item.get("estado_auditoria")
-        en_revision = int(item.get("en_revision") or 0) == 1
-        if en_revision or estado_auditoria != "Verificada" or float(item.get("porcentaje") or 0) <= 0:
+        if estado_auditoria != "Verificada":
+            continue
+        pct_float = float(item.get("porcentaje") or 0)
+        if pct_float <= 0:
             continue
         if str(item.get("estado_acumulable", "")).startswith("No acumulable"):
             continue
-        if dia and not re.search(rf"\b{re.escape(dia)}\b", str(item.get("dias_semana", "")), flags=re.I):
+        if patron_dia is not None and not patron_dia.search(str(item.get("dias_semana", ""))):
             continue
-        validas.append(item)
 
-    billeteras = {"MODO", "Mercado Pago", "Personal Pay", "Ualá", "Naranja X", "Cuenta DNI", "Buepp"}
-    combos = []
-    vistas = set()
-    for i in range(len(validas)):
-        for j in range(i + 1, len(validas)):
-            a, b = validas[i], validas[j]
-            rubro_a = _normalizar_rubro_canonico(a.get("rubro")) or str(a.get("rubro") or "")
-            rubro_b = _normalizar_rubro_canonico(b.get("rubro")) or str(b.get("rubro") or "")
-            if a["entidad"] == b["entidad"] or rubro_a != rubro_b:
-                continue
-            if (a["entidad"] in billeteras) == (b["entidad"] in billeteras):
-                continue
-            coms_a = {c.strip().lower() for c in str(a["comercio"]).split("/") if c.strip()}
-            coms_b = {c.strip().lower() for c in str(b["comercio"]).split("/") if c.strip()}
-            comun = coms_a.intersection(coms_b)
-            if not comun:
-                continue
-            com_nombre = sorted(comun)[0].title()
-            clave = tuple(sorted([a["entidad"], b["entidad"]]) + [com_nombre])
-            if clave in vistas:
-                continue
-            vistas.add(clave)
-            combos.append({
-                "comercio": com_nombre,
-                "rubro": rubro_a,
-                "entidad_1": a["entidad"],
-                "porcentaje_1": int(a["porcentaje"]),
-                "entidad_2": b["entidad"],
-                "porcentaje_2": int(b["porcentaje"]),
-                "porcentaje_combinado": int(a["porcentaje"]) + int(b["porcentaje"]),
-                "paso_1": a.get("rail_pago") or a["medio_pago"],
-                "paso_2": b.get("rail_pago") or b["medio_pago"],
-            })
+        comercio_raw = str(item.get("comercio") or "")
+        if not comercio_raw.strip():
+            continue
+        comercios_norm = {c.strip().lower() for c in comercio_raw.split("/") if c.strip()}
+        if not comercios_norm:
+            continue
 
-    return {"total": len(combos), "items": combos[:10]}
+        entidad = str(item.get("entidad") or "").strip()
+        if not entidad:
+            continue
+
+        raw_rubro = item.get("rubro")
+        rubro = rubro_cache.get(raw_rubro)
+        if rubro is None:
+            rubro = _normalizar_rubro_canonico(raw_rubro) or str(raw_rubro or "")
+            rubro_cache[raw_rubro] = rubro
+
+        pct_int = int(pct_float)
+        tope_float = float(item.get("tope_reintegro") or 0)
+        rank = (pct_int, tope_float, -idx)
+        target_idx = billeteras_idx if entidad in _COMBOS_BILLETERAS else bancos_idx
+
+        for com in comercios_norm:
+            clave_bucket = (rubro, com)
+            bucket = target_idx.get(clave_bucket)
+            if bucket is None:
+                bucket = {}
+                target_idx[clave_bucket] = bucket
+            prev = bucket.get(entidad)
+            if prev is None or rank > prev[0]:
+                bucket[entidad] = (rank, idx, pct_int, item)
+
+    if not billeteras_idx or not bancos_idx:
+        return {"total": 0, "items": []}
+
+    if len(billeteras_idx) <= len(bancos_idx):
+        buckets_iter = (
+            (clave_bucket, bills_map, bancos_idx.get(clave_bucket))
+            for clave_bucket, bills_map in billeteras_idx.items()
+        )
+    else:
+        buckets_iter = (
+            (clave_bucket, billeteras_idx.get(clave_bucket), bancs_map)
+            for clave_bucket, bancs_map in bancos_idx.items()
+        )
+
+    mejores_por_clave: dict[Tuple[str, str, str], Tuple[Tuple[int, int, int], dict[str, Any]]] = {}
+
+    for (rubro, com), bills_map, bancs_map in buckets_iter:
+        if not bills_map or not bancs_map:
+            continue
+        com_nombre = com.title()
+        for ent_bill, (_, idx_bill, pct_bill, item_bill) in bills_map.items():
+            for ent_banc, (_, idx_banc, pct_banc, item_banc) in bancs_map.items():
+                if ent_bill == ent_banc:
+                    continue
+                clave = (
+                    ent_bill if ent_bill < ent_banc else ent_banc,
+                    ent_banc if ent_bill < ent_banc else ent_bill,
+                    com_nombre,
+                )
+                pct_total = pct_bill + pct_banc
+                if idx_bill < idx_banc:
+                    e1, p1, it1 = ent_bill, pct_bill, item_bill
+                    e2, p2, it2 = ent_banc, pct_banc, item_banc
+                else:
+                    e1, p1, it1 = ent_banc, pct_banc, item_banc
+                    e2, p2, it2 = ent_bill, pct_bill, item_bill
+
+                combo_rank = (pct_total, -min(idx_bill, idx_banc), -max(idx_bill, idx_banc))
+                prev_combo = mejores_por_clave.get(clave)
+                if prev_combo is None or combo_rank > prev_combo[0]:
+                    mejores_por_clave[clave] = (
+                        combo_rank,
+                        {
+                            "comercio": com_nombre,
+                            "rubro": rubro,
+                            "entidad_1": e1,
+                            "porcentaje_1": p1,
+                            "entidad_2": e2,
+                            "porcentaje_2": p2,
+                            "porcentaje_combinado": pct_total,
+                            "paso_1": it1.get("rail_pago") or it1.get("medio_pago") or "",
+                            "paso_2": it2.get("rail_pago") or it2.get("medio_pago") or "",
+                        },
+                    )
+
+    combos_ordenados = [
+        entry[1]
+        for entry in sorted(
+            mejores_por_clave.values(),
+            key=lambda entry: (
+                -entry[1]["porcentaje_combinado"],
+                entry[1]["comercio"],
+                entry[1]["entidad_1"],
+                entry[1]["entidad_2"],
+            ),
+        )
+    ]
+    return {"total": len(combos_ordenados), "items": combos_ordenados[:_COMBOS_MAX_ITEMS]}
+
+
+@app.get("/combos")
+def listar_combos(dia: Optional[str] = Query(None, description="Día de la semana, ej: Domingo")):
+    rows = get_promos_vigentes()
+    clave_dia = str(dia or "").strip().lower()
+    source_id = id(rows)
+    ahora = time.monotonic()
+
+    with _combos_cache_lock:
+        entrada = _combos_cache.get(clave_dia)
+        if (
+            entrada is not None
+            and entrada["source_id"] == source_id
+            and ahora < entrada["expires_at"]
+        ):
+            return entrada["data"]
+
+    resultado = _calcular_combos(rows, dia=dia)
+
+    with _combos_cache_lock:
+        expiradas = [k for k, v in _combos_cache.items() if ahora >= v["expires_at"]]
+        for k in expiradas:
+            _combos_cache.pop(k, None)
+        if len(_combos_cache) >= COMBOS_CACHE_MAX_ENTRIES and clave_dia not in _combos_cache:
+            _combos_cache.clear()
+        _combos_cache[clave_dia] = {
+            "source_id": source_id,
+            "expires_at": time.monotonic() + CACHE_TTL_SECONDS,
+            "data": resultado,
+        }
+
+    return resultado
 
 
 def _asegurar_division_en_respuesta(respuesta: str, division_optima: Optional[dict]) -> str:

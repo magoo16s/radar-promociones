@@ -12,6 +12,7 @@ Valida:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import sys
@@ -53,13 +54,19 @@ def http_json(
             req = urllib.request.Request(
                 url,
                 method=method,
-                headers={"User-Agent": "radar-promociones-verify/1.0"},
+                headers={
+                    "User-Agent": "radar-promociones-verify/1.0",
+                    "Accept-Encoding": "gzip",
+                },
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 status = resp.status
-                body = resp.read().decode("utf-8")
+                raw_bytes = resp.read()
+                if str(resp.headers.get("Content-Encoding", "")).lower() == "gzip":
+                    raw_bytes = gzip.decompress(raw_bytes)
+                body = raw_bytes.decode("utf-8")
                 return status, json.loads(body)
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
             last_exc = exc
             if intento < retries:
                 time.sleep(3 * intento)
@@ -220,11 +227,13 @@ def main() -> int:
         print(f"[FAIL]   /promos: {exc}")
         errores.append(f"promos={exc}")
 
-    # 5. /combos
+    # 5. /combos (el servicio ya está despierto y con /promos en caché: timeout acotado para detectar regresiones)
     try:
-        st, data = http_json(f"{base_url}/combos")
+        t0_combos = time.perf_counter()
+        st, data = http_json(f"{base_url}/combos", timeout=25, retries=2)
+        dt_combos = time.perf_counter() - t0_combos
         total_combos = data.get("total", len(data.get("items", []))) if isinstance(data, dict) else len(data)
-        print(f"\n[COMBOS] HTTP {st} | total={total_combos}")
+        print(f"\n[COMBOS] HTTP {st} | total={total_combos} | {dt_combos:.2f}s")
         if st != 200 or int(total_combos) <= 0:
             errores.append(f"combos_invalid(http={st}, total={total_combos})")
     except Exception as exc:
