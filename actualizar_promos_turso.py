@@ -2789,6 +2789,8 @@ def _consultar_playdigital_api(
                 dias_dec = _decodificar_dias_playdigital(c.get("days_of_week"))
                 dias_txt = f" | {dias_dec}" if dias_dec else ""
                 slug_txt = f" | slug:{slug}" if slug else ""
+                short_desc = " ".join(str(c.get("short_description") or "").replace("|", " ").split()).strip()
+                short_desc_txt = f" | short_desc:{short_desc}" if short_desc else ""
                 rubro_pd = _inferir_rubro_playdigital_desde_card(
                     categories_whitelist=c.get("categories_whitelist"),
                     search_tags=c.get("search_tags"),
@@ -2796,7 +2798,7 @@ def _consultar_playdigital_api(
                 )
                 rubro_txt = f" | rubro:{rubro_pd}" if rubro_pd else ""
                 lineas.append(
-                    f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{rubro_txt}{slug_txt} | Banco {entidad}"
+                    f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{rubro_txt}{slug_txt}{short_desc_txt} | Banco {entidad}"
                 )
         texto = "\n".join(lineas)
         _registrar_metrica_api(
@@ -5379,6 +5381,7 @@ def _parsear_playdigital_directo(
         dias_partes: List[str] = []
         fecha_fin = ""
         slug = ""
+        short_desc = ""
         rubro_meta = ""
         tags_meta = ""
         notas_segmento: List[str] = [beneficio]
@@ -5400,6 +5403,9 @@ def _parsear_playdigital_directo(
                 continue
             if p_low.startswith("slug:"):
                 slug = p.split(":", 1)[1].strip()
+                continue
+            if p_low.startswith("short_desc:") or p_low.startswith("short_description:"):
+                short_desc = p.split(":", 1)[1].strip()
                 continue
             if p_low.startswith("rubro:"):
                 rubro_meta = normalizar_rubro(p.split(":", 1)[1].strip())
@@ -5428,9 +5434,14 @@ def _parsear_playdigital_directo(
         )
 
         # Extraer pistas explícitas de paquete/nivel desde slug sin mezclar nombre del comercio
+        pat_seg_meta = (
+            r"(?:macroselecta|macrobusiness|macropreferencial|selecta|preferencial|eminent|"
+            r"identite|singular|(?<![a-z0-9])buho(?![a-z0-9])|(?<![a-z0-9])unico(?![a-z0-9])|"
+            r"nivel\s*[1-5]|(?<![a-z0-9])exclusive(?![a-z0-9]))"
+        )
         if slug:
             slug_tokens = " ".join(re.findall(
-                r"(?:macroselecta|macrobusiness|macropreferencial|selecta|preferencial|eminent|identite|singular|buho|unico|nivel\s*[1-5]|(?<![a-z0-9])exclusive(?![a-z0-9]))",
+                pat_seg_meta,
                 slug,
                 flags=re.IGNORECASE,
             ))
@@ -5440,6 +5451,17 @@ def _parsear_playdigital_directo(
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", " ".join(notas_segmento), flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
         segmento = _normalizar_segmento_entidad(entidad, " ".join(notas_segmento))
+
+        # Inspeccionar también short_description (con fronteras seguras) sin pisar un segmento específico ya resuelto
+        if short_desc:
+            sd_tokens = " ".join(re.findall(pat_seg_meta, short_desc, flags=re.IGNORECASE))
+            if sd_tokens:
+                if segmento == "Cartera General":
+                    segmento = _normalizar_segmento_entidad(entidad, " ".join(notas_segmento + [sd_tokens]))
+                elif not _extraer_nivel_segmento(segmento):
+                    nivel_sd = _extraer_nivel_segmento(sd_tokens)
+                    if nivel_sd:
+                        segmento = _normalizar_segmento_entidad(entidad, " ".join(notas_segmento + [nivel_sd]))
 
         comercio_limpio = limpiar_comercio(comercio)
         clave_externa = (
@@ -8578,7 +8600,7 @@ def ejecutar_actualizacion_turso(
                 alertas_salud.extend(alertas_cob)
                 for al_c in alertas_cob:
                     print(f"[ALERTA][COBERTURA] {al_c}")
-            if not mediodia:
+            if not mediodia and len(activas_post) >= 50:
                 guardar_snapshot_cobertura(activas_post, fecha_iso=hoy_iso)
         except Exception as exc:
             print(f"[WARN] No se pudo completar el check de cobertura y niveles: {exc}")

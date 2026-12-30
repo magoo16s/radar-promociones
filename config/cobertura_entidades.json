@@ -89,6 +89,16 @@
       "Billetera Virtual"
     ]
   },
+  "paquetes_bloqueados_publicamente": {
+    "Personal Pay": {
+      "segmentos": [
+        "Nivel 2",
+        "Nivel 3",
+        "Nivel 4"
+      ],
+      "motivo": "solo in-app logueado, ausente en __NEXT_DATA__ público"
+    }
+  },
   "anclas_criticas": [
     {
       "nombre": "Banco Macro · YPF · Miércoles",

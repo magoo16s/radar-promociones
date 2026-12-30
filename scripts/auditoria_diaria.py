@@ -56,6 +56,7 @@ from cobertura_niveles import (  # noqa: E402
     cargar_config_cobertura,
     cargar_snapshot_cobertura,
     formatear_alertas_cobertura,
+    formatear_informativas_cobertura,
     verificar_cobertura_y_niveles,
 )
 
@@ -722,6 +723,9 @@ def formatear_reporte_telegram(
             lineas.append(f"⚠️ Cobertura, niveles y MODO ({len(alertas_cob)} hallazgo(s)):")
             for al_c in alertas_cob:
                 lineas.append(f"  • {al_c}")
+        infos_cob = formatear_informativas_cobertura(cob_diag, max_items=max_muestra)
+        for inf_c in infos_cob:
+            lineas.append(f"ℹ️ {inf_c}")
 
     # 6. Conteo compacto por tipo y entidad
     tipos_resumen = " · ".join(

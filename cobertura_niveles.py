@@ -328,10 +328,13 @@ def verificar_cobertura_paquetes(
     snapshot_anterior: Optional[Dict[str, Any]] = None,
     caida_fuerte_pct: float = 35.0,
     min_prev_para_caida: int = 5,
+    paquetes_bloqueados_publicamente: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Control 3: compara segmentos visibles activos por entidad contra `segmentos_esperados`
     y detecta entidades/paquetes en 0 o caídas fuertes respecto a `snapshot_anterior`.
+    Los segmentos declarados en `paquetes_bloqueados_publicamente` se informan aparte en
+    `paquetes_bloqueados_en_cero` sin disparar alerta crítica ni `exit=1`.
     """
     visibles = [r for r in promos_activas if _es_visible_activa(r)]
     conteo_ent: Dict[str, int] = defaultdict(int)
@@ -348,8 +351,25 @@ def verificar_cobertura_paquetes(
         if seg_n in ("general", "todos", "todas"):
             segs_por_ent[ent_n].add("cartera general")
 
+    bloqueados_norm: Dict[str, Tuple[Set[str], str]] = {}
+    for ent_b, cfg_b in (paquetes_bloqueados_publicamente or {}).items():
+        ent_bn = _norm(ent_b)
+        if not ent_bn:
+            continue
+        if isinstance(cfg_b, dict):
+            segs_b = {_norm(s) for s in (cfg_b.get("segmentos") or []) if _norm(s)}
+            motivo_b = str(cfg_b.get("motivo") or "no disponible públicamente").strip()
+        elif isinstance(cfg_b, (list, tuple, set)):
+            segs_b = {_norm(s) for s in cfg_b if _norm(s)}
+            motivo_b = "no disponible públicamente"
+        else:
+            continue
+        if segs_b:
+            bloqueados_norm[ent_bn] = (segs_b, motivo_b)
+
     entidades_en_cero: List[str] = []
     paquetes_en_cero: List[Dict[str, Any]] = []
+    paquetes_bloqueados_en_cero: List[Dict[str, Any]] = []
 
     for entidad, esperados in (segmentos_esperados or {}).items():
         ent_n = _norm(entidad)
@@ -358,7 +378,9 @@ def verificar_cobertura_paquetes(
             entidades_en_cero.append(entidad)
             continue
         presentes_n = segs_por_ent.get(ent_n, set())
+        segs_bloq_ent, motivo_bloq = bloqueados_norm.get(ent_n, (set(), ""))
         faltantes = []
+        bloqueados = []
         for seg_esp in esperados:
             seg_esp_n = _norm(seg_esp)
             # Coincidencia exacta o como parte de un segmento compuesto (ej. "Nivel 1" dentro de "Nivel 1 / Todos...")
@@ -366,12 +388,22 @@ def verificar_cobertura_paquetes(
                 seg_esp_n in p for p in presentes_n if seg_esp_n != "cartera general"
             )
             if not encontrado:
-                faltantes.append(seg_esp)
+                if seg_esp_n in segs_bloq_ent:
+                    bloqueados.append(seg_esp)
+                else:
+                    faltantes.append(seg_esp)
         if faltantes:
             paquetes_en_cero.append({
                 "entidad": entidad,
                 "total_entidad": total_ent,
                 "segmentos_faltantes": faltantes,
+            })
+        if bloqueados:
+            paquetes_bloqueados_en_cero.append({
+                "entidad": entidad,
+                "total_entidad": total_ent,
+                "segmentos_bloqueados": bloqueados,
+                "motivo": motivo_bloq,
             })
 
     caidas_fuertes: List[Dict[str, Any]] = []
@@ -400,6 +432,7 @@ def verificar_cobertura_paquetes(
     return {
         "entidades_en_cero": sorted(entidades_en_cero),
         "paquetes_en_cero": paquetes_en_cero,
+        "paquetes_bloqueados_en_cero": paquetes_bloqueados_en_cero,
         "caidas_fuertes": caidas_fuertes,
     }
 
@@ -482,10 +515,23 @@ def verificar_cobertura_y_niveles(
     saltos_nivel = [h for h in saltos_todos if h.get("tipo") == "hueco_interno"]
     tiers_altos_sin_base = [h for h in saltos_todos if h.get("tipo") == "tier_alto_sin_base"]
 
-    # Comparar huecos internos contra el snapshot previo (si existe) para evitar ruido diario
+    # Comparar huecos internos contra el snapshot previo (si existe y corresponde a una base comparable)
+    prev_por_ent = (snapshot_anterior or {}).get("por_entidad") if isinstance(snapshot_anterior, dict) else None
+    total_prev_snapshot = (
+        sum(int(v) for v in prev_por_ent.values() if isinstance(v, (int, float)))
+        if isinstance(prev_por_ent, dict)
+        else 0
+    )
+    snapshot_sintetico = (
+        evaluar_cobertura_global
+        and len(promos_activas) >= 50
+        and isinstance(prev_por_ent, dict)
+        and total_prev_snapshot < 50
+    )
     tiene_snapshot_saltos = (
         isinstance(snapshot_anterior, dict)
         and isinstance(snapshot_anterior.get("saltos_nivel_claves"), list)
+        and not snapshot_sintetico
     )
     saltos_baseline_inicial = False
     if tiene_snapshot_saltos:
@@ -516,15 +562,17 @@ def verificar_cobertura_y_niveles(
         cobertura = verificar_cobertura_paquetes(
             promos_activas,
             segmentos_esperados=cfg.get("segmentos_esperados") or {},
-            snapshot_anterior=snapshot_anterior,
+            snapshot_anterior=None if snapshot_sintetico else snapshot_anterior,
             caida_fuerte_pct=float(cfg.get("caida_fuerte_pct") or 35.0),
             min_prev_para_caida=int(cfg.get("min_prev_para_caida") or 5),
+            paquetes_bloqueados_publicamente=cfg.get("paquetes_bloqueados_publicamente") or {},
         )
     else:
         anclas_fallidas = []
         cobertura = {
             "entidades_en_cero": [],
             "paquetes_en_cero": [],
+            "paquetes_bloqueados_en_cero": [],
             "caidas_fuertes": [],
         }
 
@@ -636,4 +684,25 @@ def formatear_alertas_cobertura(
         extra = f" (+{len(fugas) - max_items} más)" if len(fugas) > max_items else ""
         lineas.append(f"Fuga atribución MODO ({len(fugas)}): {muestra}{extra}")
 
+    return lineas
+
+
+def formatear_informativas_cobertura(
+    diagnostico: Dict[str, Any],
+    max_items: int = 5,
+) -> List[str]:
+    """Devuelve líneas informativas (sin disparar alerta ni exit=1), ej. brechas bloqueadas públicamente."""
+    if not isinstance(diagnostico, dict):
+        return []
+    lineas: List[str] = []
+    cob = diagnostico.get("cobertura_paquetes") or {}
+    bloq = cob.get("paquetes_bloqueados_en_cero") or []
+    if bloq:
+        muestra = " | ".join(
+            f"{p['entidad']}: {', '.join(p['segmentos_bloqueados'][:4])}"
+            + (f" ({p['motivo']})" if p.get("motivo") else "")
+            for p in bloq[:max_items]
+        )
+        extra = f" (+{len(bloq) - max_items} más)" if len(bloq) > max_items else ""
+        lineas.append(f"Brechas conocidas (bloqueadas públicamente, sin alerta): {muestra}{extra}")
     return lineas
