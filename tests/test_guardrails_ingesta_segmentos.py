@@ -202,3 +202,68 @@ class TestInferenciaSegmentoPaquete:
         assert saneada["segmento"] == "Cartera General"
         assert saneada["tope_reintegro"] == 3_000_000
         assert motivos == ["en_revision_protegida"]
+
+    def test_buho_cafe_macro_platinum_nunca_infiere_buho(self):
+        # 1) Flujo completo PlayDigital -> saneamiento para #2830 (Banco Macro · Buho Cafe)
+        texto_macro = (
+            "- Buho Cafe: 20% de reintegro | Tope $20000 | Todos los días | hasta 2027-03-31 | "
+            "rubro:Gastronomía | slug:20off-buhocafe-macro-platinum-mar26 | Banco Banco Macro"
+        )
+        promos = apt._parsear_playdigital_directo(
+            entidad="Banco Macro",
+            tipo_entidad="Banco",
+            url_fuente="https://www.macro.com.ar/beneficios",
+            texto_web=texto_macro,
+            hoy_iso="2026-12-30",
+        )
+        assert len(promos) == 1
+        assert promos[0]["segmento"] == "Platinum"
+        saneada, motivos = apt.sanear_promo_antes_de_turso(promos[0])
+        assert saneada["segmento"] == "Platinum"
+        assert not any("Búho" in m for m in motivos)
+
+        # 2) Incluso si entrara como Cartera General sin slug, Banco Macro · Buho Cafe NO infiere Búho
+        saneada_cg, motivos_cg = apt.sanear_promo_antes_de_turso(
+            {
+                "entidad": "Banco Macro",
+                "comercio": "Buho Cafe",
+                "rubro": "Gastronomía",
+                "segmento": "Cartera General",
+                "porcentaje": 20,
+                "tope_reintegro": 20_000,
+                "vigencia_detalle": "20% de reintegro",
+                "fuente": "API PlayDigital",
+            }
+        )
+        assert saneada_cg["segmento"] == "Cartera General"
+        assert not any(m.startswith("segmento_inferido") for m in motivos_cg)
+
+        # 3) Otros paquetes propietarios no se filtran entre entidades, pero Banco Hipotecario sí infiere Búho One
+        saneada_otro, _ = apt.sanear_promo_antes_de_turso(
+            {
+                "entidad": "Banco Galicia",
+                "comercio": "Vinoteca Selecta",
+                "rubro": "Gastronomía",
+                "segmento": "Cartera General",
+                "porcentaje": 20,
+                "tope_reintegro": 15_000,
+                "vigencia_detalle": "20% de descuento",
+                "fuente": "Portal Galicia",
+            }
+        )
+        assert saneada_otro["segmento"] == "Cartera General"
+
+        saneada_hipo, motivos_hipo = apt.sanear_promo_antes_de_turso(
+            {
+                "entidad": "Banco Hipotecario",
+                "comercio": "YPF",
+                "rubro": "Combustibles",
+                "segmento": "Cartera General",
+                "porcentaje": 15,
+                "tope_reintegro": 8_000,
+                "vigencia_detalle": "Exclusivo clientes Búho One",
+                "fuente": "API PlayDigital",
+            }
+        )
+        assert saneada_hipo["segmento"] == "Búho One"
+        assert "segmento_inferido:Búho One" in motivos_hipo

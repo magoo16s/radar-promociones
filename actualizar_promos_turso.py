@@ -1301,17 +1301,10 @@ _SEGMENTOS_GENERALES_NORM = {
 _RE_NIVEL_SEGMENTO = re.compile(r"\bnivel\s*([1-5])\b", flags=re.IGNORECASE)
 
 _PATRONES_SEGMENTO_PAQUETE: Tuple[Tuple[re.Pattern, str], ...] = (
-    (re.compile(r"\bpatagonia\s+singular\b", flags=re.IGNORECASE), "Patagonia Singular"),
-    (re.compile(r"\bclasica\s+plus\b", flags=re.IGNORECASE), "Clásica Plus"),
-    (re.compile(r"\bmacro\s*business\b", flags=re.IGNORECASE), "Macro Business"),
-    (re.compile(r"\bselecta\b", flags=re.IGNORECASE), "Selecta"),
-    (re.compile(r"\beminent\b", flags=re.IGNORECASE), "Éminent"),
-    (re.compile(r"\bidentite\b", flags=re.IGNORECASE), "Identité"),
     (re.compile(r"\bblack\b(?!\s+friday\b)", flags=re.IGNORECASE), "Black"),
     (re.compile(r"\bpreferencial\b", flags=re.IGNORECASE), "Preferencial"),
     (re.compile(r"\bsignature\b", flags=re.IGNORECASE), "Signature"),
     (re.compile(r"\bplatinum\b", flags=re.IGNORECASE), "Platinum"),
-    (re.compile(r"\bbuho(?:\s+one)?\b", flags=re.IGNORECASE), "Búho"),
 )
 
 
@@ -1357,18 +1350,30 @@ def inferir_segmento_paquete(promo: dict) -> str:
     ent_norm = normalizar_clave(str(promo.get("entidad") or ""))
     nivel = _extraer_nivel_segmento(texto_norm)
 
+    # Paquetes exclusivos de cada entidad: acotados estrictamente a su banco para evitar
+    # falsos positivos sobre nombres de comercios (ej. "Banco Macro · Buho Cafe").
     if "patagonia" in ent_norm:
-        if re.search(r"\bsingular\b", texto_norm):
+        if re.search(r"\b(?:patagonia\s+)?singular\b", texto_norm):
             return "Patagonia Singular"
         if re.search(r"\bclasica\s+plus\b", texto_norm):
             return "Clásica Plus"
 
-    if re.search(r"\bselecta\b", texto_norm):
-        return f"Selecta · {nivel}" if nivel else "Selecta"
-    if re.search(r"\bmacro\s*business\b", texto_norm):
-        return f"Macro Business · {nivel}" if nivel else "Macro Business"
-    if re.search(r"\bpreferencial\b", texto_norm):
-        return f"Preferencial · {nivel}" if nivel else "Preferencial"
+    if "hipotecario" in ent_norm and re.search(r"\bbuho(?:\s+one)?\b", texto_norm):
+        return "Búho One"
+
+    if "galicia" in ent_norm and re.search(r"\beminent\b", texto_norm):
+        return "Éminent"
+
+    if "supervielle" in ent_norm and re.search(r"\bidentite\b", texto_norm):
+        return "Identité"
+
+    if "macro" in ent_norm:
+        if re.search(r"\bselecta\b", texto_norm):
+            return f"Selecta · {nivel}" if nivel else "Selecta"
+        if re.search(r"\bmacro\s*business\b", texto_norm):
+            return f"Macro Business · {nivel}" if nivel else "Macro Business"
+        if re.search(r"\bpreferencial\b", texto_norm):
+            return f"Preferencial · {nivel}" if nivel else "Preferencial"
 
     for patron, etiqueta in _PATRONES_SEGMENTO_PAQUETE:
         if patron.search(texto_norm):
@@ -5435,8 +5440,9 @@ def _parsear_playdigital_directo(
 
         # Extraer pistas explícitas de paquete/nivel desde slug sin mezclar nombre del comercio
         pat_seg_meta = (
-            r"(?:macroselecta|macrobusiness|macropreferencial|selecta|preferencial|eminent|"
-            r"identite|singular|(?<![a-z0-9])buho(?![a-z0-9])|(?<![a-z0-9])unico(?![a-z0-9])|"
+            r"(?:macroselecta|macrobusiness|macropreferencial|macroplatinum|selecta|preferencial|"
+            r"(?<![a-z0-9])platinum(?![a-z0-9])|eminent|identite|singular|"
+            r"(?<![a-z0-9])buho(?![a-z0-9])|(?<![a-z0-9])unico(?![a-z0-9])|"
             r"nivel\s*[1-5]|(?<![a-z0-9])exclusive(?![a-z0-9]))"
         )
         if slug:
