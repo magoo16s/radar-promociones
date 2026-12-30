@@ -3634,7 +3634,7 @@ FINTECH_CONECTORES_CONFIG: Tuple[Dict[str, str], ...] = (
     {
         "entidad": "Ualá",
         "url": "https://www.uala.com.ar/promociones",
-        "modo": "portal_con_fallback_curada",
+        "modo": "uala_nextjs_dedicado",
     },
 )
 
@@ -3869,6 +3869,14 @@ def recolectar_promos_fintech(
                     url=cfg["url"],
                     hoy_iso=hoy_iso,
                 )
+            elif cfg["modo"] == "uala_nextjs_dedicado":
+                resumen = (
+                    f"{entidad} (Fintech): delegada al conector dedicado Ualá Next.js "
+                    f"(sin doble fetch)"
+                )
+                logs_fintech.append(resumen)
+                print(f"[INFO] {resumen}")
+                continue
             else:
                 auto_promos, motivo = _consultar_portal_fintech_con_fallback(
                     entidad=entidad,
@@ -5072,6 +5080,8 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
             return _consultar_ciudad_api(limit_total=80)
         if "supervielle.com.ar" in url:
             return _parsear_supervielle_directo(url)
+        if "uala.com.ar" in url:
+            return _consultar_uala_nextjs_feed()
         resp = requests.get(feed["url"], headers=HEADERS_HTTP, timeout=HTTP_TIMEOUT_SECONDS)
         if resp.status_code != 200:
             return False, f"HTTP {resp.status_code}", ""
@@ -6159,6 +6169,8 @@ def parsear_promos_con_gemini(
         return _parsear_ciudad_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     if "supervielle.com.ar" in (url_fuente or ""):
         return _deserializar_supervielle_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
+    if "uala.com.ar" in (url_fuente or "") or normalizar_clave(entidad) == "uala":
+        return _deserializar_uala_nextjs_feed(texto_web)
     return _parsear_promos_con_gemini_lote(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
 
 
@@ -7654,10 +7666,43 @@ def ejecutar_actualizacion_turso(
         # 3b. Portales oficiales (+ Gemini si hay API key)
         ok_count = 0
         gemini_extraidas = 0
+        promos_uala_sync: List[dict] = []
 
         for feed in feeds_activos:
             ent_clave_feed = normalizar_clave(feed["entidad"])
             prev_entidad = conteos_por_entidad.get(ent_clave_feed, 0)
+            if ent_clave_feed == "uala":
+                # Conector dedicado Ualá Next.js: un único fetch, sin pasar por Gemini genérico
+                error_uala = ""
+                promos_uala_feed: List[dict] = []
+                try:
+                    promos_uala_feed = _cargar_promos_uala_externas()
+                except Exception as exc:
+                    error_uala = f"{type(exc).__name__}: {exc}"
+                if not promos_uala_feed and not error_uala:
+                    error_uala = "guarda de mínimos o sin promos en __NEXT_DATA__"
+
+                fuente_valida, adv_feed = validar_integridad_fuente(
+                    nombre_fuente=feed["nombre"],
+                    cantidad_nueva=len(promos_uala_feed),
+                    cantidad_actual_turso=prev_entidad,
+                    error_scraping=error_uala,
+                )
+                if fuente_valida and promos_uala_feed:
+                    ok_count += 1
+                    portales_verificados[ent_clave_feed] = feed["url"]
+                    entidades_fallidas.discard(ent_clave_feed)
+                    promos_uala_sync = promos_uala_feed
+                    msg = f"Next.js · {len(promos_uala_feed)} promos (sync dedicado)"
+                else:
+                    if ent_clave_feed not in portales_verificados:
+                        entidades_fallidas.add(ent_clave_feed)
+                    if adv_feed:
+                        fuentes_protegidas.append(adv_feed)
+                        print(f"[WARN] {adv_feed}")
+                    msg = f"Next.js · OMITIDA ({adv_feed or error_uala})"
+                logs.append(f"{feed['nombre']}: {msg}")
+                continue
             try:
                 ok, msg, texto_limpio = consultar_portal_oficial(feed)
             except Exception as exc:
@@ -7778,8 +7823,20 @@ def ejecutar_actualizacion_turso(
         claves_insertadas = set()
 
         for pm_raw in candidatas:
+            if _es_promo_uala_generica_gemini(pm_raw):
+                print(
+                    f"[GUARDRAIL] Fila genérica Gemini sin clave_externa omitida para Ualá: "
+                    f"{pm_raw.get('comercio')}"
+                )
+                continue
             pm = preparar_promo_para_guardado(pm_raw, hoy_iso=hoy_iso)
             if not pm:
+                continue
+            if _es_promo_uala_generica_gemini(pm):
+                print(
+                    f"[GUARDRAIL] Fila genérica Gemini sin clave_externa omitida para Ualá: "
+                    f"{pm.get('comercio')}"
+                )
                 continue
 
             existente = _buscar_promo_existente(
@@ -8325,6 +8382,25 @@ def ejecutar_actualizacion_turso(
 
         _ejecutar_en_lotes(pipeline_url, turso_token, write_stmts)
 
+        # 5d. Sync dedicado Ualá Next.js ANTES de conteos finales, cobertura, /cache/clear y Telegram
+        if promos_uala_sync:
+            try:
+                uala_ins, uala_upd = _sync_uala_en_turso(
+                    pipeline_url, turso_token, promos_uala_sync
+                )
+                insertadas += uala_ins
+                actualizadas += uala_upd
+                resumen_uala = (
+                    f"Ualá: {len(promos_uala_sync)} candidatas "
+                    f"({uala_ins} nuevas, {uala_upd} actualizadas)"
+                )
+                print(f"[UALA] {resumen_uala}")
+                logs.append(resumen_uala)
+            except Exception as exc:
+                resumen_uala = f"Ualá: ERROR ({exc})"
+                print(f"[UALA][WARN] {exc}")
+                logs.append(resumen_uala)
+
         # 6. Conteos finales y registro de auditoría en Turso
         conteos = turso_execute_pipeline(
             pipeline_url,
@@ -8522,6 +8598,20 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+_UALA_NEXTJS_PREFIX = "__UALA_NEXTJS_JSON__:"
+
+
+def _es_promo_uala_generica_gemini(promo: dict) -> bool:
+    """Bloquea filas genéricas de Gemini sin clave_externa para Ualá (fuente oficial: Ualá Next.js)."""
+    if normalizar_clave(str(promo.get("entidad") or "")) != "uala":
+        return False
+    clave_ext = str(promo.get("clave_externa") or "").strip()
+    if clave_ext:
+        return False
+    fuente_norm = normalizar_clave(str(promo.get("fuente") or ""))
+    return not fuente_norm or fuente_norm.startswith("actualizacion automatica gemini")
+
+
 def _cargar_promos_uala_externas() -> list[dict]:
     """Carga promociones de Ualá desde sync_uala_next.py con guarda de mínimos."""
     try:
@@ -8537,16 +8627,61 @@ def _cargar_promos_uala_externas() -> list[dict]:
         return []
 
 
+def _consultar_uala_nextjs_feed() -> Tuple[bool, str, str]:
+    """Adaptador de Ualá Next.js para consultar_portal_oficial (--dry-run y feed directo)."""
+    promos = _cargar_promos_uala_externas()
+    if not promos:
+        return False, "Next.js · 0 promos (guarda de mínimos o error)", ""
+    payload = _UALA_NEXTJS_PREFIX + json.dumps(promos, ensure_ascii=False)
+    return True, f"Next.js · {len(promos)} promos", payload
+
+
+def _deserializar_uala_nextjs_feed(texto_web: str) -> List[dict]:
+    """Deserializa promos de Ualá Next.js y bloquea cualquier fallback HTML hacia Gemini."""
+    raw = str(texto_web or "")
+    if raw.startswith(_UALA_NEXTJS_PREFIX):
+        try:
+            data = json.loads(raw[len(_UALA_NEXTJS_PREFIX):])
+            if isinstance(data, list):
+                return data
+        except Exception as exc:
+            print(f"[UALA][WARN] No se pudo deserializar payload Next.js: {exc}")
+            return []
+    print("[GUARDRAIL] Ualá omitida en parser Gemini genérico (fuente oficial es Ualá Next.js).")
+    return []
+
+
 SQL_UPDATE_UALA = """
 UPDATE promociones
 SET
     entidad = ?, tipo_entidad = ?, segmento = ?, rubro = ?, comercio = ?,
-    dias_semana = ?, porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
-    medio_pago = ?, cuotas_sin_interes = ?, vigencia_detalle = ?, fuente = ?,
-    activa = ?, ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
+    dias_semana = COALESCE(NULLIF(NULLIF(TRIM(?), ''), 'Consultar'), dias_semana),
+    porcentaje = ?,
+    tope_reintegro = CASE
+        WHEN ? > 0 THEN ?
+        WHEN LOWER(TRIM(COALESCE(?, ''))) = 'sin tope' THEN 0
+        WHEN COALESCE(tope_reintegro, 0) > 0 AND COALESCE(tope_reintegro, 0) < 100 THEN 0
+        ELSE tope_reintegro
+    END,
+    frecuencia_tope = CASE
+        WHEN LOWER(TRIM(COALESCE(?, ''))) = 'sin tope' THEN 'Sin tope'
+        WHEN TRIM(COALESCE(frecuencia_tope, '')) IN ('', 'Consultar')
+             AND TRIM(COALESCE(?, '')) NOT IN ('', 'Consultar')
+        THEN ?
+        ELSE frecuencia_tope
+    END,
+    medio_pago = ?, cuotas_sin_interes = ?,
+    vigencia_detalle = CASE
+        WHEN TRIM(COALESCE(vigencia_detalle, '')) IN ('', 'Vigente')
+             AND TRIM(COALESCE(?, '')) NOT IN ('', 'Vigente')
+        THEN ?
+        ELSE vigencia_detalle
+    END,
+    fuente = ?, activa = ?, ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
     estado_auditoria = ?, ultima_verificacion = ?,
     fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin)
 WHERE clave_externa = ? AND COALESCE(en_revision, 0) = 0
+RETURNING id
 """
 
 SQL_INSERT_UALA_IF_MISSING = """
@@ -8562,14 +8697,25 @@ SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 WHERE NOT EXISTS (
     SELECT 1 FROM promociones WHERE clave_externa = ?
 )
+RETURNING id
 """
+
+
+def _contar_filas_afectadas_turso(resultado_stmt: Any) -> int:
+    """Interpreta la respuesta por sentencia de Turso (filas de RETURNING id o affected_row_count)."""
+    if isinstance(resultado_stmt, list):
+        return len(resultado_stmt)
+    if isinstance(resultado_stmt, dict):
+        return int(resultado_stmt.get("affected_row_count") or 0)
+    if isinstance(resultado_stmt, int):
+        return max(resultado_stmt, 0)
+    return 0
+
 
 def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) -> tuple[int, int]:
     if not promos_uala:
         return (0, 0)
     stmts = []
-    insertadas = 0
-    actualizadas = 0
     for item in promos_uala:
         saneada, _ = sanear_promo_antes_de_turso(item)
         pct_ok, motivo_pct, _ = validar_porcentaje_vs_vigencia_detalle(saneada)
@@ -8582,43 +8728,93 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
         clave = item["clave_externa"]
         pct = int(saneada.get("porcentaje", item.get("porcentaje") or 0))
         tope = int(saneada.get("tope_reintegro", item.get("tope_reintegro") or 0))
+        frecuencia = str(saneada.get("frecuencia_tope", item.get("frecuencia_tope") or "Consultar")).strip() or "Consultar"
         vigencia = saneada.get("vigencia_detalle", item.get("vigencia_detalle") or "Vigente")
         rubro = normalizar_rubro(str(saneada.get("rubro") or item.get("rubro") or "Otros"))
         fecha_fin = (
             validar_fecha_iso_estricta(item.get("fecha_fin"))
             or extraer_fecha_fin_desde_texto(vigencia)
         )
-        base_args = [
-            item.get("entidad", "Ualá"),
-            item.get("tipo_entidad", "Billetera"),
-            item.get("segmento", "Cartera General"),
+        entidad = item.get("entidad", "Ualá")
+        tipo_entidad = item.get("tipo_entidad", "Billetera")
+        segmento = item.get("segmento", "Cartera General")
+        comercio = item["comercio"]
+        dias_semana = item.get("dias_semana", "Consultar")
+        medio_pago = item.get("medio_pago", "Ualá")
+        cuotas = int(item.get("cuotas_sin_interes") or 0)
+        fuente = item.get("fuente", "Ualá __NEXT_DATA__")
+        activa = int(item.get("activa", 1))
+        ultima_act = item["ultima_actualizacion"]
+        loyalty = item.get("programa_loyalty", "Descuento Directo")
+        url_fuente = item.get("url_fuente", "https://www.uala.com.ar/")
+        estado_aud = item.get("estado_auditoria", "Verificada")
+        ultima_ver = item.get("ultima_verificacion", ultima_act)
+
+        update_args = (
+            entidad,
+            tipo_entidad,
+            segmento,
             rubro,
-            item["comercio"],
-            item.get("dias_semana", "Consultar"),
+            comercio,
+            dias_semana,
             pct,
             tope,
-            item.get("frecuencia_tope", "Consultar"),
-            item.get("medio_pago", "Ualá"),
-            int(item.get("cuotas_sin_interes") or 0),
+            tope,
+            frecuencia,
+            frecuencia,
+            frecuencia,
+            frecuencia,
+            medio_pago,
+            cuotas,
             vigencia,
-            item.get("fuente", "Ualá __NEXT_DATA__"),
-            int(item.get("activa", 1)),
-            item["ultima_actualizacion"],
-            item.get("programa_loyalty", "Descuento Directo"),
-            item.get("url_fuente", "https://www.uala.com.ar/"),
-            item.get("estado_auditoria", "Verificada"),
-            item.get("ultima_verificacion", item["ultima_actualizacion"]),
+            vigencia,
+            fuente,
+            activa,
+            ultima_act,
+            loyalty,
+            url_fuente,
+            estado_aud,
+            ultima_ver,
             fecha_fin,
-        ]
-        stmts.append((SQL_UPDATE_UALA, tuple(base_args + [clave])))
-        stmts.append((
-            SQL_INSERT_UALA_IF_MISSING,
-            tuple(base_args + [item.get("exclusiones_criticas", ""), clave, clave]),
-        ))
-        insertadas += 1  # estimación previa; ver conteo real post-sync si hace falta
+            clave,
+        )
+        insert_args = (
+            entidad,
+            tipo_entidad,
+            segmento,
+            rubro,
+            comercio,
+            dias_semana,
+            pct,
+            tope,
+            frecuencia,
+            medio_pago,
+            cuotas,
+            vigencia,
+            fuente,
+            activa,
+            ultima_act,
+            loyalty,
+            url_fuente,
+            estado_aud,
+            ultima_ver,
+            fecha_fin,
+            item.get("exclusiones_criticas", ""),
+            clave,
+            clave,
+        )
+        stmts.append((SQL_UPDATE_UALA, update_args))
+        stmts.append((SQL_INSERT_UALA_IF_MISSING, insert_args))
     if not stmts:
         return (0, 0)
-    turso_execute_pipeline(pipeline_url, token, stmts)
+    resultados = turso_execute_pipeline(pipeline_url, token, stmts)
+    insertadas = 0
+    actualizadas = 0
+    if isinstance(resultados, list):
+        for i in range(0, len(resultados), 2):
+            actualizadas += _contar_filas_afectadas_turso(resultados[i])
+            if i + 1 < len(resultados):
+                insertadas += _contar_filas_afectadas_turso(resultados[i + 1])
     return (insertadas, actualizadas)
 
 
@@ -8709,24 +8905,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cache_clear_url=cache_clear_url,
         mediodia=args.mediodia,
     )
-    # Hook Ualá (Next.js / Contentful): no bloquea el resto del pipeline
-    if not getattr(locals().get('args', None), 'dry_run', False):
-        # Bloque Ualá: upsert seguro (UPDATE existente + INSERT WHERE NOT EXISTS)
-        try:
-            promos_uala = _cargar_promos_uala_externas()
-            _p_url = _turso_pipeline_url(os.environ["TURSO_DATABASE_URL"])
-            _token = os.environ["TURSO_AUTH_TOKEN"]
-            uala_insertadas, uala_actualizadas = _sync_uala_en_turso(
-                _p_url, _token, promos_uala
-            )
-            resumen_uala = (
-                f"Ualá: {len(promos_uala)} candidatas "
-                f"({uala_insertadas} nuevas, {uala_actualizadas} actualizadas)"
-            )
-            print(f"[UALA] {resumen_uala}")
-        except Exception as exc:
-            resumen_uala = f"Ualá: ERROR ({exc})"
-            print(f"[UALA][WARN] {exc}")
     return 0
 
 

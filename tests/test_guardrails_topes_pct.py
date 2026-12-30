@@ -730,7 +730,7 @@ class TestE2EUpsertGuardrailsCasosReales:
         monkeypatch.setattr(
             apt,
             "turso_execute_pipeline",
-            lambda url, token, stmts: ejecutadas.extend(stmts) or [],
+            lambda url, token, stmts: ejecutadas.extend(stmts) or [[], [{"id": 1}]],
         )
         promos_uala = [
             {

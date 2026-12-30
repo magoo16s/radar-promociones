@@ -85,8 +85,8 @@ def main() -> int:
     parser.add_argument(
         "--expected-count",
         type=int,
-        default=9,
-        help="Cantidad esperada de filas candidatas para habilitar --apply (default: 9).",
+        default=7,
+        help="Cantidad esperada de filas candidatas para habilitar --apply (default: 7).",
     )
     args = parser.parse_args()
 
