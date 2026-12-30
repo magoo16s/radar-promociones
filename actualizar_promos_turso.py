@@ -2431,6 +2431,139 @@ def _registrar_metrica_api(
     })
 
 
+_PLAYDIGITAL_MAP_CATEGORY: Dict[int, str] = {
+    1: "Supermercados",
+    2: "Gastronomía",
+    3: "Indumentaria y Shoppings",
+    4: "Farmacias y Perfumerías",
+    5: "Combustibles",
+    6: "Deportes y Calzado",
+    7: "Hogar y Construcción",
+    8: "Transporte y Movilidad",
+    10: "Electro y Tecnología",
+    11: "Hogar y Construcción",
+    12: "Mascotas",
+    13: "Cines, Librerías y Ocio",
+    14: "Turismo",
+}
+
+_REGLAS_RUBRO_PLAYDIGITAL_TAGS: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"\b(?:supermercados?|hipermercados?|mayoristas?|autoservicios?|super)\b", re.I), "Supermercados"),
+    (re.compile(r"\b(?:combustibles?|nafta|estaciones?\s+de\s+servicio)\b", re.I), "Combustibles"),
+    (re.compile(r"\b(?:gastronomia|restaurantes?|resto|heladerias?|cafeterias?|cafe|bares?|bar|pizzerias?|parrillas?|confiterias?|panaderias?|chocolaterias?|cervecerias?|bodegas?|vinotecas?)\b", re.I), "Gastronomía"),
+    (re.compile(r"\b(?:farmacias?|perfumerias?|estetica|belleza|peluquerias?|opticas?|cosmetica|salud|wellness|spa)\b", re.I), "Farmacias y Perfumerías"),
+    (re.compile(r"\b(?:carnicerias?|granjas?|pollerias?|pescaderias?|verduleria)\b", re.I), "Carnicerías y Granjas"),
+    (re.compile(r"\b(?:deportes?|calzado|zapatillas|gimnasios?|padel|fitness)\b", re.I), "Deportes y Calzado"),
+    (re.compile(r"\b(?:indumentaria|ropa|moda|shoppings?|accesorios|marroquineria|lenceria|joyeria)\b", re.I), "Indumentaria y Shoppings"),
+    (re.compile(r"\b(?:electro|tecnologia|celulares|informatica|computacion|electrodomesticos)\b", re.I), "Electro y Tecnología"),
+    (re.compile(r"\b(?:hogar|deco|decoracion|muebles|colchones|sommier|construccion|pinturerias?|ferreterias?|sanitarios|bazar|blanqueria|jardin)\b", re.I), "Hogar y Construcción"),
+    (re.compile(r"\b(?:jugueterias?|juguetes)\b", re.I), "Jugueterías"),
+    (re.compile(r"\b(?:librerias?|libros|papeleria)\b", re.I), "Librería"),
+    (re.compile(r"\b(?:cines?|teatros?|espectaculos?|shows?|recitales?|entretenimiento|ocio|balnearios?)\b", re.I), "Cines, Librerías y Ocio"),
+    (re.compile(r"\b(?:turismo|viajes|hoteles?|vuelos|pasajes|aereos|alojamiento)\b", re.I), "Turismo"),
+    (re.compile(r"\b(?:mascotas?|veterinarias?|pet\s*shops?|forrajeria)\b", re.I), "Mascotas"),
+    (re.compile(r"\b(?:transporte|telepase|sube|peajes?|automotor|neumaticos|gomerias?|talleres?|lubricentros?)\b", re.I), "Transporte y Movilidad"),
+    (re.compile(r"\b(?:educacion|universidad|cursos?|colegios?|institutos?)\b", re.I), "Educación"),
+)
+
+_RE_BANCO_EXPLICITO_EN_CARD = re.compile(
+    r"(?:^|[^a-z0-9])(macro|santander|bbva|icbc|hipotecario|credicoop|comafi|patagonia|galicia|nacion|bna|ciudad|supervielle)(?:$|[^a-z0-9])",
+    flags=re.IGNORECASE,
+)
+
+
+def _es_card_bancos_adheridos_playdigital(
+    extras_texto: Sequence[str],
+    slug: str = "",
+) -> bool:
+    """
+    Devuelve True si una card de PlayDigital corresponde a una campaña multi-banco genérica
+    etiquetada 'Bancos adheridos' (ya cubierta por API MODO) y no menciona un banco propio.
+    """
+    if not extras_texto:
+        return False
+    tiene_bancos_adh = any(normalizar_clave(t) == "bancos adheridos" for t in extras_texto)
+    if not tiene_bancos_adh:
+        return False
+    otros_extras = " ".join(
+        str(t or "") for t in extras_texto if normalizar_clave(t) != "bancos adheridos"
+    )
+    if _RE_BANCO_EXPLICITO_EN_CARD.search(normalizar_clave(otros_extras)):
+        return False
+    if _RE_BANCO_EXPLICITO_EN_CARD.search(normalizar_clave(slug)):
+        return False
+    return True
+
+
+def _inferir_rubro_playdigital_desde_card(
+    categories_whitelist: Any = None,
+    search_tags: Any = None,
+    title: str = "",
+) -> str:
+    """
+    Clasifica el rubro canónico de una card de PlayDigital a partir de `categories_whitelist`
+    (`map_category` + `sub_categories`) y `search_tags` (costo LLM $0).
+    Devuelve '' si no hay señal confiable.
+    """
+    cats_list: List[dict] = []
+    if isinstance(categories_whitelist, dict):
+        raw_cats = categories_whitelist.get("categories") or []
+        if isinstance(raw_cats, list):
+            cats_list = [x for x in raw_cats if isinstance(x, dict)]
+    elif isinstance(categories_whitelist, list):
+        cats_list = [x for x in categories_whitelist if isinstance(x, dict)]
+
+    tags_txt = ""
+    if isinstance(search_tags, list):
+        tags_txt = " ".join(str(t or "") for t in search_tags)
+    elif isinstance(search_tags, str):
+        tags_txt = search_tags
+    tags_norm = normalizar_clave(f"{tags_txt} {title}")
+
+    for entry in cats_list:
+        mc_raw = entry.get("map_category")
+        try:
+            mc = int(mc_raw)
+        except (TypeError, ValueError):
+            continue
+        subs_raw = entry.get("sub_categories") or []
+        subs = set()
+        for sc in subs_raw:
+            try:
+                subs.add(int(sc))
+            except (TypeError, ValueError):
+                continue
+
+        if mc == 1:
+            if subs and subs == {44}:
+                return "Carnicerías y Granjas"
+            return "Supermercados"
+        if mc == 3:
+            if (subs and subs == {35}) or re.search(r"\b(?:deportes?|calzado|zapatillas)\b", tags_norm):
+                return "Deportes y Calzado"
+            return "Indumentaria y Shoppings"
+        if mc == 13:
+            if 15 in subs and 20 not in subs:
+                return "Jugueterías"
+            if 20 in subs and 15 not in subs:
+                return "Librería"
+            return "Cines, Librerías y Ocio"
+        if mc == 14:
+            if 7 in subs and 31 not in subs and 57 not in subs:
+                return "Transporte y Movilidad"
+            if 9 in subs and 31 not in subs and 57 not in subs:
+                return "Cines, Librerías y Ocio"
+            return "Turismo"
+        if mc in _PLAYDIGITAL_MAP_CATEGORY:
+            return _PLAYDIGITAL_MAP_CATEGORY[mc]
+
+    if tags_norm:
+        for patron, rubro in _REGLAS_RUBRO_PLAYDIGITAL_TAGS:
+            if patron.search(tags_norm):
+                return rubro
+    return ""
+
+
 def _consultar_playdigital_api(
     bank_uuid: str,
     entidad: str,
@@ -2438,6 +2571,7 @@ def _consultar_playdigital_api(
     timeout: float = 20.0,
     max_intentos: int = 2,
     max_pages: int = 15,
+    filtrar_bancos_adheridos: bool = True,
 ) -> Tuple[bool, str, str]:
     api_url = "https://rewards-handler.playdigital.com.ar/slots"
     headers = {
@@ -2544,10 +2678,19 @@ def _consultar_playdigital_api(
             truncada = True
 
         lineas = []
+        omitidas_bancos_adheridos = 0
         for c in cards_unicas:
             rows = [str(item.get("text")).strip() for item in c.get("content", {}).get("row", []) if item.get("text")]
             if len(rows) >= 2:
                 comercio, beneficio = rows[0], rows[1]
+                extras_texto = [
+                    r_txt for r_txt in rows[2:]
+                    if not r_txt.isdigit() and len(r_txt) <= 80
+                ]
+                slug = str(c.get("slug") or "").strip()
+                if filtrar_bancos_adheridos and _es_card_bancos_adheridos_playdigital(extras_texto, slug=slug):
+                    omitidas_bancos_adheridos += 1
+                    continue
                 extra_txt = f"{c.get('title') or ''} {c.get('search_tags') or ''}".lower()
                 for loc_kw, loc_label in [
                     ("pinamar", "Pinamar"),
@@ -2573,20 +2716,21 @@ def _consultar_playdigital_api(
                     "",
                 )
                 tope_txt = f" | Tope ${tope}" if tope else ""
-                extras_texto = [
-                    r_txt for r_txt in rows[2:]
-                    if not r_txt.isdigit() and len(r_txt) <= 80
-                ]
                 extras_txt = f" | {' · '.join(extras_texto)}" if extras_texto else ""
                 stop_raw = str(c.get("stop_date") or "").strip()
                 hasta = _parsear_fecha_ciudad_art(stop_raw) or (stop_raw[:10] if len(stop_raw) >= 10 else "")
                 hasta_txt = f" | hasta {hasta}" if hasta else ""
                 dias_dec = _decodificar_dias_playdigital(c.get("days_of_week"))
                 dias_txt = f" | {dias_dec}" if dias_dec else ""
-                slug = str(c.get("slug") or "").strip()
                 slug_txt = f" | slug:{slug}" if slug else ""
+                rubro_pd = _inferir_rubro_playdigital_desde_card(
+                    categories_whitelist=c.get("categories_whitelist"),
+                    search_tags=c.get("search_tags"),
+                    title=str(c.get("title") or ""),
+                )
+                rubro_txt = f" | rubro:{rubro_pd}" if rubro_pd else ""
                 lineas.append(
-                    f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{slug_txt} | Banco {entidad}"
+                    f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{rubro_txt}{slug_txt} | Banco {entidad}"
                 )
         texto = "\n".join(lineas)
         _registrar_metrica_api(
@@ -2598,10 +2742,11 @@ def _consultar_playdigital_api(
             paginas_leidas=paginas_leidas,
             total_pages=total_pages_meta,
             truncada=truncada,
-            detalle=f"pags={paginas_leidas}/{total_pages_meta or paginas_leidas}",
+            detalle=f"pags={paginas_leidas}/{total_pages_meta or paginas_leidas},omit_adh={omitidas_bancos_adheridos}",
         )
         pags_info = f" ({paginas_leidas} pág.)" if paginas_leidas > 1 else ""
-        return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos{pags_info}", texto
+        omit_info = f", -{omitidas_bancos_adheridos} adh." if omitidas_bancos_adheridos else ""
+        return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos{pags_info}{omit_info}", texto
     except Exception as exc:
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
 
@@ -3826,9 +3971,9 @@ def _sanear_campo_pipe_modo(valor: Any) -> str:
 
 
 def _consultar_modo_api(
-    limit_total: int = 500,
+    limit_total: int = 1200,
     page_limit: int = 100,
-    max_pages: int = 3,
+    max_pages: int = 4,
 ) -> Tuple[bool, str, str]:
     api_url = "https://www.modo.com.ar/promos/api/rewards/v2/slots"
     headers = {
@@ -3846,7 +3991,7 @@ def _consultar_modo_api(
             r = requests.get(
                 api_url,
                 params={
-                    "ids": "web-modo-hub-carrousel_principal,web-modo-hub-destacadas,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-promos-financiacion,web-modo-hub-mas-promos",
+                    "ids": "web-modo-hub-carrousel_principal,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-destacadas,web-modo-hub-promos-financiacion,web-modo-hub-mas-promos",
                     "limit": lim_pag,
                     "page": page,
                     "source": "web_modo",
@@ -4881,7 +5026,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "santander.com.ar" in url:
             return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Banco Santander", limit=500, max_pages=10)
         if "modo.com.ar" in url:
-            return _consultar_modo_api(limit_total=500, page_limit=100, max_pages=3)
+            return _consultar_modo_api(limit_total=1200, page_limit=100, max_pages=4)
         if "semananacion.com.ar" in url:
             return _consultar_bna_api(limit_total=250)
         if "bancociudad.com.ar" in url:
@@ -5140,6 +5285,8 @@ def _parsear_playdigital_directo(
         dias_partes: List[str] = []
         fecha_fin = ""
         slug = ""
+        rubro_meta = ""
+        tags_meta = ""
         notas_segmento: List[str] = [beneficio]
         for p in partes[1:]:
             p_low = p.lower()
@@ -5159,6 +5306,12 @@ def _parsear_playdigital_directo(
                 continue
             if p_low.startswith("slug:"):
                 slug = p.split(":", 1)[1].strip()
+                continue
+            if p_low.startswith("rubro:"):
+                rubro_meta = normalizar_rubro(p.split(":", 1)[1].strip())
+                continue
+            if p_low.startswith("tags:"):
+                tags_meta = p.split(":", 1)[1].strip()
                 continue
             if p_low.startswith("banco "):
                 continue
@@ -5209,11 +5362,19 @@ def _parsear_playdigital_directo(
             continue
         vistos.add(clave)
 
+        rubro_inferido = _inferir_rubro_modo(comercio_limpio)
+        if rubro_inferido == "Otros" and rubro_meta and rubro_meta != "Otros":
+            rubro_final = rubro_meta
+        elif rubro_inferido == "Otros" and tags_meta:
+            rubro_final = _inferir_rubro_playdigital_desde_card(search_tags=tags_meta) or "Otros"
+        else:
+            rubro_final = rubro_inferido
+
         promos.append({
             "entidad": entidad,
             "tipo_entidad": tipo_entidad,
             "segmento": segmento,
-            "rubro": _inferir_rubro_modo(comercio_limpio),
+            "rubro": rubro_final,
             "comercio": comercio_limpio,
             "dias_semana": dias_semana,
             "porcentaje": pct,

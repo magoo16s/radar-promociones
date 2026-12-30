@@ -19,6 +19,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from actualizar_promos_turso import (
     EXCLUSIONES_HABITUALES_SUPER_TEXTO,
     normalizar_exclusiones_tags,
@@ -109,6 +110,7 @@ async def manejar_error_interno_global(request: Request, exc: Exception):
         content={"detail": "Error interno del servidor."},
     )
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
