@@ -1237,8 +1237,21 @@ _PALABRAS_CINE_2X1 = ("cine", "cinema", "2x1", "dos por uno")
 TOPE_MIN_VALIDO = 100
 TOPE_MAX_VALIDO = 5_000_000
 TOPE_REINTEGRO_ANOMALO_UMBRAL = 250_000
+TOPE_REINTEGRO_API_ESTRUCTURADA_MAX = 600_000
 TOPE_ANIO_ANOMALO_MIN = 2020
 TOPE_ANIO_ANOMALO_MAX = 2039
+
+_FUENTES_TOPE_ESTRUCTURADO_CONFIABLE = {
+    "api playdigital",
+    "api bna",
+    "api galicia",
+    "api banco ciudad",
+}
+
+
+def _es_fuente_tope_estructurado_confiable(fuente: Any) -> bool:
+    """Devuelve True solo para fuentes API oficiales con campo numérico literal de tope."""
+    return normalizar_clave(str(fuente or "")) in _FUENTES_TOPE_ESTRUCTURADO_CONFIABLE
 
 _SEGMENTOS_GENERALES_NORM = {
     "",
@@ -1564,12 +1577,18 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
         )
         tope = 0
     elif tope >= TOPE_REINTEGRO_ANOMALO_UMBRAL:
-        motivos.append(f"tope_anomalo_excesivo:{tope}")
-        print(
-            f"[WARN][SANEAMIENTO] Tope excesivo (>= {TOPE_REINTEGRO_ANOMALO_UMBRAL}) en "
-            f"{out.get('entidad') or '?'} · {comercio or '?'}: {tope} -> 0"
-        )
-        tope = 0
+        if (
+            _es_fuente_tope_estructurado_confiable(fuente)
+            and tope <= TOPE_REINTEGRO_API_ESTRUCTURADA_MAX
+        ):
+            motivos.append(f"tope_alto_respaldado_api:{tope}")
+        else:
+            motivos.append(f"tope_anomalo_excesivo:{tope}")
+            print(
+                f"[WARN][SANEAMIENTO] Tope excesivo (>= {TOPE_REINTEGRO_ANOMALO_UMBRAL}) en "
+                f"{out.get('entidad') or '?'} · {comercio or '?'}: {tope} -> 0"
+            )
+            tope = 0
     out["tope_reintegro"] = tope
 
     seg_previo = str(out.get("segmento") or "").strip()
@@ -8404,6 +8423,15 @@ def ejecutar_actualizacion_turso(
                 evaluar_cobertura_global=not mediodia,
             )
             alertas_cob = formatear_alertas_cobertura(diag_cobertura_niveles)
+            if diag_cobertura_niveles.get("saltos_conocidos"):
+                nota_base = (
+                    " (baseline inicial sin snapshot previo)"
+                    if diag_cobertura_niveles.get("saltos_baseline_inicial")
+                    else ""
+                )
+                print(
+                    f"[INFO][COBERTURA] saltos_conocidos={diag_cobertura_niveles['saltos_conocidos']}{nota_base}"
+                )
             if alertas_cob:
                 alertas_salud.extend(alertas_cob)
                 for al_c in alertas_cob:

@@ -50,6 +50,42 @@ class TestGuardrailTopeExcesivo:
         assert saneada["tope_reintegro"] == tope_valido
         assert not any(m.startswith("tope_anomalo") for m in motivos)
 
+    @pytest.mark.parametrize("tope_real_api", [300_000, 400_000, 450_000, 600_000])
+    def test_sanear_conserva_topes_altos_respaldados_por_api_estructurada(self, tope_real_api):
+        promo = {
+            "entidad": "Banco Macro",
+            "comercio": "Almundo",
+            "rubro": "Turismo",
+            "segmento": "Selecta · Nivel 4",
+            "porcentaje": 30,
+            "tope_reintegro": tope_real_api,
+            "frecuencia_tope": "Por mes",
+            "vigencia_detalle": "30% de reintegro Nivel 4",
+            "fuente": "API PlayDigital",
+            "fecha_fin": "2027-03-31",
+        }
+        saneada, motivos = apt.sanear_promo_antes_de_turso(promo)
+        assert saneada["tope_reintegro"] == tope_real_api
+        assert f"tope_alto_respaldado_api:{tope_real_api}" in motivos
+        assert not any(m.startswith("tope_anomalo") for m in motivos)
+
+    def test_sanear_bloquea_tope_desproporcionado_incluso_en_api_estructurada(self):
+        promo = {
+            "entidad": "Banco Macro",
+            "comercio": "Almundo",
+            "rubro": "Turismo",
+            "segmento": "Selecta · Nivel 4",
+            "porcentaje": 30,
+            "tope_reintegro": 3_000_000,
+            "frecuencia_tope": "Por mes",
+            "vigencia_detalle": "30% de reintegro Nivel 4",
+            "fuente": "API PlayDigital",
+            "fecha_fin": "2027-03-31",
+        }
+        saneada, motivos = apt.sanear_promo_antes_de_turso(promo)
+        assert saneada["tope_reintegro"] == 0
+        assert "tope_anomalo_excesivo:3000000" in motivos
+
 
 class TestInferenciaSegmentoPaquete:
     @pytest.mark.parametrize(

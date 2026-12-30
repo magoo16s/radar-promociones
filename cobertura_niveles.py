@@ -105,12 +105,21 @@ def cargar_snapshot_cobertura(snapshot_path: Optional[Path] = None) -> Optional[
         return None
 
 
+def _clave_salto_nivel(salto: Dict[str, Any]) -> str:
+    """Firma estable de un hueco interno de nivel para comparar contra el snapshot previo."""
+    ent = _norm(salto.get("entidad"))
+    com = _norm(salto.get("comercio"))
+    dia = _norm_dia(salto.get("dias_semana"))
+    falt = ",".join(str(n) for n in sorted(salto.get("niveles_faltantes") or ()))
+    return f"{ent}|{com}|{dia}|{falt}"
+
+
 def guardar_snapshot_cobertura(
     promos_activas: Sequence[dict],
     fecha_iso: str = "",
     snapshot_path: Optional[Path] = None,
 ) -> Optional[Path]:
-    """Guarda snapshot simple de conteos visibles por entidad/segmento en `logs/` (gitignored)."""
+    """Guarda snapshot simple de conteos visibles y huecos internos conocidos en `logs/` (gitignored)."""
     ruta = Path(snapshot_path) if snapshot_path else DEFAULT_SNAPSHOT_PATH
     conteos_entidad: Dict[str, int] = defaultdict(int)
     conteos_segmento: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -124,10 +133,14 @@ def guardar_snapshot_cobertura(
         conteos_entidad[ent] += 1
         conteos_segmento[ent][seg] += 1
 
+    saltos_actuales = detectar_saltos_nivel(promos_activas, incluir_tiers_altos=False)
+    saltos_claves = sorted({_clave_salto_nivel(s) for s in saltos_actuales})
+
     payload = {
         "fecha": fecha_iso,
         "por_entidad": dict(sorted(conteos_entidad.items())),
         "por_segmento": {k: dict(sorted(v.items())) for k, v in sorted(conteos_segmento.items())},
+        "saltos_nivel_claves": saltos_claves,
     }
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -468,6 +481,27 @@ def verificar_cobertura_y_niveles(
     saltos_todos = detectar_saltos_nivel(promos_activas, incluir_tiers_altos=True)
     saltos_nivel = [h for h in saltos_todos if h.get("tipo") == "hueco_interno"]
     tiers_altos_sin_base = [h for h in saltos_todos if h.get("tipo") == "tier_alto_sin_base"]
+
+    # Comparar huecos internos contra el snapshot previo (si existe) para evitar ruido diario
+    tiene_snapshot_saltos = (
+        isinstance(snapshot_anterior, dict)
+        and isinstance(snapshot_anterior.get("saltos_nivel_claves"), list)
+    )
+    saltos_baseline_inicial = False
+    if tiene_snapshot_saltos:
+        prev_claves = {str(c) for c in snapshot_anterior["saltos_nivel_claves"]}
+        saltos_nivel_nuevos = [s for s in saltos_nivel if _clave_salto_nivel(s) not in prev_claves]
+        saltos_nivel_conocidos = [s for s in saltos_nivel if _clave_salto_nivel(s) in prev_claves]
+    elif evaluar_cobertura_global:
+        # Primera corrida o entorno efímero sin snapshot previo: guardar baseline sin spamear alertas
+        saltos_baseline_inicial = True
+        saltos_nivel_nuevos = []
+        saltos_nivel_conocidos = list(saltos_nivel)
+    else:
+        # Chequeo puntual sin cobertura global (ej. tests unitarios): reportar todos los huecos internos
+        saltos_nivel_nuevos = list(saltos_nivel)
+        saltos_nivel_conocidos = []
+
     fugas_modo = detectar_fugas_modo(
         promos_activas,
         bancos_extra=cfg.get("bancos_adheridos_modo") or (),
@@ -496,8 +530,9 @@ def verificar_cobertura_y_niveles(
     alertas: List[str] = []
     if truncamientos:
         alertas.append(f"truncamientos_api={len(truncamientos)}")
-    if saltos_nivel:
-        alertas.append(f"saltos_nivel={len(saltos_nivel)}")
+    if saltos_nivel_nuevos:
+        etiqueta_saltos = "saltos_nivel_nuevos" if tiene_snapshot_saltos else "saltos_nivel"
+        alertas.append(f"{etiqueta_saltos}={len(saltos_nivel_nuevos)}")
     if anclas_fallidas:
         alertas.append(f"anclas_criticas={len(anclas_fallidas)}")
     if cobertura["entidades_en_cero"]:
@@ -514,6 +549,10 @@ def verificar_cobertura_y_niveles(
         "alertas": alertas,
         "truncamientos_api": truncamientos,
         "saltos_nivel": saltos_nivel,
+        "saltos_nivel_nuevos": saltos_nivel_nuevos,
+        "saltos_nivel_conocidos": saltos_nivel_conocidos,
+        "saltos_conocidos": len(saltos_nivel_conocidos),
+        "saltos_baseline_inicial": saltos_baseline_inicial,
         "tiers_altos_sin_base": tiers_altos_sin_base,
         "anclas_fallidas": anclas_fallidas,
         "cobertura_paquetes": cobertura,
@@ -524,6 +563,7 @@ def verificar_cobertura_y_niveles(
 def formatear_alertas_cobertura(
     diagnostico: Dict[str, Any],
     max_items: int = 5,
+    incluir_informativas: bool = False,
 ) -> List[str]:
     """Devuelve líneas breves listas para Telegram / logs a partir de `verificar_cobertura_y_niveles`."""
     if not isinstance(diagnostico, dict):
@@ -547,14 +587,22 @@ def formatear_alertas_cobertura(
             det.append(f"faltan N{','.join(str(n) for n in a['niveles_faltantes'])}")
         lineas.append(f"Ancla crítica {a['nombre']}: {'; '.join(det)}")
 
-    saltos = diagnostico.get("saltos_nivel") or []
-    if saltos:
+    saltos_nuevos = diagnostico.get("saltos_nivel_nuevos")
+    if saltos_nuevos is None:
+        saltos_nuevos = diagnostico.get("saltos_nivel") or []
+    saltos_conocidos_cnt = int(diagnostico.get("saltos_conocidos") or 0)
+    if saltos_nuevos:
         muestra = " | ".join(
             f"{s['entidad']}·{s['comercio']} (presentes={s['niveles_presentes']}, faltan={s['niveles_faltantes']})"
-            for s in saltos[:max_items]
+            for s in saltos_nuevos[:max_items]
         )
-        extra = f" (+{len(saltos) - max_items} más)" if len(saltos) > max_items else ""
-        lineas.append(f"Saltos de nivel ({len(saltos)}): {muestra}{extra}")
+        extra = f" (+{len(saltos_nuevos) - max_items} más)" if len(saltos_nuevos) > max_items else ""
+        nota_con = f" [conocidos={saltos_conocidos_cnt}]" if saltos_conocidos_cnt else ""
+        lineas.append(f"Saltos de nivel nuevos ({len(saltos_nuevos)}){nota_con}: {muestra}{extra}")
+    elif incluir_informativas and diagnostico.get("saltos_baseline_inicial") and saltos_conocidos_cnt:
+        lineas.append(
+            f"Saltos de nivel (baseline inicial sin snapshot previo, sin alerta): saltos_conocidos={saltos_conocidos_cnt}"
+        )
 
     cob = diagnostico.get("cobertura_paquetes") or {}
     ents_cero = cob.get("entidades_en_cero") or []

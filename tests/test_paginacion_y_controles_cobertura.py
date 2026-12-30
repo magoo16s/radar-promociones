@@ -339,6 +339,66 @@ class TestBlindajeModoYClaudeJson:
         assert out[1]["rubro"] == "Mascotas"
         assert out[2]["rubro"] == "Combustibles"
 
+
+class TestDiffSaltosSnapshot:
+    def test_diff_huecos_internos_nuevos_vs_conocidos_y_baseline_sin_snapshot(self, tmp_path):
+        promos_dia1 = [
+            {"id": 1, "entidad": "Banco Macro", "comercio": "Alba La Pergola", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 1", "activa": 1, "en_revision": 0},
+            {"id": 2, "entidad": "Banco Macro", "comercio": "Alba La Pergola", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 2", "activa": 1, "en_revision": 0},
+            {"id": 3, "entidad": "Banco Macro", "comercio": "Alba La Pergola", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
+        ]
+
+        # 1) Sin snapshot previo (primera corrida / runner efímero): marca baseline inicial y NO dispara alerta
+        diag_sin_snap = cob.verificar_cobertura_y_niveles(
+            promos_dia1,
+            config={},
+            snapshot_anterior=None,
+            evaluar_cobertura_global=True,
+        )
+        assert diag_sin_snap["saltos_baseline_inicial"] is True
+        assert diag_sin_snap["saltos_conocidos"] == 1
+        assert diag_sin_snap["saltos_nivel_nuevos"] == []
+        assert diag_sin_snap["ok"] is True
+        assert cob.formatear_alertas_cobertura(diag_sin_snap) == []
+        info_lines = cob.formatear_alertas_cobertura(diag_sin_snap, incluir_informativas=True)
+        assert any("baseline inicial" in ln for ln in info_lines)
+
+        # Guardar snapshot y simular corrida siguiente sin cambios -> 0 alertas, saltos_conocidos=1
+        snap_file = tmp_path / "cobertura_snapshot.json"
+        cob.guardar_snapshot_cobertura(promos_dia1, fecha_iso="2026-12-30", snapshot_path=snap_file)
+        snap = cob.cargar_snapshot_cobertura(snap_file)
+        assert snap is not None and len(snap["saltos_nivel_claves"]) == 1
+
+        diag_igual = cob.verificar_cobertura_y_niveles(
+            promos_dia1,
+            config={},
+            snapshot_anterior=snap,
+            evaluar_cobertura_global=True,
+        )
+        assert diag_igual["saltos_baseline_inicial"] is False
+        assert diag_igual["saltos_nivel_nuevos"] == []
+        assert diag_igual["saltos_conocidos"] == 1
+        assert diag_igual["ok"] is True
+
+        # 2) Corrida siguiente donde aparece un hueco NUEVO (Alpasion [1, 3, 4] falta N2) -> SOLO alerta el nuevo
+        promos_dia2 = promos_dia1 + [
+            {"id": 10, "entidad": "Banco Macro", "comercio": "Alpasion", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 1", "activa": 1, "en_revision": 0},
+            {"id": 11, "entidad": "Banco Macro", "comercio": "Alpasion", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 3", "activa": 1, "en_revision": 0},
+            {"id": 12, "entidad": "Banco Macro", "comercio": "Alpasion", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
+        ]
+        diag_nuevo = cob.verificar_cobertura_y_niveles(
+            promos_dia2,
+            config={},
+            snapshot_anterior=snap,
+            evaluar_cobertura_global=True,
+        )
+        assert diag_nuevo["ok"] is False
+        assert diag_nuevo["saltos_conocidos"] == 1
+        assert [s["comercio"] for s in diag_nuevo["saltos_nivel_nuevos"]] == ["Alpasion"]
+        assert "saltos_nivel_nuevos=1" in diag_nuevo["alertas"]
+        lines_alerta = cob.formatear_alertas_cobertura(diag_nuevo)
+        assert any("Alpasion" in ln and "[conocidos=1]" in ln for ln in lines_alerta)
+
     def test_detecta_truncamiento_limit_igual_recibidas_sin_metadata(self):
         truncs = cob.detectar_truncamientos_api([
             {"fuente": "API PlayDigital", "entidad": "BBVA", "limit_usado": 60, "recibidas": 60, "paginas_leidas": 1},
