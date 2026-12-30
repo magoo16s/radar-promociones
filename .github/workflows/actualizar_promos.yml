@@ -72,6 +72,15 @@ jobs:
         run: |
           python scripts/sync_bapro_turso.py --apply
 
+      - name: Actualizar promos Banco Santander (BFF JSON)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/sync_santander_turso.py --apply
+
       - name: Actualizar promos Payway y shoppings (watchlist)
         continue-on-error: true
         env:
