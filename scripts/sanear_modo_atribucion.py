@@ -108,6 +108,50 @@ BAJAS_MODO_VERIFICADAS: Dict[int, Tuple[str, str]] = {
         "Banco Credicoop · Unión Agrícola de Avellaneda / Super UAA 20% (mal atribuida a MODO)",
         "slug=20-superuaa-credicoop-dic25",
     ),
+    2513: (
+        "Banco Macro Selecta · De Mi Campo Nivel 1 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta1-DeMiCampo-Nivel1-Presencial-NFC-30off",
+    ),
+    2514: (
+        "Banco Macro Selecta · Lasaigues Pádel Nivel 3 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta3-LasaiguesPádel-Nivel3-Presencial-NFC-30off",
+    ),
+    2544: (
+        "Banco Macro Selecta · Lasaigues Pádel Nivel 2 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta2-LasaiguesPádel-Nivel2-Presencial-NFC-30off",
+    ),
+    2545: (
+        "Banco Macro Selecta · Lasaigues Pádel Nivel 4 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta4-LasaiguesPádel-Nivel4-Presencial-NFC-30off",
+    ),
+    2550: (
+        "Banco Macro Selecta · Piazza Ristorante Nivel 4 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta4-PiazzaRistorante-Nivel4-Presencial-NFC-30off",
+    ),
+    2551: (
+        "Banco Macro Selecta · Resto Mirasoles Nivel 2 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta2-RestoMirasoles-Nivel2-Presencial-NFC-30off",
+    ),
+    2571: (
+        "Banco Macro Selecta · Savia Cocina Casarena Nivel 1 (mal atribuida a MODO)",
+        "desc=2611-MacroSelecta1-SaviaCocinaCasarena-Nivel1-Presencial-NFC-30off",
+    ),
+    2572: (
+        "Banco Macro Selecta · Little Ofelia Nivel 4 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta4-LittleOfelia-Nivel4-Presencial-NFC-30off",
+    ),
+    2573: (
+        "Banco Macro Selecta · Paxapoga Nivel 2 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta2-Paxapoga-Nivel2-Presencial-NFC-30off",
+    ),
+    2576: (
+        "Banco Macro Selecta · Benja’s Nivel 1 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta1-Benja´s-Nivel1-Presencial-NFC-30off",
+    ),
+    2577: (
+        "Banco Macro Selecta · Paxapoga Nivel 3 (mal atribuida a MODO)",
+        "desc=2612-MacroSelecta3-Paxapoga-Nivel3-Presencial-NFC-30off",
+    ),
 }
 
 

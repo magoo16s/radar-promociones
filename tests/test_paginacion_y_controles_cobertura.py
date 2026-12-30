@@ -181,16 +181,20 @@ class TestPaginacionPlayDigital:
 
 
 class TestControlesDiariosCoberturaYNiveles:
-    def test_detecta_saltos_de_nivel_e_ignora_en_revision(self):
+    def test_detecta_huecos_internos_y_no_alerta_tiers_altos_sin_base(self):
         promos = [
             {"id": 1, "entidad": "Banco Macro", "comercio": "YPF", "dias_semana": "Miércoles", "segmento": "Selecta · Nivel 1", "activa": 1, "en_revision": 0},
             {"id": 2, "entidad": "Banco Macro", "comercio": "YPF", "dias_semana": "Miércoles", "segmento": "Selecta · Nivel 3", "activa": 1, "en_revision": 0},
             {"id": 3, "entidad": "Banco Macro", "comercio": "YPF", "dias_semana": "Miércoles", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
             # Nivel 2 en en_revision=1 NO cuenta como visible -> debe seguir alertando que falta Nivel 2
             {"id": 4, "entidad": "Banco Macro", "comercio": "YPF", "dias_semana": "Miércoles", "segmento": "Selecta · Nivel 2", "activa": 1, "en_revision": 1},
-            # Otro comercio con salto [2, 4] -> faltan 1 y 3
+            # Hueco interno en [2, 4] -> falta 3 (hueco interno real)
             {"id": 5, "entidad": "Banco Macro", "comercio": "Amayta", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 2", "activa": 1, "en_revision": 0},
             {"id": 6, "entidad": "Banco Macro", "comercio": "Amayta", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
+            # Tier exclusivo que arranca en N3 ([3, 4] Almundo) y [4] solo -> NO son huecos internos
+            {"id": 8, "entidad": "Banco Macro", "comercio": "Almundo", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 3", "activa": 1, "en_revision": 0},
+            {"id": 9, "entidad": "Banco Macro", "comercio": "Almundo", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
+            {"id": 10, "entidad": "Banco Macro", "comercio": "Solo N4", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
             # Personal Pay solo Nivel 1 -> NO es salto
             {"id": 7, "entidad": "Personal Pay", "comercio": "Día", "dias_semana": "Lunes", "segmento": "Nivel 1", "activa": 1, "en_revision": 0},
         ]
@@ -200,8 +204,140 @@ class TestControlesDiariosCoberturaYNiveles:
         assert set(por_com.keys()) == {"YPF", "Amayta"}
         assert por_com["YPF"]["niveles_presentes"] == [1, 3, 4]
         assert por_com["YPF"]["niveles_faltantes"] == [2]
+        assert por_com["YPF"]["tipo"] == "hueco_interno"
         assert por_com["Amayta"]["niveles_presentes"] == [2, 4]
-        assert por_com["Amayta"]["niveles_faltantes"] == [1, 3]
+        assert por_com["Amayta"]["niveles_faltantes"] == [3]
+
+        # Tiers altos sin base quedan registrados en informativo, NO en alertas
+        diag = cob.verificar_cobertura_y_niveles(promos, evaluar_cobertura_global=False)
+        tiers_altos = {t["comercio"]: t for t in diag["tiers_altos_sin_base"]}
+        assert set(tiers_altos.keys()) == {"Almundo", "Solo N4"}
+        assert tiers_altos["Almundo"]["niveles_presentes"] == [3, 4]
+        assert "saltos_nivel=2" in diag["alertas"]
+
+
+class TestBlindajeModoYClaudeJson:
+    def test_modo_descarta_macroselecta_con_digito_y_escalas_nivel(self, monkeypatch):
+        payload = {
+            "slots": [
+                {
+                    "cards": [
+                        {
+                            "card_id": "cid-2513",
+                            "card": {"validity_place": "De Mi Campo", "benefit": "30% de reintegro Nivel 1"},
+                            "benefit": {
+                                "name": "De Mi Campo Nivel 1",
+                                "publication": {
+                                    "slug": "2612-campo-nivel1-30off",
+                                    "short_description": "2612-MacroSelecta1-DeMiCampo-Nivel1-Presencial-NFC-30off",
+                                },
+                                "conditions": {"schedule": {"days_of_week": ["monday"], "stop_date": "2027-03-31"}},
+                            },
+                        },
+                        {
+                            "card_id": "cid-2550",
+                            "card": {"validity_place": "Piazza Ristorante", "benefit": "30% de reintegro Nivel 4"},
+                            "benefit": {
+                                "name": "PIAZZA RISTORANTE Nivel 4",
+                                "publication": {
+                                    "slug": "piazza-ristorante-nivel-4-2026-12",
+                                    "short_description": "2612-MacroSelecta4-PiazzaRistorante-Nivel4-Presencial-NFC-30off",
+                                },
+                                "conditions": {"schedule": {"days_of_week": ["monday"], "stop_date": "2027-03-31"}},
+                            },
+                        },
+                        {
+                            "card_id": "cid-nivel-sin-banco",
+                            "card": {"validity_place": "Local X", "benefit": "25% de reintegro Nivel 2"},
+                            "benefit": {
+                                "name": "Local X Nivel 2",
+                                "publication": {"slug": "local-x-n2", "short_description": "2612-LocalX-Nivel2"},
+                                "conditions": {"schedule": {"days_of_week": ["friday"], "stop_date": "2027-03-31"}},
+                            },
+                        },
+                        {
+                            "card_id": "cid-modo-ok",
+                            "card": {"validity_place": "Jumbo", "benefit": "20% de reintegro"},
+                            "benefit": {
+                                "name": "20% en Jumbo",
+                                "publication": {"slug": "jumbo-noviembre26", "short_description": "2611-Jumbo-20off"},
+                                "conditions": {"schedule": {"days_of_week": ["tuesday"], "stop_date": "2027-01-31"}},
+                            },
+                        },
+                    ]
+                }
+            ]
+        }
+        monkeypatch.setattr(apt.requests, "get", lambda *a, **k: _mock_response(200, json_data=payload))
+
+        ok, _, texto = apt._consultar_modo_api(limit_total=50)
+        assert ok is True
+        promos = apt._parsear_modo_directo("MODO", "Billetera", "https://www.modo.com.ar/promos", texto, hoy_iso="2026-12-30")
+        assert len(promos) == 1
+        assert promos[0]["comercio"] == "Jumbo"
+        assert promos[0]["entidad"] == "MODO"
+
+    def test_extraer_json_objeto_resiliente_limpia_fences_y_rescata_truncado(self):
+        con_fences = '```json\n{"La Paloma": "Gastronomía", "Pilisar": "Electro y Tecnología"}\n```'
+        assert apt._extraer_json_objeto_resiliente(con_fences) == {
+            "La Paloma": "Gastronomía",
+            "Pilisar": "Electro y Tecnología",
+        }
+
+        truncado = '```json\n{\n  "Giacosa": "Hogar y Construcción",\n  "Animalia": "Mascotas",\n  "Comercio Corta'
+        assert apt._extraer_json_objeto_resiliente(truncado) == {
+            "Giacosa": "Hogar y Construcción",
+            "Animalia": "Mascotas",
+        }
+
+    def test_reclasificar_otros_con_claude_usa_lotes_y_limpia_fences(self, monkeypatch):
+        import io
+        import json as _json
+        import urllib.request as _urllib_req
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-fake")
+        llamadas_payload = []
+
+        class _FakeResp:
+            def __init__(self, body_str: str):
+                self._data = body_str.encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=25):
+            body = _json.loads(req.data.decode("utf-8"))
+            llamadas_payload.append(body)
+            # Responder envuelto en ```json ... ```
+            resp_json = {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": '```json\n{"Comercio Uno": "Gastronomía", "Comercio Dos": "Mascotas"}\n```',
+                    }
+                ]
+            }
+            return _FakeResp(_json.dumps(resp_json))
+
+        monkeypatch.setattr(_urllib_req, "urlopen", fake_urlopen)
+
+        promos = [
+            {"comercio": "Comercio Uno", "rubro": "Otros"},
+            {"comercio": "Comercio Dos", "rubro": "Otros"},
+            {"comercio": "YPF", "rubro": "Combustibles"},
+        ]
+        out = apt._reclasificar_otros_con_claude(promos, batch_size=2)
+        assert len(llamadas_payload) == 1
+        assert llamadas_payload[0]["max_tokens"] == 2048
+        assert out[0]["rubro"] == "Gastronomía"
+        assert out[1]["rubro"] == "Mascotas"
+        assert out[2]["rubro"] == "Combustibles"
 
     def test_detecta_truncamiento_limit_igual_recibidas_sin_metadata(self):
         truncs = cob.detectar_truncamientos_api([

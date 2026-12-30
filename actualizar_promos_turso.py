@@ -3898,7 +3898,7 @@ _BANCOS_COBERTURA_DIRECTA_MODO = {
 }
 
 _PATRONES_BANCO_MODO_META: Tuple[Tuple[re.Pattern, str], ...] = (
-    (re.compile(r"(?:^|[^a-z0-9])(macroselecta|macrobusiness|macropreferencial|macro)(?:$|[^a-z0-9])", re.I), "Banco Macro"),
+    (re.compile(r"(?:^|[^a-z0-9])(macroselecta\d*|macrobusiness\d*|macropreferencial\d*|macroplatinum\d*|macro|selecta\d*)(?:$|[^a-z0-9])", re.I), "Banco Macro"),
     (re.compile(r"(?:^|[^a-z0-9])(tdbna|bna|banconacion|banco[-_\s]?nacion|semananacion)(?:$|[^a-z0-9])", re.I), "Banco Nación"),
     (re.compile(r"(?:^|[^a-z0-9])(galicia|eminent)(?:$|[^a-z0-9])", re.I), "Banco Galicia"),
     (re.compile(r"(?:^|[^a-z0-9])(santander)(?:$|[^a-z0-9])", re.I), "Banco Santander"),
@@ -4038,16 +4038,28 @@ def _consultar_modo_api(
                     if not comercio or not beneficio:
                         continue
 
+                    slug = _sanear_campo_pipe_modo(pub.get("slug") or "")
+                    short_desc = _sanear_campo_pipe_modo(pub.get("short_description") or "")
+                    ben_name = _sanear_campo_pipe_modo(ben.get("name") or "")
+
+                    # Descartar en origen slots de bancos cubiertos por API directa o con escala Nivel 1..5
+                    banco_slot = _detectar_banco_desde_modo_metadata(
+                        slug=slug,
+                        short_desc=short_desc,
+                        ben_name=ben_name,
+                    )
+                    if banco_slot and normalizar_clave(banco_slot) in _BANCOS_COBERTURA_DIRECTA_MODO:
+                        continue
+                    if not banco_slot and _RE_NIVEL_SEGMENTO.search(f"{beneficio} {ben_name} {short_desc}"):
+                        continue
+
                     partes_meta: List[str] = []
                     if cid:
                         partes_meta.append(f"card_id:{_sanear_campo_pipe_modo(cid)}")
-                    slug = _sanear_campo_pipe_modo(pub.get("slug") or "")
                     if slug:
                         partes_meta.append(f"slug:{slug}")
-                    short_desc = _sanear_campo_pipe_modo(pub.get("short_description") or "")
                     if short_desc:
                         partes_meta.append(f"desc:{short_desc}")
-                    ben_name = _sanear_campo_pipe_modo(ben.get("name") or "")
                     if ben_name:
                         partes_meta.append(f"name:{ben_name}")
                     dias_es = _decodificar_dias_modo_en(sched.get("days_of_week"))
@@ -4134,14 +4146,15 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
     try:
         r = requests.get(
             api_url,
-            params={"bank": "bna-semananacion", "checkValidity": "true", "limit": max(100, int(limit_total or 100))},
+            params={"bank": "bna-semananacion", "checkValidity": "true", "limit": max(300, int(limit_total or 300))},
             headers=headers,
-            timeout=20,
+            timeout=30,
         )
         if not r.ok:
             return False, f"API BNA HTTP {r.status_code}", ""
         items = r.json() if isinstance(r.json(), list) else []
         lineas = []
+        vigentes_encontradas = 0
         for it in items:
             inc = it.get("incentive") or {}
             disc = inc.get("discount") or {}
@@ -4163,6 +4176,9 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
             cuotas = max(inst_vals) if inst_vals else 0
             if (not pct or pct <= 0) and cuotas <= 0:
                 continue
+            vigentes_encontradas += 1
+            if len(lineas) >= limit_total:
+                continue
             titulo = (it.get("promotionTitle") or "").strip()
             slug = (it.get("name") or "").replace("-", " ").strip()
             cats = ", ".join(c.get("label", "") for c in (it.get("categories") or []) if c.get("label"))
@@ -4182,17 +4198,16 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
             else:
                 ben_txt = f"Hasta {cuotas} cuotas sin interés"
             lineas.append(f"- {nombre} [{cats}]: {ben_txt}{tope_txt} | {dias} | hasta {hasta}{zona_txt} | Banco Nación")
-            if len(lineas) >= limit_total:
-                break
         texto = "\n".join(lineas)
         _registrar_metrica_api(
             fuente="API BNA",
             entidad="Banco Nación",
             limit_usado=limit_total,
             recibidas=len(lineas),
-            total_reportado=len(items),
+            total_reportado=vigentes_encontradas,
             paginas_leidas=1,
-            truncada=len(lineas) >= limit_total and len(items) > len(lineas),
+            truncada=vigentes_encontradas > len(lineas),
+            detalle=f"raw={len(items)},vigentes={vigentes_encontradas}",
         )
         return bool(texto), f"API BNA · {len(lineas)} promos", texto
     except Exception as exc:
@@ -4203,7 +4218,7 @@ def _consultar_galicia_api(
     url: str,
     max_pages: int = 15,
     page_size: int = 25,
-    max_chars: int = 80000,
+    max_chars: int = 160000,
 ) -> Tuple[bool, str, str]:
     api_url = "https://loyalty.bff.bancogalicia.com.ar/api/portal/personalizacion/v1/promociones/catalogo"
     headers = {
@@ -4281,7 +4296,10 @@ def _consultar_galicia_api(
             recibidas=len(lineas_finales),
             total_reportado=len(lineas),
             paginas_leidas=page,
-            truncada=(len(lineas_finales) < len(lineas)) or (page >= max_pages and len(items) >= page_size),
+            # Galicia expone >2.400 promos y consultamos intencionalmente el top orden 'Ahorro' (15 págs);
+            # solo marcar truncamiento si max_chars recortó promos ya descargadas.
+            truncada=len(lineas_finales) < len(lineas),
+            detalle=f"top_ahorro_pags={page}/{max_pages}",
         )
         return bool(texto), f"API Galicia · {len(lineas_finales)} promos", texto
     except Exception as exc:
@@ -5028,7 +5046,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "modo.com.ar" in url:
             return _consultar_modo_api(limit_total=1200, page_limit=100, max_pages=4)
         if "semananacion.com.ar" in url:
-            return _consultar_bna_api(limit_total=250)
+            return _consultar_bna_api(limit_total=300)
         if "bancociudad.com.ar" in url:
             return _consultar_ciudad_api(limit_total=80)
         if "supervielle.com.ar" in url:
@@ -5624,6 +5642,9 @@ def _parsear_modo_directo(
             short_desc=short_desc,
             ben_name=ben_name,
         )
+        if not banco_detectado and _RE_NIVEL_SEGMENTO.search(f"{beneficio} {ben_name} {short_desc}"):
+            # Campañas con escala 'Nivel 1..5' pertenecen a bancos/fintechs específicas (ej. Macro Selecta), nunca a MODO multi-banco.
+            continue
         if banco_detectado:
             banco_norm = normalizar_clave(banco_detectado)
             if banco_norm in _BANCOS_COBERTURA_DIRECTA_MODO:
@@ -5714,7 +5735,45 @@ def _extraer_json_objeto(raw: str) -> Optional[dict]:
         pos = idx + 1
 
 
-def _reclasificar_otros_con_claude(promos: List[dict]) -> List[dict]:
+def _extraer_json_objeto_resiliente(raw: str) -> Optional[dict]:
+    """
+    Extrae un dict JSON desde respuesta LLM limpiando fences markdown (```json ... ```).
+    Si la salida vino truncada antes del cierre '}', rescata todos los pares
+    string->string completos previos al corte.
+    """
+    texto = str(raw or "").strip()
+    if not texto:
+        return None
+    # Limpiar bloques markdown tipo ```json ... ``` o ``` ... ```
+    texto_sin_fences = re.sub(r"^\s*```(?:json)?\s*", "", texto, flags=re.IGNORECASE)
+    texto_sin_fences = re.sub(r"\s*```\s*$", "", texto_sin_fences).strip()
+
+    obj = _extraer_json_objeto(texto_sin_fences)
+    if obj is not None:
+        return obj
+
+    # Rescate ante respuesta truncada: buscar inicio '{' y extraer pares "clave": "valor" completos
+    inicio = texto_sin_fences.find("{")
+    if inicio < 0:
+        return None
+    fragmento = texto_sin_fences[inicio:]
+    rescatado: Dict[str, str] = {}
+    for m in re.finditer(r'"((?:\\.|[^"\\])+)"\s*:\s*"((?:\\.|[^"\\])*)"', fragmento):
+        try:
+            k = json.loads(f'"{m.group(1)}"')
+            v = json.loads(f'"{m.group(2)}"')
+            if isinstance(k, str) and isinstance(v, str):
+                rescatado[k] = v
+        except json.JSONDecodeError:
+            continue
+    return rescatado or None
+
+
+def _reclasificar_otros_con_claude(
+    promos: List[dict],
+    batch_size: int = 25,
+    max_comercios: int = 75,
+) -> List[dict]:
     if not promos:
         return promos
     api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
@@ -5732,66 +5791,70 @@ def _reclasificar_otros_con_claude(promos: List[dict]) -> List[dict]:
         return promos
 
     rubros_lista = ", ".join(sorted(RUBROS_VALIDOS))
-    comercios_lista = list(pendientes.values())[:60]
-    prompt = (
-        "Clasificá cada comercio argentino en UNO de estos rubros exactos: "
-        f"[{rubros_lista}].\n"
-        "Si no podés determinarlo con seguridad, devolvé \"Otros\".\n"
-        "Respondé SOLO un objeto JSON válido con formato {\"comercio\": \"rubro\"} sin texto extra.\n\n"
-        f"Comercios: {json.dumps(comercios_lista, ensure_ascii=False)}"
+    comercios_lista = list(pendientes.values())[:max(1, int(max_comercios))]
+    tam_lote = max(1, int(batch_size))
+    mapa_norm: Dict[str, str] = {}
+
+    import urllib.request as _urllib_req
+
+    model_name = (
+        os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
+        or "claude-haiku-4-5-20251001"
     )
 
-    try:
-        import urllib.request as _urllib_req
-
-        model_name = (
-            os.getenv("ANTHROPIC_MODEL", "claude-haiku-4-5-20251001").strip()
-            or "claude-haiku-4-5-20251001"
+    for i in range(0, len(comercios_lista), tam_lote):
+        lote = comercios_lista[i : i + tam_lote]
+        prompt = (
+            "Clasificá cada comercio argentino en UNO de estos rubros exactos: "
+            f"[{rubros_lista}].\n"
+            "Si no podés determinarlo con seguridad, devolvé \"Otros\".\n"
+            "Respondé SOLO un objeto JSON válido con formato {\"comercio\": \"rubro\"} sin texto extra ni bloques markdown.\n\n"
+            f"Comercios: {json.dumps(lote, ensure_ascii=False)}"
         )
-        payload = {
-            "model": model_name,
-            "max_tokens": 1024,
-            "temperature": 0.0,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        req = _urllib_req.Request(
-            "https://api.anthropic.com/v1/messages",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-            },
-            method="POST",
-        )
-        with _urllib_req.urlopen(req, timeout=25) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        bloques = data.get("content", [])
-        raw = "".join(b.get("text", "") for b in bloques if b.get("type") == "text").strip()
-        mapa_raw = _extraer_json_objeto(raw)
-        if mapa_raw is None:
-            print(
-                "[WARN] No se pudo reclasificar 'Otros' con Claude: "
-                f"sin objeto JSON válido (raw={repr(raw[:120])})"
+        try:
+            payload = {
+                "model": model_name,
+                "max_tokens": 2048,
+                "temperature": 0.0,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            req = _urllib_req.Request(
+                "https://api.anthropic.com/v1/messages",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                },
+                method="POST",
             )
-            return promos
-        mapa_norm = {
-            str(k).strip().lower(): normalizar_rubro(v)
-            for k, v in mapa_raw.items()
-            if isinstance(k, str)
-        }
-        reclasificadas = 0
-        for pr in promos:
-            if pr.get("rubro") == "Otros":
-                clave = str(pr.get("comercio") or "").strip().lower()
-                nuevo = mapa_norm.get(clave, "Otros")
-                if nuevo and nuevo != "Otros":
-                    pr["rubro"] = nuevo
-                    reclasificadas += 1
-        if reclasificadas:
-            print(f"[INFO] Claude reclasificó {reclasificadas} promos que estaban en 'Otros'.")
-    except Exception as exc:
-        print(f"[WARN] No se pudo reclasificar 'Otros' con Claude: {exc}")
+            with _urllib_req.urlopen(req, timeout=25) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            bloques = data.get("content", [])
+            raw = "".join(b.get("text", "") for b in bloques if b.get("type") == "text").strip()
+            mapa_raw = _extraer_json_objeto_resiliente(raw)
+            if mapa_raw is None:
+                print(
+                    "[WARN] No se pudo reclasificar 'Otros' con Claude: "
+                    f"sin objeto JSON válido (lote {i // tam_lote + 1}, raw={repr(raw[:120])})"
+                )
+                continue
+            for k, v in mapa_raw.items():
+                if isinstance(k, str):
+                    mapa_norm[str(k).strip().lower()] = normalizar_rubro(v)
+        except Exception as exc:
+            print(f"[WARN] No se pudo reclasificar 'Otros' con Claude (lote {i // tam_lote + 1}): {exc}")
+
+    reclasificadas = 0
+    for pr in promos:
+        if pr.get("rubro") == "Otros":
+            clave = str(pr.get("comercio") or "").strip().lower()
+            nuevo = mapa_norm.get(clave, "Otros")
+            if nuevo and nuevo != "Otros":
+                pr["rubro"] = nuevo
+                reclasificadas += 1
+    if reclasificadas:
+        print(f"[INFO] Claude reclasificó {reclasificadas} promos que estaban en 'Otros'.")
     return promos
 
 

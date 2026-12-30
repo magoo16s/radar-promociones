@@ -118,8 +118,9 @@ class TestModoAtribucionYMetadata:
 
         ok, msg, texto = apt._consultar_modo_api(limit_total=50)
         assert ok is True
-        assert "5 promos" in msg
-        assert "slug:30off-ypf1-macroselecta-oct26" in texto
+        # Macro (YPF, Agape) e ICBC (Lucciano's) se descartan ya desde _consultar_modo_api
+        assert "2 promos" in msg
+        assert "slug:30off-ypf1-macroselecta-oct26" not in texto
         assert "dias:Martes, Jueves" in texto
         assert "hasta 2027-01-31" in texto
 

@@ -176,11 +176,17 @@ def detectar_truncamientos_api(api_metrics: Sequence[dict]) -> List[Dict[str, An
     return hallazgos
 
 
-def detectar_saltos_nivel(promos_activas: Sequence[dict]) -> List[Dict[str, Any]]:
+def detectar_saltos_nivel(
+    promos_activas: Sequence[dict],
+    incluir_tiers_altos: bool = False,
+) -> List[Dict[str, Any]]:
     """
     Control 2a: para cada (entidad, comercio, dia_norm) visible (`COALESCE(en_revision,0)=0`),
-    extrae los `Nivel N` presentes y alerta si la secuencia 1..max(N) tiene huecos
-    (ej. [1, 3, 4] -> falta Nivel 2; [2, 4] -> faltan Niveles 1, 3; [4] -> faltan 1, 2, 3).
+    extrae los `Nivel N` presentes y distingue:
+      - **Hueco interno real** (alerta): `len(presentes) >= 2` y falta algún nivel entre
+        `min(presentes)` y `max(presentes)` (ej. `[1, 3, 4]` -> falta `[2]`; `[1, 2, 4]` -> falta `[3]`).
+      - **Tier alto exclusivo sin base** (ej. `[3, 4]` o `[4]` solo): por diseño comercial
+        arranca en `N > 1` sin huecos internos; NO se incluye como alerta salvo `incluir_tiers_altos=True`.
     """
     grupos: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for row in promos_activas:
@@ -215,22 +221,39 @@ def detectar_saltos_nivel(promos_activas: Sequence[dict]) -> List[Dict[str, Any]
     hallazgos: List[Dict[str, Any]] = []
     for data in grupos.values():
         presentes = sorted(data["niveles"])
-        max_n = presentes[-1]
-        if max_n < 2:
-            continue
-        faltantes = [n for n in range(1, max_n + 1) if n not in data["niveles"]]
-        if faltantes:
+        min_n, max_n = presentes[0], presentes[-1]
+        huecos_internos = [n for n in range(min_n, max_n + 1) if n not in data["niveles"]]
+        if huecos_internos:
             hallazgos.append({
                 "entidad": data["entidad"],
                 "comercio": data["comercio"],
                 "dias_semana": data["dias_semana"],
+                "tipo": "hueco_interno",
                 "niveles_presentes": presentes,
-                "niveles_faltantes": faltantes,
+                "niveles_faltantes": huecos_internos,
+                "ids": sorted(set(data["ids"])),
+            })
+        elif incluir_tiers_altos and min_n > 1:
+            hallazgos.append({
+                "entidad": data["entidad"],
+                "comercio": data["comercio"],
+                "dias_semana": data["dias_semana"],
+                "tipo": "tier_alto_sin_base",
+                "niveles_presentes": presentes,
+                "niveles_faltantes": list(range(1, min_n)),
                 "ids": sorted(set(data["ids"])),
             })
 
     hallazgos.sort(key=lambda x: (_norm(x["entidad"]), _norm(x["comercio"]), _norm(x["dias_semana"])))
     return hallazgos
+
+
+def detectar_tiers_altos_sin_base(promos_activas: Sequence[dict]) -> List[Dict[str, Any]]:
+    """Devuelve (informativo, sin alerta) los comercios con escala continua que arranca en N > 1."""
+    return [
+        h for h in detectar_saltos_nivel(promos_activas, incluir_tiers_altos=True)
+        if h.get("tipo") == "tier_alto_sin_base"
+    ]
 
 
 def verificar_anclas_criticas(
@@ -442,7 +465,9 @@ def verificar_cobertura_y_niveles(
     cfg = config if isinstance(config, dict) else {}
 
     truncamientos = detectar_truncamientos_api(api_metrics)
-    saltos_nivel = detectar_saltos_nivel(promos_activas)
+    saltos_todos = detectar_saltos_nivel(promos_activas, incluir_tiers_altos=True)
+    saltos_nivel = [h for h in saltos_todos if h.get("tipo") == "hueco_interno"]
+    tiers_altos_sin_base = [h for h in saltos_todos if h.get("tipo") == "tier_alto_sin_base"]
     fugas_modo = detectar_fugas_modo(
         promos_activas,
         bancos_extra=cfg.get("bancos_adheridos_modo") or (),
@@ -489,6 +514,7 @@ def verificar_cobertura_y_niveles(
         "alertas": alertas,
         "truncamientos_api": truncamientos,
         "saltos_nivel": saltos_nivel,
+        "tiers_altos_sin_base": tiers_altos_sin_base,
         "anclas_fallidas": anclas_fallidas,
         "cobertura_paquetes": cobertura,
         "fugas_modo": fugas_modo,
