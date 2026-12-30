@@ -15,7 +15,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -244,18 +244,28 @@ def main(argv: List[str] | None = None) -> int:
         print("\nModo --dry-run activo: no se realizaron escrituras en Turso.")
         return 0
 
-    aplicadas = 0
+    stmts: List[Tuple[str, Tuple[Any, ...]]] = [("BEGIN", ())]
+    ids_desactivados: List[int] = []
     for item in plan:
         if item["estado"] != "DESACTIVAR":
             continue
-        api_promos.turso_execute(
+        stmts.append((
             "UPDATE promociones SET activa = 0 "
             "WHERE id = ? AND UPPER(entidad) = 'MODO' AND COALESCE(en_revision, 0) = 0",
-            [item["id"]],
-        )
-        aplicadas += 1
+            (item["id"],),
+        ))
+        ids_desactivados.append(item["id"])
 
-    print(f"\n[OK] Se desactivaron {aplicadas} filas mal atribuidas en Turso (en_revision=1 protegidas).")
+    if not ids_desactivados:
+        print("\nNo hay filas pendientes para desactivar.")
+        return 0
+
+    stmts.append(("COMMIT", ()))
+    api_promos.turso_execute_pipeline(stmts)
+    print(
+        f"\n[OK] Se desactivaron {len(ids_desactivados)} filas mal atribuidas en Turso "
+        f"(en_revision=1 protegidas): IDs {ids_desactivados}."
+    )
     return 0
 
 
