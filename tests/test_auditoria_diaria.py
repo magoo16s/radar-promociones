@@ -202,6 +202,34 @@ class TestParidadTursoRender:
         assert res["faltan_en_render"] == [2]
         assert res["sobran_en_render"] == [99]
 
+    def test_paridad_ok_si_visibles_coinciden_con_render_pese_a_en_revision_y_vencida(self):
+        turso = [
+            _promo(1),
+            _promo(2),
+            _promo(202, entidad="Banco Macro", comercio="YPF", en_revision=1, estado_auditoria="En revisión"),
+            _promo(2254, entidad="Naranja X", comercio="Dexter", en_revision=0, estado_auditoria="Vencida"),
+        ]
+        render = [{"id": 1}, {"id": 2}]
+        res = aud.verificar_paridad_turso_render(turso, render)
+        assert res["ok"] is True
+        assert res["total_activas_turso"] == 4
+        assert res["total_visibles_turso"] == 2
+        assert res["total_render"] == 2
+        assert res["diff_visibles"] == 0
+        assert res["diff_activas"] == -2
+        assert res["en_revision_turso"] == 1
+        assert res["vencidas_estado_turso"] == 1
+
+        diag = aud.ejecutar_auditoria(
+            promos_turso_activas=turso + _dataset_mp_sano(),
+            promos_render=render + _dataset_mp_sano(),
+            hoy_iso="2026-12-30",
+            mp_min_promos=8,
+        )
+        assert diag["paridad"]["ok"] is True
+        txt = aud.formatear_reporte_telegram(diag)
+        assert "✅ Turso vs Render: 12 activas (visibles 10) vs 10 Render (Δ +0) [en_rev=1, venc_estado=1]" in txt
+
 
 class TestVencidasActivas:
     def test_detecta_solo_fecha_fin_anterior_a_hoy_con_activa_1(self):
@@ -543,6 +571,32 @@ class TestTopesSospechososYDiscrepanciasPct:
         assert por_id[1471] == "tope_muy_bajo:3"
         assert por_id[1400] == "tope_difiere_de_vigencia:10000_vs_30000"
         assert por_id[1500] == "tope_positivo_con_texto_sin_tope"
+
+    def test_detecta_tope_excesivo_sin_respaldo_api_y_permite_playdigital(self):
+        p_pp = _promo(
+            1326,
+            entidad="Personal Pay",
+            tipo_entidad="Billetera",
+            comercio="Go Bar",
+            porcentaje=15,
+            tope_reintegro=300000,
+            vigencia_detalle="Compra Online Exclusivo",
+        )
+        p_pp["fuente"] = "Portal Personal Pay"
+
+        p_macro = _promo(
+            3490,
+            entidad="Banco Macro",
+            comercio="Almundo",
+            porcentaje=30,
+            tope_reintegro=450000,
+            vigencia_detalle="30% de reintegro Nivel 4",
+        )
+        p_macro["fuente"] = "API PlayDigital"
+
+        hallazgos = aud.detectar_topes_sospechosos([p_pp, p_macro])
+        por_id = {h["id"]: h["motivo"] for h in hallazgos}
+        assert por_id == {1326: "tope_excesivo_sin_respaldo_api:300000"}
 
     def test_detecta_discrepancias_porcentaje_e_ignora_2x1_y_cuotas(self):
         filas = [

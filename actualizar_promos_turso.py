@@ -906,19 +906,34 @@ def elegir_vigencia_detalle_merge(
     vig_nueva: Any,
     fecha_fin: Any,
     porcentaje_nuevo: Optional[Any] = None,
+    tope_nuevo: Optional[Any] = None,
 ) -> str:
     """
     Combina vigencia_detalle en UPDATE evitando que textos genéricos
     ('Vigente según portal oficial', 'Sincronizado automáticamente desde MODO')
     pisen un valor más específico ya guardado o un dato nuevo más completo.
     Si la nueva vigencia es específica y coincide con `porcentaje_nuevo` mientras
-    la existente explicita un porcentaje distinto, adopta la nueva vigencia para
-    evitar desincronización entre porcentaje y texto.
+    la existente explicita un porcentaje distinto (o menciona 'Sin tope' cuando
+    `tope_nuevo > 0`), adopta la nueva vigencia para evitar desincronización.
     """
     ex = normalizar_vigencia_detalle(vig_existente, fecha_fin)
     nu = normalizar_vigencia_detalle(vig_nueva, fecha_fin)
     ex_es_gen = normalizar_clave(ex) in VIGENCIA_DETALLE_GENERICAS_CLAVE
     nu_es_gen = normalizar_clave(nu) in VIGENCIA_DETALLE_GENERICAS_CLAVE
+
+    if (
+        ex
+        and not ex_es_gen
+        and nu
+        and not nu_es_gen
+        and tope_nuevo not in (None, "", False)
+    ):
+        try:
+            tope_val = int(round(float(tope_nuevo)))
+        except (TypeError, ValueError):
+            tope_val = 0
+        if tope_val > 0 and _menciona_sin_tope(ex) and not _menciona_sin_tope(nu):
+            return nu
 
     if (
         ex
@@ -1252,6 +1267,24 @@ _FUENTES_TOPE_ESTRUCTURADO_CONFIABLE = {
 def _es_fuente_tope_estructurado_confiable(fuente: Any) -> bool:
     """Devuelve True solo para fuentes API oficiales con campo numérico literal de tope."""
     return normalizar_clave(str(fuente or "")) in _FUENTES_TOPE_ESTRUCTURADO_CONFIABLE
+
+
+def es_tope_excesivo_sin_respaldo(tope: Any, fuente: Any = "") -> Tuple[bool, str]:
+    """
+    Detecta topes >= TOPE_REINTEGRO_ANOMALO_UMBRAL (250.000) que no provienen de una
+    fuente API estructurada confiable (o que superan TOPE_REINTEGRO_API_ESTRUCTURADA_MAX).
+    """
+    if tope in (None, "", False) or isinstance(tope, bool):
+        return False, ""
+    try:
+        val = int(round(float(tope)))
+    except (TypeError, ValueError):
+        return False, ""
+    if val < TOPE_REINTEGRO_ANOMALO_UMBRAL:
+        return False, ""
+    if _es_fuente_tope_estructurado_confiable(fuente) and val <= TOPE_REINTEGRO_API_ESTRUCTURADA_MAX:
+        return False, ""
+    return True, f"tope_excesivo_sin_respaldo:{val}"
 
 _SEGMENTOS_GENERALES_NORM = {
     "",
@@ -6456,17 +6489,21 @@ def _es_fila_compatible_en_match(
     clave_ext: str,
     seg_in_norm: str,
     validar_segmento: bool,
+    es_solo_cuotas: Optional[bool] = None,
 ) -> bool:
     """
-    Valida si una fila existente es compatible por clave_externa y segmento para un match
-    sin colisionar entre niveles/paquetes distintos ni bloquear altas nuevas por una fila
-    vieja en en_revision=1 de otro segmento o sin clave_externa coincidente.
+    Valida si una fila existente es compatible por clave_externa, segmento y tipo de
+    beneficio (descuento vs solo cuotas sin interés) para un match sin colisionar entre
+    niveles/paquetes o fichas distintas ni bloquear altas nuevas por en_revision=1.
     """
     row_clave_ext = str(row.get("clave_externa") or "").strip()
     if clave_ext and row_clave_ext and clave_ext != row_clave_ext:
         return False
     if clave_ext and _es_fila_en_revision(row) and row_clave_ext != clave_ext:
         return False
+    if es_solo_cuotas is not None and not clave_ext:
+        if _es_promo_solo_cuotas_sin_interes(row) != bool(es_solo_cuotas):
+            return False
     if validar_segmento:
         es_gen_in = seg_in_norm in _SEGMENTOS_GENERALES_NORM
         seg_row_norm = normalizar_clave(row.get("segmento") or "")
@@ -6484,6 +6521,7 @@ def _buscar_promo_existente(
     comercio: str,
     clave_externa: str = "",
     segmento: str = "",
+    es_solo_cuotas: Optional[bool] = None,
 ) -> Optional[dict]:
     clave_ext = str(clave_externa or "").strip()
     es_entrante_curada = clave_ext.lower().startswith("curada:")
@@ -6512,7 +6550,7 @@ def _buscar_promo_existente(
             continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
-        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento):
+        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento, es_solo_cuotas=es_solo_cuotas):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
@@ -6526,7 +6564,7 @@ def _buscar_promo_existente(
             continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
-        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento):
+        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento, es_solo_cuotas=es_solo_cuotas):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
@@ -6540,7 +6578,7 @@ def _buscar_promo_existente(
             continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
-        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento):
+        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento, es_solo_cuotas=es_solo_cuotas):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
@@ -7607,7 +7645,7 @@ def ejecutar_actualizacion_turso(
             pipeline_url,
             turso_token,
             "SELECT id, entidad, segmento, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
-            "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, "
+            "vigencia_detalle, frecuencia_tope, cuotas_sin_interes, fuente, alerta_vencimiento, estado_auditoria, "
             "COALESCE(en_revision, 0) AS en_revision, activa, "
             "url_fuente, ultima_verificacion, clave_externa, url_fuente_es_generica, url_comercio_oficial, "
             "exclusiones_criticas, exclusiones_tags, exclusiones_habituales_super, exclusiones_habituales_texto "
@@ -7845,6 +7883,7 @@ def ejecutar_actualizacion_turso(
                 pm["comercio"],
                 clave_externa=pm["clave_externa"],
                 segmento=pm["segmento"],
+                es_solo_cuotas=_es_promo_solo_cuotas_sin_interes(pm),
             )
             if existente:
                 pid = existente["id"]
@@ -7867,6 +7906,7 @@ def ejecutar_actualizacion_turso(
                     pm["vigencia_detalle"],
                     fecha_fin_update,
                     porcentaje_nuevo=pm["porcentaje"],
+                    tope_nuevo=pm["tope_reintegro"],
                 )
                 pct_upd_ok, motivo_pct_upd, _ = validar_porcentaje_vs_vigencia_detalle(
                     {
@@ -7904,6 +7944,16 @@ def ejecutar_actualizacion_turso(
                 )
                 tope_existente_int = int(round(float(existente.get("tope_reintegro") or 0)))
                 tope_existente_anomalo, motivo_tope_ex = es_tope_anomalo(tope_existente_int)
+                if not tope_existente_anomalo:
+                    fuente_existente = str(existente.get("fuente") or "").strip()
+                    fuente_entrante = str(pm.get("fuente") or "").strip()
+                    excesivo_ex, motivo_exc = es_tope_excesivo_sin_respaldo(
+                        tope_existente_int,
+                        fuente_existente or fuente_entrante,
+                    )
+                    if excesivo_ex and not _es_fuente_tope_estructurado_confiable(fuente_entrante):
+                        tope_existente_anomalo = True
+                        motivo_tope_ex = motivo_exc
                 if tope_existente_anomalo:
                     print(
                         f"[GUARDRAIL] Tope existente anómalo anulado ({motivo_tope_ex}) en "

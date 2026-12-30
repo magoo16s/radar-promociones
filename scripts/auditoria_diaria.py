@@ -39,7 +39,10 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from actualizar_promos_turso import (  # noqa: E402
+    TOPE_REINTEGRO_ANOMALO_UMBRAL,
+    TOPE_REINTEGRO_API_ESTRUCTURADA_MAX,
     TZ_AR,
+    _es_fuente_tope_estructurado_confiable,
     _menciona_sin_tope,
     _turso_pipeline_url,
     es_tope_anomalo,
@@ -249,8 +252,7 @@ def verificar_paridad_turso_render(
     diff_visibles = total_render - total_visibles_turso
 
     ok = (
-        diff_activas == 0
-        and diff_visibles == 0
+        diff_visibles == 0
         and duplicados_render == 0
         and not faltan_en_render
         and not sobran_en_render
@@ -466,6 +468,23 @@ def detectar_topes_sospechosos(promos_turso_activas: Sequence[dict]) -> List[Dic
             continue
 
         tope_int = _to_int_safe(tope_raw)
+        fuente_row = str(row.get("fuente") or "").strip()
+        if tope_int >= TOPE_REINTEGRO_ANOMALO_UMBRAL and not (
+            _es_fuente_tope_estructurado_confiable(fuente_row)
+            and tope_int <= TOPE_REINTEGRO_API_ESTRUCTURADA_MAX
+        ):
+            hallazgos.append(
+                {
+                    "id": row.get("id"),
+                    "entidad": str(row.get("entidad") or "").strip(),
+                    "comercio": str(row.get("comercio") or "").strip(),
+                    "tope_reintegro": tope_int,
+                    "motivo": f"tope_excesivo_sin_respaldo_api:{tope_int}",
+                    "vigencia_detalle": vig,
+                }
+            )
+            continue
+
         if tope_int > 0 and _menciona_sin_tope(vig):
             hallazgos.append(
                 {
@@ -619,17 +638,19 @@ def formatear_reporte_telegram(
         "",
     ]
 
-    # 1. Paridad Turso vs Render
+    # 1. Paridad Turso vs Render (compara visibles vs Render; activas/excluidas como info)
     ico_par = "✅" if paridad["ok"] else "🚨"
     linea_par = (
         f"{ico_par} Turso vs Render: "
         f"{paridad['total_activas_turso']} activas "
         f"(visibles {paridad['total_visibles_turso']}) vs {paridad['total_render']} Render "
-        f"(Δ {paridad['diff_activas']:+d})"
+        f"(Δ {paridad['diff_visibles']:+d})"
     )
     extras_par: List[str] = []
     if paridad["en_revision_turso"]:
         extras_par.append(f"en_rev={paridad['en_revision_turso']}")
+    if paridad["vencidas_estado_turso"]:
+        extras_par.append(f"venc_estado={paridad['vencidas_estado_turso']}")
     if paridad["duplicados_render"]:
         extras_par.append(f"dupes_render={paridad['duplicados_render']}")
     if paridad["faltan_en_render"]:

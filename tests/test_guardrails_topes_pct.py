@@ -760,3 +760,158 @@ class TestE2EUpsertGuardrailsCasosReales:
         assert update_args[4] == "Rappi Pro"
         assert update_args[6] == 90
         assert update_args[7] == 0
+
+    def test_update_sanea_tope_existente_excesivo_sin_respaldo_y_evita_cruce_cuotas(self, monkeypatch):
+        """
+        1) Si una fila existente en Turso (ej. #1326 Personal Pay · Go Bar) conservaba
+           tope_reintegro=300000 de una corrida previa sin respaldo API, el UPDATE debe
+           anularlo a 0 en vez de preservarlo vía ELSE tope_reintegro.
+        2) Una promo de solo cuotas (0% / 12 CSI, ej. supermercado-todo.html) NO debe
+           machear contra una promo de descuento (15% / tope $10.000, ej. todo5.html),
+           y elegir_vigencia_detalle_merge corrige un 'Sin tope' arrastrado cuando tope_nuevo > 0.
+        """
+        assert apt.es_tope_excesivo_sin_respaldo(300000, "Portal Personal Pay")[0] is True
+        assert apt.es_tope_excesivo_sin_respaldo(450000, "API PlayDigital")[0] is False
+
+        # _buscar_promo_existente separa solo-cuotas vs descuento sin clave_externa
+        fila_desc = {
+            "id": 1377,
+            "entidad": "Banco Patagonia",
+            "comercio": "Supermercado TODO",
+            "segmento": "Cartera General",
+            "porcentaje": 15,
+            "cuotas_sin_interes": 0,
+            "vigencia_detalle": "15% (Cartera General)",
+            "activa": 1,
+            "estado_auditoria": "Verificada",
+            "clave_externa": "",
+        }
+        assert (
+            apt._buscar_promo_existente(
+                [fila_desc],
+                "Banco Patagonia",
+                "Supermercado TODO",
+                segmento="Cartera General",
+                es_solo_cuotas=True,
+            )
+            is None
+        )
+        assert (
+            apt._buscar_promo_existente(
+                [fila_desc],
+                "Banco Patagonia",
+                "Supermercado TODO",
+                segmento="Cartera General",
+                es_solo_cuotas=False,
+            )["id"]
+            == 1377
+        )
+
+        # elegir_vigencia_detalle_merge reemplaza texto 'Sin tope' contradictorio si tope_nuevo > 0
+        vig_fix = apt.elegir_vigencia_detalle_merge(
+            "12 cuotas sin interés · Sin tope · Exclusivo Electro y Colchones",
+            "15% (Cartera General)",
+            "2027-03-31",
+            porcentaje_nuevo=15,
+            tope_nuevo=10000,
+        )
+        assert vig_fix == "15% (Cartera General)"
+
+        # Simular UPDATE en Turso sobre #1326 (tope_reintegro=300000 en DB) con SQLite real
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE promociones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entidad TEXT, tipo_entidad TEXT, segmento TEXT, rubro TEXT, comercio TEXT,
+                dias_semana TEXT, porcentaje INTEGER, tope_reintegro INTEGER, frecuencia_tope TEXT,
+                medio_pago TEXT, cuotas_sin_interes INTEGER, vigencia_detalle TEXT, fuente TEXT,
+                activa INTEGER, ultima_actualizacion TEXT, ultima_verificacion TEXT,
+                zona_geografica TEXT, estado_acumulable TEXT, detalle_acumulable TEXT,
+                alerta_vencimiento TEXT, canal_valido TEXT, rail_pago TEXT,
+                exclusiones_criticas TEXT, demora_acreditacion TEXT, url_fuente TEXT,
+                fecha_fin TEXT, estado_auditoria TEXT, reportes_count INTEGER DEFAULT 0,
+                reportes INTEGER DEFAULT 0, en_revision INTEGER DEFAULT 0,
+                clave_externa TEXT DEFAULT '', url_fuente_es_generica INTEGER DEFAULT 0,
+                url_comercio_oficial TEXT DEFAULT '', exclusiones_tags TEXT DEFAULT '[]',
+                exclusiones_habituales_super INTEGER DEFAULT 0, exclusiones_habituales_texto TEXT DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO promociones (
+                id, entidad, tipo_entidad, segmento, rubro, comercio, dias_semana,
+                porcentaje, tope_reintegro, frecuencia_tope, medio_pago, cuotas_sin_interes,
+                vigencia_detalle, fuente, activa, fecha_fin, estado_auditoria, clave_externa
+            ) VALUES (
+                1326, 'Personal Pay', 'Billetera', 'Cartera General', 'Gastronomía', 'Go Bar',
+                'Todos los días', 15, 300000, 'Por mes', 'Tarjeta Visa Personal Pay', 0,
+                'Compra Online Exclusivo', 'Portal Personal Pay', 1, '2027-01-31',
+                'Verificada', 'personalpay:9357'
+            )
+            """
+        )
+        conn.commit()
+
+        def fake_pipeline(pipeline_url, auth_token, stmts, timeout=25.0):
+            resultados = []
+            for sql, params in stmts:
+                cur = conn.execute(sql, params)
+                resultados.append([dict(r) for r in cur.fetchall()] if cur.description else [])
+            conn.commit()
+            return resultados
+
+        monkeypatch.setattr(apt, "turso_execute_pipeline", fake_pipeline)
+        monkeypatch.setattr(apt, "turso_query", lambda u, t, s, p=(): fake_pipeline(u, t, [(s, p)])[0])
+        monkeypatch.setattr(apt, "FEEDS_OFICIALES", [])
+        monkeypatch.setattr(apt, "obtener_promos_modo", lambda: ([], "mock"))
+        monkeypatch.setattr(apt, "recolectar_promos_bancos_ola1", lambda **k: ([], []))
+        monkeypatch.setattr(
+            apt,
+            "recolectar_promos_fintech",
+            lambda **k: (
+                [
+                    {
+                        "clave_externa": "personalpay:9357",
+                        "entidad": "Personal Pay",
+                        "tipo_entidad": "Billetera",
+                        "segmento": "Cartera General",
+                        "rubro": "Gastronomía",
+                        "comercio": "Go Bar",
+                        "dias_semana": "Todos los días",
+                        "porcentaje": 15,
+                        "tope_reintegro": 300000,
+                        "frecuencia_tope": "Por mes",
+                        "medio_pago": "Tarjeta Visa Personal Pay",
+                        "cuotas_sin_interes": 0,
+                        "vigencia_detalle": "Compra Online Exclusivo",
+                        "fuente": "Portal Personal Pay",
+                        "fecha_fin": "2027-01-31",
+                        "url_fuente": "https://www.personal.com.ar/pay/beneficios",
+                        "estado_auditoria": "Verificada",
+                        "solo_actualizar_si_no_es_modo": False,
+                    }
+                ],
+                [],
+            ),
+        )
+        monkeypatch.setattr(apt, "_cargar_promos_curadas", lambda: [])
+        monkeypatch.setattr(apt, "asegurar_columnas_promociones_turso", lambda *a, **k: None)
+        monkeypatch.setattr(apt, "verificar_cobertura_estacional", lambda *a, **k: None)
+        monkeypatch.setattr(apt, "consultar_promedio_historico_entidades", lambda *a, **k: {})
+        monkeypatch.setattr(apt, "monitorear_salud_por_fuente", lambda *a, **k: [])
+        monkeypatch.setattr(apt, "registrar_historial_salud_entidades", lambda *a, **k: None)
+        monkeypatch.setattr(apt, "limpiar_cache_render", lambda *a, **k: True)
+        monkeypatch.setattr(apt, "enviar_notificacion_telegram", lambda *a, **k: True)
+
+        apt.ejecutar_actualizacion_turso(
+            turso_url="libsql://fake.turso.io",
+            turso_token="tok",
+            cache_clear_url="",
+        )
+
+        row_1326 = dict(conn.execute("SELECT tope_reintegro FROM promociones WHERE id = 1326").fetchone())
+        assert row_1326["tope_reintegro"] == 0
+        conn.close()
