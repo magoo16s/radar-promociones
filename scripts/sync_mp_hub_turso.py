@@ -41,8 +41,35 @@ DIAS_LARGO_MAP = {
 }
 
 
+_RE_HASTA_ISO = re.compile(r"(\bHasta\s+)(\d{4}-\d{2}-\d{2})\b", flags=re.IGNORECASE)
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+
+
+def resolver_vigencia_detalle_update(
+    vig_existente: object,
+    fecha_fin_nueva: object,
+) -> tuple[str, bool]:
+    """
+    Resuelve `vigencia_detalle` para UPDATE preservando textos curados:
+      - Si está vacía y `fecha_fin_nueva` es ISO válida -> 'Hasta <fecha_fin>' (cambiada=True).
+      - Si contiene 'Hasta YYYY-MM-DD' distinta a `fecha_fin_nueva` (ISO válida) ->
+        actualiza solo esa fecha preservando el resto del texto (cambiada=True).
+      - Si fue curada sin patrón 'Hasta YYYY-MM-DD' o `fecha_fin_nueva` es vacía ->
+        la conserva intacta (cambiada=False).
+    """
+    ex = str(vig_existente or "").strip()
+    ff = apt.validar_fecha_iso_estricta(fecha_fin_nueva)
+    if not ex:
+        return (f"Hasta {ff}", True) if ff else ("", False)
+    if ff:
+        m = _RE_HASTA_ISO.search(ex)
+        if m and m.group(2) != ff:
+            actualizada = _RE_HASTA_ISO.sub(rf"\g<1>{ff}", ex, count=1)
+            return actualizada, actualizada != ex
+    return ex, False
 
 
 def _expand_dias(dias: str) -> str:
@@ -104,7 +131,8 @@ def main():
     existing_res = _turso_exec([{
         "sql": """
             SELECT id, comercio, porcentaje, canal_valido, clave_externa,
-                   activa, COALESCE(en_revision, 0) AS en_revision, fuente
+                   activa, COALESCE(en_revision, 0) AS en_revision, fuente,
+                   vigencia_detalle, fecha_fin
             FROM promociones
             WHERE lower(entidad) LIKE '%mercado pago%'
         """,
@@ -149,8 +177,8 @@ def main():
             protected.append((comercio, pct))
             continue
 
-        if not any(pid == match["id"] for pid, _, _ in to_update):
-            to_update.append((match["id"], item, clave))
+        if not any(pid == match["id"] for pid, _, _, _ in to_update):
+            to_update.append((match["id"], item, clave, match.get("vigencia_detalle") or ""))
 
     print(f"Existentes MP en Turso: {len(existing_rows)}")
     print(f"Modo: {'APPLY' if args.apply else 'DRY-RUN'}")
@@ -165,7 +193,7 @@ def main():
             print(f"  + {x['comercio']} | {x['descuento_pct']}% | {RUBRO_MAP.get(x['categoria'], x['categoria'])} | {CANAL_MAP.get(x['canal'], x['canal'])} | hasta {x['fecha_fin']}")
         if to_update:
             print("\nMuestra a actualizar (hasta 5):")
-            for pid, x, _ in to_update[:5]:
+            for pid, x, _, _ in to_update[:5]:
                 print(f"  ~ id={pid} | {x['comercio']} | {x['descuento_pct']}% | hasta {x['fecha_fin']}")
         return
 
@@ -208,10 +236,18 @@ def main():
             ],
         })
 
-    for pid, item, clave in to_update:
+    for pid, item, clave, vig_existente in to_update:
         rubro = RUBRO_MAP.get(item.get("categoria"), item.get("categoria") or "Otros")
         canal = CANAL_MAP.get(item.get("canal"), "Consultar en app Mercado Pago")
         dias = _expand_dias(item.get("dias") or "")
+        fecha_fin_raw = (item.get("fecha_fin") or "").strip()
+        fecha_fin_iso = apt.validar_fecha_iso_estricta(fecha_fin_raw) or ""
+        vig_existente_limpia = str(vig_existente or "").strip()
+        vig_resuelta, vig_debe_actualizar = resolver_vigencia_detalle_update(
+            vig_existente_limpia,
+            fecha_fin_iso,
+        )
+        vig_si_vacia = f"Hasta {fecha_fin_iso}" if fecha_fin_iso else ""
         stmts.append({
             "sql": """
                 UPDATE promociones
@@ -220,6 +256,14 @@ def main():
                     dias_semana = CASE
                         WHEN TRIM(COALESCE(dias_semana, '')) IN ('', 'Consultar') THEN COALESCE(NULLIF(?, ''), dias_semana)
                         ELSE dias_semana
+                    END,
+                    vigencia_detalle = CASE
+                        WHEN TRIM(COALESCE(vigencia_detalle, '')) = '' AND ? != '' THEN ?
+                        WHEN ? = 1 AND TRIM(COALESCE(vigencia_detalle, '')) = ? THEN ?
+                        WHEN ? != '' AND COALESCE(fecha_fin, '') != '' AND fecha_fin != ?
+                             AND instr(vigencia_detalle, 'Hasta ' || fecha_fin) > 0
+                        THEN replace(vigencia_detalle, 'Hasta ' || fecha_fin, 'Hasta ' || ?)
+                        ELSE vigencia_detalle
                     END,
                     canal_valido = COALESCE(NULLIF(canal_valido, ''), ?),
                     fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin),
@@ -232,8 +276,16 @@ def main():
                 apt._turso_encode_arg(v) for v in (
                     rubro,
                     dias,
+                    vig_si_vacia,
+                    vig_si_vacia,
+                    1 if vig_debe_actualizar else 0,
+                    vig_existente_limpia,
+                    vig_resuelta,
+                    fecha_fin_iso,
+                    fecha_fin_iso,
+                    fecha_fin_iso,
                     canal,
-                    item.get("fecha_fin") or "",
+                    fecha_fin_raw,
                     now_str,
                     clave,
                     pid,

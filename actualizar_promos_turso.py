@@ -2426,7 +2426,7 @@ def _normalizar_segmento_entidad(entidad: str, texto: str = "") -> str:
     if not txt_n:
         return "Cartera General"
     nivel = _extraer_nivel_segmento(txt_n)
-    if "icbc" in ent_n and "exclusive" in txt_n:
+    if "icbc" in ent_n and re.search(r"\bexclusive\b", txt_n):
         return "Exclusive Banking"
     if "patagonia" in ent_n:
         if "singular" in txt_n:
@@ -5430,7 +5430,7 @@ def _parsear_playdigital_directo(
         # Extraer pistas explícitas de paquete/nivel desde slug sin mezclar nombre del comercio
         if slug:
             slug_tokens = " ".join(re.findall(
-                r"(?:macroselecta|macrobusiness|macropreferencial|selecta|preferencial|eminent|identite|singular|buho|unico|nivel\s*[1-5])",
+                r"(?:macroselecta|macrobusiness|macropreferencial|selecta|preferencial|eminent|identite|singular|buho|unico|nivel\s*[1-5]|(?<![a-z0-9])exclusive(?![a-z0-9]))",
                 slug,
                 flags=re.IGNORECASE,
             ))

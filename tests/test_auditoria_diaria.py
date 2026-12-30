@@ -541,7 +541,7 @@ class TestMercadoPago:
         assert r739["dias_semana"] == "Martes"
         assert r739["tope_reintegro"] == 6000
         assert r739["frecuencia_tope"] == "Por semana"
-        assert r739["vigencia_detalle"] == "Martes pagando con Mercado Pago · Hasta 2027-01-01"
+        assert r739["vigencia_detalle"] == "Martes pagando con Mercado Pago · Hasta 2027-02-01"
         assert r739["en_revision"] == 0
         assert r739["fecha_fin"] == "2027-02-01"
         conn.close()
