@@ -34,12 +34,44 @@ HEADERS = {
     )
 }
 
+def clasificar_error_http(status_code: int) -> tuple[str, str]:
+    """Clasifica errores HTTP sin ocultar bloqueos WAF o 404."""
+    if status_code in (403, 429):
+        return "HTTP_WAF_403", f"HTTP {status_code} (WAF/antibot)"
+    if status_code == 404:
+        return "HTTP_404", "HTTP 404 (ruta inexistente)"
+    if status_code >= 500:
+        return "HTTP_5XX", f"HTTP {status_code} (error servidor)"
+    return f"HTTP_{status_code}", f"HTTP {status_code}"
+
+
+def clasificar_excepcion_request(exc: Exception) -> tuple[str, str]:
+    """Clasifica excepciones de requests (TLS/DNS/timeout/conexión) preservando verificación SSL."""
+    msg = str(exc)
+    low = msg.lower()
+    if isinstance(exc, requests.exceptions.SSLError) or "ssl" in low or "certificate" in low:
+        return "SSL_ERROR", f"SSL/TLS error ({type(exc).__name__})"
+    if isinstance(exc, requests.exceptions.Timeout) or "timed out" in low:
+        return "TIMEOUT", f"Timeout ({type(exc).__name__})"
+    if any(k in low for k in ("nameresolutionerror", "name or service not known", "failed to resolve", "nodename nor servname")):
+        return "DNS_ERROR", "DNS no resuelto (dominio caído/inexistente)"
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return "CONNECTION_ERROR", f"Error de conexión ({type(exc).__name__})"
+    return "REQUEST_ERROR", f"{type(exc).__name__}: {msg[:120]}"
+
+
 def revisar_tienda(tienda: dict) -> dict | None:
     url = tienda["url"]
     try:
         resp = requests.get(url, headers=HEADERS, timeout=15)
         if resp.status_code >= 400:
-            return {"nombre": tienda["nombre"], "url": url, "error": f"HTTP {resp.status_code}"}
+            error_tipo, error_msg = clasificar_error_http(resp.status_code)
+            return {
+                "nombre": tienda["nombre"],
+                "url": url,
+                "error_tipo": error_tipo,
+                "error": error_msg,
+            }
         soup = BeautifulSoup(resp.text, "html.parser")
         for tag in soup(["script", "style", "noscript", "svg"]):
             tag.decompose()
@@ -76,7 +108,13 @@ def revisar_tienda(tienda: dict) -> dict | None:
             "textos": limpios[:10],
         }
     except Exception as e:
-        return {"nombre": tienda["nombre"], "url": url, "error": str(e)}
+        error_tipo, error_msg = clasificar_excepcion_request(e)
+        return {
+            "nombre": tienda["nombre"],
+            "url": url,
+            "error_tipo": error_tipo,
+            "error": error_msg,
+        }
 
 def main():
     tiendas = json.loads(WATCHLIST_PATH.read_text(encoding="utf-8"))
@@ -108,9 +146,9 @@ def main():
         print(f"  {r['textos'][0]}")
 
     if errores:
-        print("\n--- URLs a revisar (bloqueo/404/timeout) ---")
-        for e in errores:
-            print(f"  x {e['nombre']}: {e['error']}")
+        print("\n--- URLs a revisar (bloqueo/404/DNS/SSL/timeout) ---")
+        for e in sorted(errores, key=lambda x: (x.get("error_tipo", ""), x["nombre"])):
+            print(f"  x [{e.get('error_tipo', 'ERROR')}] {e['nombre']} ({e['url']}): {e['error']}")
 
 if __name__ == "__main__":
     main()

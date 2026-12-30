@@ -127,6 +127,8 @@ RUBROS_VALIDOS = {
 #   opcional para la UI; en caso contrario queda "".
 
 MAPA_RUBRO_POR_COMERCIO: Dict[str, str] = {
+    # Automotor / Transporte y Movilidad
+    "daytona": "Transporte y Movilidad",
     # Cine
     "hoyts": "Cine",
     "cinemark": "Cine",
@@ -1542,6 +1544,16 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
     ).lower()
 
     com_norm = normalizar_clave(comercio)
+    if re.search(r"\bdaytona\b", com_norm) and normalizar_clave(rubro) in {
+        "",
+        "otros",
+        "gastronomia",
+        "deportes y calzado",
+    }:
+        out["rubro"] = "Transporte y Movilidad"
+        rubro = "Transporte y Movilidad"
+        motivos.append("rubro_corregido_transporte_daytona")
+
     if rubro.lower() == "supermercados":
         if re.search(r"\b(?:transporte|telepase|subte|colectivo|movilidad)\b", com_norm):
             out["rubro"] = "Transporte y Movilidad"
@@ -5318,7 +5330,7 @@ _REGLAS_RUBRO_MODO: Tuple[Tuple[str, re.Pattern], ...] = (
     (
         "Transporte y Movilidad",
         re.compile(
-            r"\b(?:subte|colectivos?|movilidad|transporte|telepase|americars|autoshop)\b",
+            r"\b(?:subte|colectivos?|movilidad|transporte|telepase|americars|autoshop|daytona|neumaticos?|gomerias?)\b",
             flags=re.IGNORECASE,
         ),
     ),

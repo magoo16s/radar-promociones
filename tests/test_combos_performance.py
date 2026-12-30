@@ -239,3 +239,48 @@ class TestCombosEndpoint:
         r3 = client.get("/combos")
         assert r3.status_code == 200
         assert llamadas_calculo["n"] == 2
+
+    def test_cache_invalida_al_incrementar_version_aunque_reutilice_misma_lista(self, monkeypatch):
+        """Valida que /combos usa contador entero monotónico y no depende de id(rows)."""
+        lista_reutilizada = [
+            _promo(1, entidad="Banco Macro", rubro="Supermercados", comercio="Coto", porcentaje=20),
+            _promo(2, entidad="MODO", rubro="Supermercados", comercio="Coto", porcentaje=15),
+        ]
+        id_original = id(lista_reutilizada)
+        llamadas_calculo = {"n": 0}
+        orig_calcular = api_promos._calcular_combos
+
+        def spy_calcular(rows, dia=None):
+            llamadas_calculo["n"] += 1
+            return orig_calcular(rows, dia=dia)
+
+        monkeypatch.setattr(api_promos, "get_promos_vigentes", lambda: lista_reutilizada)
+        monkeypatch.setattr(api_promos, "_calcular_combos", spy_calcular)
+
+        r1 = api_promos.listar_combos(dia=None)
+        assert r1["total"] == 1
+        assert llamadas_calculo["n"] == 1
+
+        # Mutamos in-place la MISMA lista (id idéntico) e incrementamos solo la versión de caché
+        lista_reutilizada.append(
+            _promo(3, entidad="Banco Galicia", rubro="Supermercados", comercio="Coto", porcentaje=25)
+        )
+        assert id(lista_reutilizada) == id_original
+
+        # Sin incrementar versión -> hit de caché
+        r2 = api_promos.listar_combos(dia=None)
+        assert r2["total"] == 1
+        assert llamadas_calculo["n"] == 1
+
+        # Incrementando versión (simulando recarga/invalidación de /promos sin vaciar _combos_cache)
+        with api_promos._cache_lock:
+            api_promos._promos_cache_version += 1
+
+        r3 = api_promos.listar_combos(dia=None)
+        assert r3["total"] == 2
+        assert llamadas_calculo["n"] == 2
+
+        # Y clear_promos_cache también incrementa la versión monotónicamente
+        v_antes = api_promos._obtener_promos_cache_version()
+        api_promos.clear_promos_cache()
+        assert api_promos._obtener_promos_cache_version() == v_antes + 1

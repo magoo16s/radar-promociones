@@ -19,12 +19,12 @@
   { "nombre": "Grimoldi", "url": "https://www.grimoldi.com/", "rubro": "Calzado", "zona": ["NACIONAL"] },
   { "nombre": "Dexter", "url": "https://www.dexter.com.ar/", "rubro": "Deportes", "zona": ["NACIONAL"] },
   { "nombre": "Alto Palermo", "url": "https://www.altopalermo.com.ar/promociones", "rubro": "Shopping", "zona": ["CABA"] },
-  { "nombre": "Abasto Shopping", "url": "https://www.abasto-shopping.com.ar/promociones", "rubro": "Shopping", "zona": ["CABA"] },
-  { "nombre": "Dot Baires Shopping", "url": "https://www.dotbairesshopping.com/promociones", "rubro": "Shopping", "zona": ["CABA"] },
-  { "nombre": "Alcorta Shopping", "url": "https://www.alcortashopping.com/promociones", "rubro": "Shopping", "zona": ["CABA"] },
-  { "nombre": "Patio Bullrich", "url": "https://www.shoppingbullrich.com.ar/promociones", "rubro": "Shopping", "zona": ["CABA"] },
+  { "nombre": "Abasto Shopping", "url": "https://www.abasto-shopping.com.ar/", "rubro": "Shopping", "zona": ["CABA"] },
+  { "nombre": "Dot Baires Shopping", "url": "https://www.dotbairesshopping.com/novedades-y-promociones/", "rubro": "Shopping", "zona": ["CABA"] },
+  { "nombre": "Alcorta Shopping", "url": "https://www.alcortashopping.com.ar/", "rubro": "Shopping", "zona": ["CABA"] },
+  { "nombre": "Patio Bullrich", "url": "https://www.patiobullrich.com.ar/", "rubro": "Shopping", "zona": ["CABA"] },
   { "nombre": "Unicenter", "url": "https://www.unicenter.com.ar/", "rubro": "Shopping", "zona": ["GBA"] },
   { "nombre": "Galerías Pacífico", "url": "https://www.galeriaspacifico.com.ar/", "rubro": "Shopping", "zona": ["CABA"] },
-  { "nombre": "Alto Rosario", "url": "https://www.alto-rosario.com.ar/promociones", "rubro": "Shopping", "zona": ["SANTA_FE"] },
-  { "nombre": "Córdoba Shopping", "url": "https://www.cordobashopping.com.ar/promociones", "rubro": "Shopping", "zona": ["CORDOBA"] }
+  { "nombre": "Alto Rosario", "url": "https://www.alto-rosario.com.ar/", "rubro": "Shopping", "zona": ["SANTA_FE"] },
+  { "nombre": "Córdoba Shopping", "url": "https://www.cordobashopping.com.ar/", "rubro": "Shopping", "zona": ["CORDOBA"] }
 ]

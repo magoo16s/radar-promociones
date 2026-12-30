@@ -2448,6 +2448,7 @@ _promos_cache = {
     "data": None,
     "expires_at": 0.0,
 }
+_promos_cache_version: int = 0
 _combos_cache_lock = threading.Lock()
 _combos_cache: dict[str, dict[str, Any]] = {}
 _schema_lock = threading.Lock()
@@ -3504,10 +3505,18 @@ def get_promos_vigentes() -> List[dict]:
             finally:
                 conn.close()
 
+        global _promos_cache_version
         _promos_cache["data"] = data
         _promos_cache["expires_at"] = time.monotonic() + CACHE_TTL_SECONDS
+        _promos_cache_version += 1
         clear_combos_cache()
         return data
+
+
+def _obtener_promos_cache_version() -> int:
+    """Devuelve la versión entera monotónica actual del caché de /promos."""
+    with _cache_lock:
+        return _promos_cache_version
 
 
 def clear_combos_cache() -> None:
@@ -3518,9 +3527,11 @@ def clear_combos_cache() -> None:
 
 def clear_promos_cache() -> None:
     """Invalida el caché en memoria de promociones y sus derivados (/combos)."""
+    global _promos_cache_version
     with _cache_lock:
         _promos_cache["data"] = None
         _promos_cache["expires_at"] = 0.0
+        _promos_cache_version += 1
     clear_combos_cache()
 
 
@@ -4227,14 +4238,14 @@ def _calcular_combos(rows: Sequence[dict], dia: Optional[str] = None) -> dict[st
 def listar_combos(dia: Optional[str] = Query(None, description="Día de la semana, ej: Domingo")):
     rows = get_promos_vigentes()
     clave_dia = str(dia or "").strip().lower()
-    source_id = id(rows)
+    cache_version = _obtener_promos_cache_version()
     ahora = time.monotonic()
 
     with _combos_cache_lock:
         entrada = _combos_cache.get(clave_dia)
         if (
             entrada is not None
-            and entrada["source_id"] == source_id
+            and entrada["cache_version"] == cache_version
             and ahora < entrada["expires_at"]
         ):
             return entrada["data"]
@@ -4248,7 +4259,7 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
         if len(_combos_cache) >= COMBOS_CACHE_MAX_ENTRIES and clave_dia not in _combos_cache:
             _combos_cache.clear()
         _combos_cache[clave_dia] = {
-            "source_id": source_id,
+            "cache_version": cache_version,
             "expires_at": time.monotonic() + CACHE_TTL_SECONDS,
             "data": resultado,
         }

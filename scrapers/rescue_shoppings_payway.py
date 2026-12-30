@@ -53,12 +53,12 @@ HEADERS = {
 }
 
 TARGETS = [
-    {"nombre": "Alto Palermo", "bases": ["https://www.altopalermo.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
+    {"nombre": "Alto Palermo", "bases": ["https://www.altopalermo.com.ar"], "paths": ["/", "/promociones", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
     {"nombre": "Abasto Shopping", "bases": ["https://www.abasto-shopping.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
-    {"nombre": "Dot Baires Shopping", "bases": ["https://www.dotbairesshopping.com", "https://www.dotbairesshopping.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
-    {"nombre": "Alcorta Shopping", "bases": ["https://www.alcortashopping.com", "https://www.alcortashopping.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
-    {"nombre": "Patio Bullrich", "bases": ["https://www.patiobullrich.com", "https://www.patiobullrich.com.ar", "https://www.shoppingbullrich.com.ar"], "paths": ["/", "/beneficios", "/promociones", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
-    {"nombre": "Alto Rosario", "bases": ["https://www.alto-rosario.com.ar", "https://www.altorosario.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["SANTA_FE"]},
+    {"nombre": "Dot Baires Shopping", "bases": ["https://www.dotbairesshopping.com"], "paths": ["/novedades-y-promociones/", "/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
+    {"nombre": "Alcorta Shopping", "bases": ["https://www.alcortashopping.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
+    {"nombre": "Patio Bullrich", "bases": ["https://www.patiobullrich.com.ar"], "paths": ["/", "/beneficios", "/promociones", "/novedades"], "rubro": "Shopping", "zona": ["CABA"]},
+    {"nombre": "Alto Rosario", "bases": ["https://www.alto-rosario.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["SANTA_FE"]},
     {"nombre": "Córdoba Shopping", "bases": ["https://www.cordobashopping.com.ar"], "paths": ["/", "/beneficios", "/descuentos", "/novedades"], "rubro": "Shopping", "zona": ["CORDOBA"]},
 ]
 
