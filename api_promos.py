@@ -3847,7 +3847,9 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
     for i in range(len(validas)):
         for j in range(i + 1, len(validas)):
             a, b = validas[i], validas[j]
-            if a["entidad"] == b["entidad"] or a["rubro"] != b["rubro"]:
+            rubro_a = _normalizar_rubro_canonico(a.get("rubro")) or str(a.get("rubro") or "")
+            rubro_b = _normalizar_rubro_canonico(b.get("rubro")) or str(b.get("rubro") or "")
+            if a["entidad"] == b["entidad"] or rubro_a != rubro_b:
                 continue
             if (a["entidad"] in billeteras) == (b["entidad"] in billeteras):
                 continue
@@ -3863,7 +3865,7 @@ def listar_combos(dia: Optional[str] = Query(None, description="Día de la seman
             vistas.add(clave)
             combos.append({
                 "comercio": com_nombre,
-                "rubro": a["rubro"],
+                "rubro": rubro_a,
                 "entidad_1": a["entidad"],
                 "porcentaje_1": int(a["porcentaje"]),
                 "entidad_2": b["entidad"],

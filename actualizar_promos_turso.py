@@ -42,7 +42,6 @@ FEEDS_OFICIALES = [
     {"entidad": "Banco Galicia", "tipo_entidad": "Banco", "nombre": "Banco Galicia Beneficios", "url": "https://www.galicia.ar/personas/promociones"},
     {"entidad": "Ualá", "tipo_entidad": "Billetera", "nombre": "Ualá Next.js", "url": "https://www.uala.com.ar/promociones"},
     {"entidad": "Banco Santander", "tipo_entidad": "Banco", "nombre": "Banco Santander Beneficios", "url": "https://www.santander.com.ar/banco/online/personas/beneficios"},
-    {"entidad": "Cuenta DNI", "tipo_entidad": "Billetera", "nombre": "Cuenta DNI / Banco Provincia", "url": "https://www.bancoprovincia.com.ar/cuentadni/contenidos/cdniBeneficios"},
     {"entidad": "Banco Ciudad", "tipo_entidad": "Banco", "nombre": "Banco Ciudad Beneficios", "url": "https://www.bancociudad.com.ar/beneficios/"},
     {"entidad": "Banco Nación", "tipo_entidad": "Banco", "nombre": "Banco Nación Beneficios", "url": "https://semananacion.com.ar/semananacion"},
     {"entidad": "Banco Supervielle", "tipo_entidad": "Banco", "nombre": "Banco Supervielle Beneficios", "url": "https://www.supervielle.com.ar/personas/beneficios"},
@@ -824,6 +823,7 @@ def normalizar_dias(raw_dias: Any) -> str:
 
 
 _RUBRO_ALIASES_NORM = {
+    "combustible": "Combustibles",
     "salud y bienestar": "Farmacias y Perfumerías",
     "farmacia": "Farmacias y Perfumerías",
     "farmacias": "Farmacias y Perfumerías",
@@ -2860,6 +2860,10 @@ def _enriquecer_promos_patagonia_con_fichas(
             fetches += 1
             try:
                 resp = requests.get(url_f, headers=HEADERS_HTTP, timeout=timeout, allow_redirects=True)
+                if getattr(resp, "status_code", None) == 403:
+                    cache_html[url_f] = None
+                    errores += 1
+                    break
                 if resp.ok and resp.text:
                     cache_html[url_f] = resp.text
                 else:
@@ -2931,6 +2935,8 @@ def obtener_promos_patagonia_html(
     """Descarga y parsea el portal estático ahorrosybeneficios.bancopatagonia.com.ar de forma aislada."""
     try:
         resp = requests.get(url, headers=HEADERS_HTTP, timeout=timeout, allow_redirects=True)
+        if getattr(resp, "status_code", None) == 403:
+            return [], "Portal Patagonia HTML HTTP 403 (aislado; se continúa con Play Digital)"
         if not resp.ok:
             return [], f"Portal Patagonia HTML HTTP {resp.status_code}"
         promos = _parsear_patagonia_html(resp.text, base_url=url, hoy_iso=hoy_iso)
@@ -3045,22 +3051,73 @@ def recolectar_promos_bancos_ola1(
 
         if normalizar_clave(entidad) == "banco patagonia":
             promos_html: List[dict] = []
-            try:
-                promos_html, estado_html = obtener_promos_patagonia_html(
-                    url=cfg["url"],
-                    hoy_iso=hoy_iso,
-                )
+            patagonia_html_habilitada = (
+                os.getenv("ENABLE_PATAGONIA_HTML", "1").strip().lower() not in {"0", "false", "no"}
+            )
+            if not patagonia_html_habilitada:
+                estado_html = "deshabilitada por ENABLE_PATAGONIA_HTML=0"
                 logs_ola1.append(f"Banco Patagonia (HTML): {estado_html}")
                 print(f"[INFO] Ola 1 Bancos · Banco Patagonia HTML: {estado_html}")
-            except Exception as exc:
-                msg_html = f"error aislado HTML ({type(exc).__name__}: {exc})"
-                print(f"[WARN] Ola 1 Bancos · Banco Patagonia HTML: {msg_html}")
-                logs_ola1.append(f"Banco Patagonia (HTML): {msg_html}")
+            else:
+                try:
+                    promos_html, estado_html = obtener_promos_patagonia_html(
+                        url=cfg["url"],
+                        hoy_iso=hoy_iso,
+                    )
+                    logs_ola1.append(f"Banco Patagonia (HTML): {estado_html}")
+                    nivel_html = "INFO" if promos_html else "WARN"
+                    print(f"[{nivel_html}] Ola 1 Bancos · Banco Patagonia HTML: {estado_html}")
+                except Exception as exc:
+                    msg_html = f"error aislado HTML ({type(exc).__name__}: {exc})"
+                    print(f"[WARN] Ola 1 Bancos · Banco Patagonia HTML: {msg_html}")
+                    logs_ola1.append(f"Banco Patagonia (HTML): {msg_html}")
             combinadas_pat = _deduplicar_patagonia_html_vs_playdigital(extraidas_pd, promos_html)
             promos_total.extend(combinadas_pat)
         else:
             promos_total.extend(extraidas_pd)
     return promos_total, logs_ola1
+
+
+def _evaluar_alertas_ola1(
+    promos_ola1: Sequence[dict],
+    logs_ola1: Sequence[str],
+) -> List[str]:
+    """
+    Evalúa si Ola 1 requiere alerta en fuentes_protegidas/Telegram:
+    - Silencia si Ola 1 está deshabilitada o sin logs (ej. mocks vacíos).
+    - Alerta si len(promos_ola1) == 0 (caída total de Ola 1).
+    - Alerta si Banco Patagonia queda sin cobertura (Play Digital sin promos y HTML HTTP 403
+      con ENABLE_PATAGONIA_HTML=1).
+    """
+    if os.getenv("ENABLE_OLA1_BANCOS", "1").strip().lower() in {"0", "false", "no"}:
+        return []
+    if not logs_ola1:
+        return []
+    if any("deshabilitada por ENABLE_OLA1_BANCOS" in str(line) for line in logs_ola1):
+        return []
+
+    alertas: List[str] = []
+    if len(promos_ola1) == 0:
+        alertas.append("Ola 1 Bancos sin promos (0 recolectadas en todos los bancos)")
+        return alertas
+
+    patagonia_html_habilitada = (
+        os.getenv("ENABLE_PATAGONIA_HTML", "1").strip().lower() not in {"0", "false", "no"}
+    )
+    if patagonia_html_habilitada:
+        pat_tiene_promos = any(
+            normalizar_clave(str(p.get("entidad") or "")) == "banco patagonia"
+            for p in promos_ola1
+        )
+        pat_html_403 = any(
+            "Banco Patagonia (HTML):" in str(line) and "403" in str(line)
+            for line in logs_ola1
+        )
+        if not pat_tiene_promos and pat_html_403:
+            alertas.append(
+                "Banco Patagonia (Ola 1): sin cobertura (Play Digital sin promos y Portal Patagonia HTML HTTP 403)"
+            )
+    return alertas
 
 
 _MAPA_RUBROS_PERSONAL_PAY = {
@@ -6793,12 +6850,18 @@ def ejecutar_actualizacion_turso(
         if not mediodia:
             try:
                 promos_ola1, logs_ola1 = recolectar_promos_bancos_ola1(hoy_iso=hoy_iso)
+                alertas_ola1 = _evaluar_alertas_ola1(promos_ola1, logs_ola1)
+                for alerta_ola1 in alertas_ola1:
+                    fuentes_protegidas.append(alerta_ola1)
+                    print(f"[WARN] {alerta_ola1}")
                 if promos_ola1:
                     promos_ola1 = _reclasificar_otros_con_claude(promos_ola1)
                     candidatas.extend(promos_ola1)
                 logs.extend(logs_ola1)
             except Exception as exc:
-                print(f"[WARN] Ola 1 Bancos omitida por error aislado: {exc}")
+                msg_ola1_err = f"Ola 1 Bancos omitida por error aislado: {exc}"
+                fuentes_protegidas.append(msg_ola1_err)
+                print(f"[WARN] {msg_ola1_err}")
 
         # 3d. Expansión Fintech y Billeteras (automáticas + trazabilidad de fallback a promos_curadas.json)
         promos_curadas = _cargar_promos_curadas()
@@ -7542,7 +7605,8 @@ SET
     dias_semana = ?, porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
     medio_pago = ?, cuotas_sin_interes = ?, vigencia_detalle = ?, fuente = ?,
     activa = ?, ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
-    estado_auditoria = ?, ultima_verificacion = ?
+    estado_auditoria = ?, ultima_verificacion = ?,
+    fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin)
 WHERE clave_externa = ? AND COALESCE(en_revision, 0) = 0
 """
 
@@ -7552,10 +7616,10 @@ INSERT INTO promociones (
     porcentaje, tope_reintegro, frecuencia_tope, medio_pago,
     cuotas_sin_interes, vigencia_detalle, fuente, activa,
     ultima_actualizacion, programa_loyalty, url_fuente,
-    estado_auditoria, ultima_verificacion, exclusiones_criticas,
-    clave_externa
+    estado_auditoria, ultima_verificacion, fecha_fin,
+    exclusiones_criticas, clave_externa
 )
-SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 WHERE NOT EXISTS (
     SELECT 1 FROM promociones WHERE clave_externa = ?
 )
@@ -7580,11 +7644,16 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
         pct = int(saneada.get("porcentaje", item.get("porcentaje") or 0))
         tope = int(saneada.get("tope_reintegro", item.get("tope_reintegro") or 0))
         vigencia = saneada.get("vigencia_detalle", item.get("vigencia_detalle") or "Vigente")
+        rubro = normalizar_rubro(str(saneada.get("rubro") or item.get("rubro") or "Otros"))
+        fecha_fin = (
+            validar_fecha_iso_estricta(item.get("fecha_fin"))
+            or extraer_fecha_fin_desde_texto(vigencia)
+        )
         base_args = [
             item.get("entidad", "Ualá"),
             item.get("tipo_entidad", "Billetera"),
             item.get("segmento", "Cartera General"),
-            item.get("rubro", "General"),
+            rubro,
             item["comercio"],
             item.get("dias_semana", "Consultar"),
             pct,
@@ -7600,6 +7669,7 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
             item.get("url_fuente", "https://www.uala.com.ar/"),
             item.get("estado_auditoria", "Verificada"),
             item.get("ultima_verificacion", item["ultima_actualizacion"]),
+            fecha_fin,
         ]
         stmts.append((SQL_UPDATE_UALA, tuple(base_args + [clave])))
         stmts.append((

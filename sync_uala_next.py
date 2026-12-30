@@ -98,7 +98,8 @@ def fetch_uala_promos():
         else:
             vigencia_out = vigencia
 
-        rubro = cat_name.strip() or _get(p, "PromotionCategory") or "General"
+        rubro_raw = cat_name.strip() or _get(p, "PromotionCategory") or "General"
+        rubro = "Combustibles" if rubro_raw.lower() in ("combustible", "combustibles") else rubro_raw
         url_promo = _get(p, "urlDeLaPromocion") or URL
         if url_promo and not url_promo.startswith("http"):
             if url_promo.startswith("/"):
@@ -190,7 +191,8 @@ def main():
                     dias_semana = ?, porcentaje = ?, tope_reintegro = ?, frecuencia_tope = ?,
                     medio_pago = ?, vigencia_detalle = ?, fuente = ?, activa = ?,
                     ultima_actualizacion = ?, programa_loyalty = ?, url_fuente = ?,
-                    estado_auditoria = ?, ultima_verificacion = ?, exclusiones_criticas = ?
+                    estado_auditoria = ?, ultima_verificacion = ?, exclusiones_criticas = ?,
+                    fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin)
                 WHERE clave_externa = ? AND COALESCE(en_revision, 0) = 0
             """,
             "args": [
@@ -213,6 +215,7 @@ def main():
                 {"type": "text", "value": x["estado_auditoria"]},
                 {"type": "text", "value": x["ultima_verificacion"]},
                 {"type": "text", "value": x["exclusiones_criticas"]},
+                {"type": "text", "value": x.get("fecha_fin") or ""},
                 {"type": "text", "value": x["clave_externa"]},
             ],
         })
@@ -224,9 +227,9 @@ def main():
                     cuotas_sin_interes, vigencia_detalle, fuente, activa,
                     ultima_actualizacion, programa_loyalty, url_fuente,
                     estado_auditoria, ultima_verificacion, clave_externa,
-                    exclusiones_criticas
+                    exclusiones_criticas, fecha_fin
                 )
-                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 WHERE NOT EXISTS (SELECT 1 FROM promociones WHERE clave_externa = ?)
             """,
             "args": [
@@ -251,6 +254,7 @@ def main():
                 {"type": "text", "value": x["ultima_verificacion"]},
                 {"type": "text", "value": x["clave_externa"]},
                 {"type": "text", "value": x["exclusiones_criticas"]},
+                {"type": "text", "value": x.get("fecha_fin") or ""},
                 {"type": "text", "value": x["clave_externa"]},
             ],
         })
