@@ -72,6 +72,15 @@ jobs:
         run: |
           python scripts/sync_bapro_turso.py --apply
 
+      - name: Actualizar promos Cuenta DNI (JSON oficial)
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/sync_cuentadni_turso.py --apply
+
       # Nota: Banco Santander (/bff-benefits/) corre desde el cron residencial de Zorin OS
       # (`scripts/run_santander_sync.sh`) porque Akamai aplica tarpit en IPs de GitHub Actions.
 
