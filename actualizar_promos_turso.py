@@ -2289,42 +2289,42 @@ PLAYDIGITAL_BANCOS_OLA1: Tuple[Dict[str, Any], ...] = (
         "tipo_entidad": "Banco",
         "bank_uuid": "049ad22b-c0f0-4733-be35-e31256801ce8",
         "url": "https://go.bbva.com.ar/fgo/#/",
-        "limit": 60,
+        "limit": 250,
     },
     {
         "entidad": "ICBC",
         "tipo_entidad": "Banco",
         "bank_uuid": "bcfcac03-6f79-4995-bfab-7b8916b0747a",
         "url": "https://www.beneficios.icbc.com.ar/",
-        "limit": 60,
+        "limit": 250,
     },
     {
         "entidad": "Banco Patagonia",
         "tipo_entidad": "Banco",
         "bank_uuid": "467504f6-caaf-4ead-b65b-1e6695ae6202",
         "url": "https://ahorrosybeneficios.bancopatagonia.com.ar/ahorrosybeneficios/",
-        "limit": 60,
+        "limit": 250,
     },
     {
         "entidad": "Banco Hipotecario",
         "tipo_entidad": "Banco",
         "bank_uuid": "b164059a-b71a-11ea-b3de-0242ac130004",
         "url": "https://www.hipotecario.com.ar/personas/beneficios-personas/",
-        "limit": 60,
+        "limit": 250,
     },
     {
         "entidad": "Banco Credicoop",
         "tipo_entidad": "Banco",
         "bank_uuid": "b59fbc01-420f-4d88-8d53-be17029bc4ba",
         "url": "https://www.beneficios.bancocredicoop.coop/coop/beneficios/",
-        "limit": 60,
+        "limit": 250,
     },
     {
         "entidad": "Banco Comafi",
         "tipo_entidad": "Banco",
         "bank_uuid": "ce8aabb1-f663-4832-82ec-de9b5b572aa1",
         "url": "https://www.comafi.com.ar/beneficios-unico.aspx",
-        "limit": 60,
+        "limit": 250,
     },
 )
 
@@ -2375,6 +2375,8 @@ def _normalizar_segmento_entidad(entidad: str, texto: str = "") -> str:
             return f"Macro Business · {nivel}" if nivel else "Macro Business"
         if "preferencial" in txt_n or "macropreferencial" in txt_n:
             return f"Preferencial · {nivel}" if nivel else "Preferencial"
+        if "platinum" in txt_n:
+            return f"Platinum · {nivel}" if nivel else "Platinum"
         if nivel:
             return nivel
     if "galicia" in ent_n and "eminent" in txt_n:
@@ -2392,54 +2394,157 @@ def _normalizar_segmento_entidad(entidad: str, texto: str = "") -> str:
     return "Cartera General"
 
 
+_API_FETCH_METRICS: List[Dict[str, Any]] = []
+
+
+def resetear_metricas_api() -> None:
+    """Reinicia el registro en memoria de telemetría de paginación/truncamiento por corrida."""
+    _API_FETCH_METRICS.clear()
+
+
+def obtener_metricas_api() -> List[Dict[str, Any]]:
+    """Devuelve una copia de las métricas de consulta API acumuladas en la corrida actual."""
+    return [dict(m) for m in _API_FETCH_METRICS]
+
+
+def _registrar_metrica_api(
+    fuente: str,
+    entidad: str,
+    limit_usado: int,
+    recibidas: int,
+    total_reportado: Optional[int] = None,
+    paginas_leidas: int = 1,
+    total_pages: Optional[int] = None,
+    truncada: bool = False,
+    detalle: str = "",
+) -> None:
+    _API_FETCH_METRICS.append({
+        "fuente": str(fuente or "").strip(),
+        "entidad": str(entidad or "").strip(),
+        "limit_usado": int(limit_usado or 0),
+        "recibidas": int(recibidas or 0),
+        "total_reportado": int(total_reportado) if isinstance(total_reportado, int) and total_reportado >= 0 else None,
+        "paginas_leidas": int(paginas_leidas or 0),
+        "total_pages": int(total_pages) if isinstance(total_pages, int) and total_pages >= 0 else None,
+        "truncada": bool(truncada),
+        "detalle": str(detalle or "").strip(),
+    })
+
+
 def _consultar_playdigital_api(
     bank_uuid: str,
     entidad: str,
-    limit: int = 25,
-    timeout: float = 12.0,
+    limit: int = 250,
+    timeout: float = 20.0,
     max_intentos: int = 2,
+    max_pages: int = 15,
 ) -> Tuple[bool, str, str]:
     api_url = "https://rewards-handler.playdigital.com.ar/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json",
     }
-    try:
-        r = None
-        for intento in range(max(1, max_intentos)):
-            try:
-                r = requests.get(
-                    api_url,
-                    params={
-                        "slots": "web-banco-hub-promos_corriendo",
-                        "source": "web_bank",
-                        "banks": bank_uuid,
-                        "origin": "web_bank",
-                        "slot_info": "false",
-                        "limit": limit,
-                        "fcalcstatus": "running",
-                    },
-                    headers=headers,
-                    timeout=timeout,
-                )
-            except requests.RequestException:
-                if intento + 1 >= max_intentos:
-                    raise
-                time.sleep(1.0)
-                continue
-            if r.ok or r.status_code == 403 or intento + 1 >= max_intentos:
-                break
-            if r.status_code in (429, 500, 502, 503, 504):
-                time.sleep(1.0 * (intento + 1))
-                continue
-            break
+    page_size = max(1, min(int(limit or 250), 1000))
+    limite_paginas = max(1, int(max_pages or 1))
+    cards_unicas: List[dict] = []
+    claves_vistas: set = set()
+    total_results_meta: Optional[int] = None
+    total_pages_meta: Optional[int] = None
+    paginas_leidas = 0
+    truncada = False
 
-        if r is None or not r.ok:
-            code = r.status_code if r is not None else "sin_respuesta"
-            return False, f"API PlayDigital {entidad} HTTP {code}", ""
-        cards = r.json().get("data", {}).get("cards", [])
+    try:
+        for page in range(1, limite_paginas + 1):
+            r = None
+            for intento in range(max(1, max_intentos)):
+                try:
+                    r = requests.get(
+                        api_url,
+                        params={
+                            "slots": "web-banco-hub-promos_corriendo",
+                            "source": "web_bank",
+                            "banks": bank_uuid,
+                            "origin": "web_bank",
+                            "slot_info": "false",
+                            "limit": page_size,
+                            "page": page,
+                            "fcalcstatus": "running",
+                        },
+                        headers=headers,
+                        timeout=timeout,
+                    )
+                except requests.RequestException:
+                    if intento + 1 >= max_intentos:
+                        if page == 1:
+                            raise
+                        r = None
+                        break
+                    time.sleep(1.0)
+                    continue
+                if r.ok or r.status_code == 403 or intento + 1 >= max_intentos:
+                    break
+                if r.status_code in (429, 500, 502, 503, 504):
+                    time.sleep(1.0 * (intento + 1))
+                    continue
+                break
+
+            if r is None or not r.ok:
+                if page == 1:
+                    code = r.status_code if r is not None else "sin_respuesta"
+                    return False, f"API PlayDigital {entidad} HTTP {code}", ""
+                truncada = True
+                break
+
+            payload = r.json() or {}
+            paginas_leidas = page
+            meta_pag = ((payload.get("metadata") or {}).get("pagination") or {})
+            if isinstance(meta_pag.get("total_results"), int) and meta_pag["total_results"] > 0:
+                total_results_meta = meta_pag["total_results"]
+            if isinstance(meta_pag.get("total_pages"), int) and meta_pag["total_pages"] > 0:
+                total_pages_meta = meta_pag["total_pages"]
+
+            cards = (payload.get("data") or {}).get("cards") or []
+            if not cards:
+                break
+
+            nuevos_en_pagina = 0
+            for idx_c, c in enumerate(cards):
+                slug_c = str(c.get("slug") or "").strip()
+                cid_c = str(c.get("id") or "").strip()
+                if slug_c:
+                    clave_c = f"slug:{slug_c}"
+                elif cid_c:
+                    clave_c = f"id:{cid_c}"
+                else:
+                    rows_sig = "|".join(
+                        str(item.get("text") or "").strip()
+                        for item in (c.get("content") or {}).get("row", [])
+                    )
+                    clave_c = f"row:{rows_sig or f'{page}:{idx_c}'}"
+                if clave_c in claves_vistas:
+                    continue
+                claves_vistas.add(clave_c)
+                cards_unicas.append(c)
+                nuevos_en_pagina += 1
+
+            # Condiciones de corte limpias y guarda anti-loop
+            if total_pages_meta is not None:
+                if page >= total_pages_meta:
+                    break
+                if nuevos_en_pagina == 0:
+                    break
+            else:
+                if len(cards) < page_size or nuevos_en_pagina == 0:
+                    break
+
+            if page >= limite_paginas:
+                truncada = True
+
+        if total_pages_meta is not None and paginas_leidas < total_pages_meta:
+            truncada = True
+
         lineas = []
-        for c in cards:
+        for c in cards_unicas:
             rows = [str(item.get("text")).strip() for item in c.get("content", {}).get("row", []) if item.get("text")]
             if len(rows) >= 2:
                 comercio, beneficio = rows[0], rows[1]
@@ -2484,7 +2589,19 @@ def _consultar_playdigital_api(
                     f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{slug_txt} | Banco {entidad}"
                 )
         texto = "\n".join(lineas)
-        return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos", texto
+        _registrar_metrica_api(
+            fuente="API PlayDigital",
+            entidad=entidad,
+            limit_usado=page_size,
+            recibidas=len(cards_unicas),
+            total_reportado=total_results_meta,
+            paginas_leidas=paginas_leidas,
+            total_pages=total_pages_meta,
+            truncada=truncada,
+            detalle=f"pags={paginas_leidas}/{total_pages_meta or paginas_leidas}",
+        )
+        pags_info = f" ({paginas_leidas} pág.)" if paginas_leidas > 1 else ""
+        return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos{pags_info}", texto
     except Exception as exc:
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
 
@@ -3708,74 +3825,115 @@ def _sanear_campo_pipe_modo(valor: Any) -> str:
     return " ".join(str(valor or "").replace("|", " - ").split()).strip()
 
 
-def _consultar_modo_api(limit_total: int = 150) -> Tuple[bool, str, str]:
+def _consultar_modo_api(
+    limit_total: int = 500,
+    page_limit: int = 100,
+    max_pages: int = 3,
+) -> Tuple[bool, str, str]:
     api_url = "https://www.modo.com.ar/promos/api/rewards/v2/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json",
     }
     try:
-        r = requests.get(
-            api_url,
-            params={
-                "ids": "web-modo-hub-carrousel_principal,web-modo-hub-destacadas,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-promos-financiacion,web-modo-hub-mas-promos",
-                "limit": 25,
-                "page": 1,
-                "source": "web_modo",
-                "origin": "WEB_MODO",
-                "slot_info": "true",
-            },
-            headers=headers,
-            timeout=20,
-        )
-        if not r.ok:
-            return False, f"API MODO HTTP {r.status_code}", ""
-        lineas, vistos = [], set()
-        for slot in r.json().get("slots", []):
-            for item in slot.get("cards", []):
-                cid = str(item.get("card_id") or "").strip()
-                if cid and cid in vistos:
-                    continue
-                if cid:
-                    vistos.add(cid)
-                card = item.get("card") or {}
-                ben = item.get("benefit") or {}
-                pub = ben.get("publication") or {}
-                cond = ben.get("conditions") or {}
-                sched = cond.get("schedule") or {}
+        lineas: List[str] = []
+        vistos: set = set()
+        paginas_leidas = 0
+        limite_pags = max(1, int(max_pages or 1))
+        lim_pag = max(1, min(int(page_limit or 100), 100))
 
-                comercio = _sanear_campo_pipe_modo(card.get("validity_place") or ben.get("name") or "")
-                beneficio = _sanear_campo_pipe_modo(card.get("benefit") or "")
-                if not comercio or not beneficio:
-                    continue
+        for page in range(1, limite_pags + 1):
+            r = requests.get(
+                api_url,
+                params={
+                    "ids": "web-modo-hub-carrousel_principal,web-modo-hub-destacadas,web-modo-hub-supermercados,web-modo-hub-exclusivas-online,web-modo-hub-promos-financiacion,web-modo-hub-mas-promos",
+                    "limit": lim_pag,
+                    "page": page,
+                    "source": "web_modo",
+                    "origin": "WEB_MODO",
+                    "slot_info": "true",
+                },
+                headers=headers,
+                timeout=20,
+            )
+            if not r.ok:
+                if page == 1:
+                    return False, f"API MODO HTTP {r.status_code}", ""
+                break
 
-                partes_meta: List[str] = []
-                if cid:
-                    partes_meta.append(f"card_id:{_sanear_campo_pipe_modo(cid)}")
-                slug = _sanear_campo_pipe_modo(pub.get("slug") or "")
-                if slug:
-                    partes_meta.append(f"slug:{slug}")
-                short_desc = _sanear_campo_pipe_modo(pub.get("short_description") or "")
-                if short_desc:
-                    partes_meta.append(f"desc:{short_desc}")
-                ben_name = _sanear_campo_pipe_modo(ben.get("name") or "")
-                if ben_name:
-                    partes_meta.append(f"name:{ben_name}")
-                dias_es = _decodificar_dias_modo_en(sched.get("days_of_week"))
-                if dias_es:
-                    partes_meta.append(f"dias:{dias_es}")
-                stop_raw = str(sched.get("stop_date") or "").strip()
-                fecha_fin = validar_fecha_iso_estricta(stop_raw[:10]) if len(stop_raw) >= 10 else ""
-                if fecha_fin:
-                    partes_meta.append(f"hasta {fecha_fin}")
+            paginas_leidas = page
+            slots = (r.json() or {}).get("slots") or []
+            if not slots:
+                break
 
-                sufijo_meta = f" | {' | '.join(partes_meta)}" if partes_meta else ""
-                lineas.append(f"- {comercio}: {beneficio}{sufijo_meta}")
+            nuevos_en_pagina = 0
+            hay_mas_en_algun_slot = False
+            for slot in slots:
+                slot_cards = slot.get("cards") or []
+                pag_slot = slot.get("pagination") or {}
+                if isinstance(pag_slot.get("total_pages"), int) and pag_slot["total_pages"] > page:
+                    hay_mas_en_algun_slot = True
+                elif not pag_slot and len(slot_cards) >= lim_pag:
+                    hay_mas_en_algun_slot = True
+
+                for item in slot_cards:
+                    cid = str(item.get("card_id") or "").strip()
+                    if cid and cid in vistos:
+                        continue
+                    if cid:
+                        vistos.add(cid)
+                    card = item.get("card") or {}
+                    ben = item.get("benefit") or {}
+                    pub = ben.get("publication") or {}
+                    cond = ben.get("conditions") or {}
+                    sched = cond.get("schedule") or {}
+
+                    comercio = _sanear_campo_pipe_modo(card.get("validity_place") or ben.get("name") or "")
+                    beneficio = _sanear_campo_pipe_modo(card.get("benefit") or "")
+                    if not comercio or not beneficio:
+                        continue
+
+                    partes_meta: List[str] = []
+                    if cid:
+                        partes_meta.append(f"card_id:{_sanear_campo_pipe_modo(cid)}")
+                    slug = _sanear_campo_pipe_modo(pub.get("slug") or "")
+                    if slug:
+                        partes_meta.append(f"slug:{slug}")
+                    short_desc = _sanear_campo_pipe_modo(pub.get("short_description") or "")
+                    if short_desc:
+                        partes_meta.append(f"desc:{short_desc}")
+                    ben_name = _sanear_campo_pipe_modo(ben.get("name") or "")
+                    if ben_name:
+                        partes_meta.append(f"name:{ben_name}")
+                    dias_es = _decodificar_dias_modo_en(sched.get("days_of_week"))
+                    if dias_es:
+                        partes_meta.append(f"dias:{dias_es}")
+                    stop_raw = str(sched.get("stop_date") or "").strip()
+                    fecha_fin = validar_fecha_iso_estricta(stop_raw[:10]) if len(stop_raw) >= 10 else ""
+                    if fecha_fin:
+                        partes_meta.append(f"hasta {fecha_fin}")
+
+                    sufijo_meta = f" | {' | '.join(partes_meta)}" if partes_meta else ""
+                    lineas.append(f"- {comercio}: {beneficio}{sufijo_meta}")
+                    nuevos_en_pagina += 1
+                    if len(lineas) >= limit_total:
+                        break
                 if len(lineas) >= limit_total:
                     break
-            if len(lineas) >= limit_total:
+
+            if len(lineas) >= limit_total or nuevos_en_pagina == 0 or not hay_mas_en_algun_slot:
                 break
+
         texto = "\n".join(lineas)
+        _registrar_metrica_api(
+            fuente="API MODO",
+            entidad="MODO",
+            limit_usado=limit_total,
+            recibidas=len(lineas),
+            paginas_leidas=paginas_leidas,
+            truncada=False,
+            detalle=f"pags={paginas_leidas}",
+        )
         return bool(texto), f"API MODO · {len(lineas)} promos", texto
     except Exception as exc:
         return False, f"API MODO error ({type(exc).__name__})", ""
@@ -3831,7 +3989,7 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
     try:
         r = requests.get(
             api_url,
-            params={"bank": "bna-semananacion", "checkValidity": "true", "limit": 100},
+            params={"bank": "bna-semananacion", "checkValidity": "true", "limit": max(100, int(limit_total or 100))},
             headers=headers,
             timeout=20,
         )
@@ -3881,7 +4039,16 @@ def _consultar_bna_api(limit_total: int = 25) -> Tuple[bool, str, str]:
             lineas.append(f"- {nombre} [{cats}]: {ben_txt}{tope_txt} | {dias} | hasta {hasta}{zona_txt} | Banco Nación")
             if len(lineas) >= limit_total:
                 break
-        texto = "\n".join(lineas)[:15000]
+        texto = "\n".join(lineas)
+        _registrar_metrica_api(
+            fuente="API BNA",
+            entidad="Banco Nación",
+            limit_usado=limit_total,
+            recibidas=len(lineas),
+            total_reportado=len(items),
+            paginas_leidas=1,
+            truncada=len(lineas) >= limit_total and len(items) > len(lineas),
+        )
         return bool(texto), f"API BNA · {len(lineas)} promos", texto
     except Exception as exc:
         return False, f"API BNA error ({type(exc).__name__})", ""
@@ -3962,6 +4129,15 @@ def _consultar_galicia_api(
             lineas_finales.append(ln)
             total_chars += extra_len
         texto = "\n".join(lineas_finales)
+        _registrar_metrica_api(
+            fuente="API Galicia",
+            entidad="Banco Galicia",
+            limit_usado=max_pages * page_size,
+            recibidas=len(lineas_finales),
+            total_reportado=len(lineas),
+            paginas_leidas=page,
+            truncada=(len(lineas_finales) < len(lineas)) or (page >= max_pages and len(items) >= page_size),
+        )
         return bool(texto), f"API Galicia · {len(lineas_finales)} promos", texto
     except Exception as exc:
         return False, f"API Galicia error ({type(exc).__name__})", ""
@@ -4701,13 +4877,13 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "galicia.ar" in url:
             return _consultar_galicia_api(url)
         if "macro.com.ar" in url:
-            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=100)
+            return _consultar_playdigital_api("6a089c91-a7d3-4199-a578-2132a3733f69", "Macro", limit=1000, max_pages=15)
         if "santander.com.ar" in url:
-            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Banco Santander", limit=100)
+            return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Banco Santander", limit=500, max_pages=10)
         if "modo.com.ar" in url:
-            return _consultar_modo_api(limit_total=150)
+            return _consultar_modo_api(limit_total=500, page_limit=100, max_pages=3)
         if "semananacion.com.ar" in url:
-            return _consultar_bna_api(limit_total=100)
+            return _consultar_bna_api(limit_total=250)
         if "bancociudad.com.ar" in url:
             return _consultar_ciudad_api(limit_total=80)
         if "supervielle.com.ar" in url:
@@ -7117,6 +7293,7 @@ def ejecutar_actualizacion_turso(
     total_vigentes_conocido: Optional[int] = None
     fuentes_protegidas: List[str] = []
     estado_cache = "No ejecutado"
+    resetear_metricas_api()
 
     try:
         # 1. Asegurar tablas de auditoría/log en Turso
@@ -7975,6 +8152,42 @@ def ejecutar_actualizacion_turso(
             )
         except Exception as exc:
             print(f"[WARN] No se pudo completar el monitor de salud por fuente: {exc}")
+
+        # 6d. Controles diarios de robustez (truncamientos API, saltos Nivel N, cobertura paquetes, fuga MODO)
+        diag_cobertura_niveles: Dict[str, Any] = {}
+        try:
+            from cobertura_niveles import (
+                cargar_config_cobertura,
+                cargar_snapshot_cobertura,
+                formatear_alertas_cobertura,
+                guardar_snapshot_cobertura,
+                verificar_cobertura_y_niveles,
+            )
+
+            activas_post = turso_query(
+                pipeline_url,
+                turso_token,
+                "SELECT id, entidad, segmento, comercio, dias_semana, porcentaje, vigencia_detalle, "
+                "fuente, estado_auditoria, COALESCE(en_revision, 0) AS en_revision, "
+                "COALESCE(activa, 0) AS activa, COALESCE(clave_externa, '') AS clave_externa "
+                "FROM promociones WHERE COALESCE(activa, 0) = 1",
+            )
+            diag_cobertura_niveles = verificar_cobertura_y_niveles(
+                promos_activas=activas_post,
+                config=cargar_config_cobertura(),
+                api_metrics=obtener_metricas_api(),
+                snapshot_anterior=cargar_snapshot_cobertura(),
+                evaluar_cobertura_global=not mediodia,
+            )
+            alertas_cob = formatear_alertas_cobertura(diag_cobertura_niveles)
+            if alertas_cob:
+                alertas_salud.extend(alertas_cob)
+                for al_c in alertas_cob:
+                    print(f"[ALERTA][COBERTURA] {al_c}")
+            if not mediodia:
+                guardar_snapshot_cobertura(activas_post, fecha_iso=hoy_iso)
+        except Exception as exc:
+            print(f"[WARN] No se pudo completar el check de cobertura y niveles: {exc}")
 
         # 7. Limpiar caché en memoria de Render al instante
         cache_ok = False

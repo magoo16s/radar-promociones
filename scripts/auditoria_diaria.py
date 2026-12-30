@@ -49,6 +49,12 @@ from actualizar_promos_turso import (  # noqa: E402
     validar_fecha_iso_estricta,
     validar_porcentaje_vs_vigencia_detalle,
 )
+from cobertura_niveles import (  # noqa: E402
+    cargar_config_cobertura,
+    cargar_snapshot_cobertura,
+    formatear_alertas_cobertura,
+    verificar_cobertura_y_niveles,
+)
 
 DEFAULT_RENDER_BASE_URL = "https://radar-promociones.onrender.com"
 MP_MIN_PROMOS_ESPERADAS_DEFAULT = 15
@@ -522,6 +528,9 @@ def ejecutar_auditoria(
     mp_min_promos: int = MP_MIN_PROMOS_ESPERADAS_DEFAULT,
     mp_comercios_esperados: Sequence[str] = MP_COMERCIOS_ESPERADOS_DEFAULT,
     busquedas_fallidas_7d: Sequence[dict] = (),
+    cobertura_config: Optional[Dict[str, Any]] = None,
+    api_metrics: Sequence[dict] = (),
+    snapshot_anterior: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Ejecuta todas las validaciones de auditoría diaria en memoria y devuelve el diagnóstico."""
     paridad = verificar_paridad_turso_render(promos_turso_activas, promos_render)
@@ -534,6 +543,13 @@ def ejecutar_auditoria(
     )
     topes_sospechosos = detectar_topes_sospechosos(promos_turso_activas)
     discrepancias_pct = detectar_discrepancias_porcentaje(promos_turso_activas)
+    cobertura_niveles = verificar_cobertura_y_niveles(
+        promos_activas=promos_turso_activas,
+        config=cobertura_config,
+        api_metrics=api_metrics,
+        snapshot_anterior=snapshot_anterior,
+        evaluar_cobertura_global=bool(cobertura_config),
+    )
 
     alertas: List[str] = []
     if not paridad["ok"]:
@@ -553,6 +569,8 @@ def ejecutar_auditoria(
         alertas.append(f"topes_sospechosos={len(topes_sospechosos)}")
     if discrepancias_pct:
         alertas.append(f"discrepancias_pct={len(discrepancias_pct)}")
+    if not cobertura_niveles["ok"]:
+        alertas.extend(cobertura_niveles["alertas"])
 
     return {
         "fecha": validar_fecha_iso_estricta(hoy_iso) or hoy_iso,
@@ -564,6 +582,7 @@ def ejecutar_auditoria(
         "mercado_pago": mercado_pago,
         "topes_sospechosos": topes_sospechosos,
         "discrepancias_pct": discrepancias_pct,
+        "cobertura_niveles": cobertura_niveles,
         "busquedas_fallidas_7d": list(busquedas_fallidas_7d),
     }
 
@@ -674,6 +693,15 @@ def formatear_reporte_telegram(
         )
         lineas.append(f"{ico_pct} Discrepancias % vs vigencia: {len(pcts)} → {muestra}")
 
+    # 5b. Cobertura de paquetes, saltos de nivel, truncamientos y fuga MODO
+    cob_diag = resultado.get("cobertura_niveles")
+    if isinstance(cob_diag, dict):
+        alertas_cob = formatear_alertas_cobertura(cob_diag, max_items=max_muestra)
+        if alertas_cob:
+            lineas.append(f"⚠️ Cobertura, niveles y MODO ({len(alertas_cob)} hallazgo(s)):")
+            for al_c in alertas_cob:
+                lineas.append(f"  • {al_c}")
+
     # 6. Conteo compacto por tipo y entidad
     tipos_resumen = " · ".join(
         f"{tipo}: {cnt} ({conteo['entidades_unicas_por_tipo'].get(tipo, 0)} ent.)"
@@ -743,6 +771,16 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Máximo de ejemplos por categoría de alerta en el reporte Telegram (default: 5).",
     )
     parser.add_argument(
+        "--cobertura-config",
+        default="",
+        help="Ruta opcional a JSON de cobertura (default: config/cobertura_entidades.json en bases reales).",
+    )
+    parser.add_argument(
+        "--sin-cobertura",
+        action="store_true",
+        help="Desactiva el chequeo de matriz de paquetes/anclas críticas contra config/cobertura_entidades.json.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Imprime el resultado completo en formato JSON en lugar del reporte Telegram.",
@@ -785,6 +823,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         hoy_iso=hoy_iso,
     )
 
+    cobertura_config: Optional[Dict[str, Any]] = None
+    snapshot_anterior: Optional[Dict[str, Any]] = None
+    if not args.sin_cobertura and (args.cobertura_config.strip() or len(promos_turso) >= 50):
+        cfg_path = Path(args.cobertura_config).expanduser() if args.cobertura_config.strip() else None
+        cobertura_config = cargar_config_cobertura(cfg_path)
+        snapshot_anterior = cargar_snapshot_cobertura()
+
     resultado = ejecutar_auditoria(
         promos_turso_activas=promos_turso,
         promos_render=promos_render,
@@ -792,6 +837,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         mp_min_promos=args.mp_min_promos,
         mp_comercios_esperados=comercios_mp,
         busquedas_fallidas_7d=busquedas_fallidas_7d,
+        cobertura_config=cobertura_config,
+        snapshot_anterior=snapshot_anterior,
     )
 
     if args.json:

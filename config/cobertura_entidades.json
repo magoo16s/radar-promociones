@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "descripcion": "Matriz declarativa de cobertura esperada por entidad, segmentos/paquetes, anclas críticas y límites de API para controles diarios.",
+  "caida_fuerte_pct": 35,
+  "min_prev_para_caida": 5,
+  "segmentos_esperados": {
+    "Banco Macro": [
+      "Cartera General",
+      "Platinum",
+      "Preferencial",
+      "Macro Business",
+      "Selecta · Nivel 1",
+      "Selecta · Nivel 2",
+      "Selecta · Nivel 3",
+      "Selecta · Nivel 4"
+    ],
+    "Banco Galicia": [
+      "Cartera General",
+      "Éminent"
+    ],
+    "Banco Santander": [
+      "Cartera General"
+    ],
+    "BBVA": [
+      "Cartera General"
+    ],
+    "Banco Nación": [
+      "Cartera General",
+      "Jubilados y Pensionados",
+      "Black"
+    ],
+    "Banco Ciudad": [
+      "Cartera General",
+      "Plan Sueldo / Jubilados"
+    ],
+    "Banco Patagonia": [
+      "Cartera General",
+      "Clásica Plus",
+      "Patagonia Singular",
+      "Plan Sueldo / Jubilados"
+    ],
+    "Banco Supervielle": [
+      "Cartera General",
+      "Identité",
+      "Jubilados y Pensionados"
+    ],
+    "ICBC": [
+      "Cartera General",
+      "Exclusive Banking"
+    ],
+    "Banco Hipotecario": [
+      "Cartera General",
+      "Búho One"
+    ],
+    "Banco Credicoop": [
+      "Cartera General"
+    ],
+    "Banco Comafi": [
+      "Cartera General",
+      "Comafi Único"
+    ],
+    "Banco Provincia": [
+      "Cartera General"
+    ],
+    "Brubank": [
+      "Cartera General"
+    ],
+    "Cuenta DNI": [
+      "Billetera Virtual",
+      "Jubilados y Pensionados"
+    ],
+    "Mercado Pago": [
+      "Billetera Virtual"
+    ],
+    "Personal Pay": [
+      "Cartera General",
+      "Nivel 1",
+      "Nivel 2",
+      "Nivel 3",
+      "Nivel 4"
+    ],
+    "Naranja X": [
+      "Cartera General"
+    ],
+    "Ualá": [
+      "Cartera General"
+    ],
+    "MODO": [
+      "Billetera Virtual"
+    ]
+  },
+  "anclas_criticas": [
+    {
+      "nombre": "Banco Macro · YPF · Miércoles",
+      "entidad": "Banco Macro",
+      "comercio": "YPF",
+      "dia": "Miércoles",
+      "min_promos": 4,
+      "niveles_esperados": [1, 2, 3, 4]
+    }
+  ],
+  "api_limits": {
+    "PlayDigital:Banco Macro": {"limit": 1000, "max_pages": 15},
+    "PlayDigital:Banco Santander": {"limit": 500, "max_pages": 10},
+    "PlayDigital:BBVA": {"limit": 250, "max_pages": 15},
+    "PlayDigital:ICBC": {"limit": 250, "max_pages": 15},
+    "PlayDigital:Banco Patagonia": {"limit": 250, "max_pages": 15},
+    "PlayDigital:Banco Hipotecario": {"limit": 250, "max_pages": 15},
+    "PlayDigital:Banco Credicoop": {"limit": 250, "max_pages": 15},
+    "PlayDigital:Banco Comafi": {"limit": 250, "max_pages": 15},
+    "API MODO:MODO": {"limit": 500, "max_pages": 3},
+    "API BNA:Banco Nación": {"limit": 250, "max_pages": 1},
+    "API Galicia:Banco Galicia": {"limit": 375, "max_pages": 15},
+    "API Ciudad:Banco Ciudad": {"limit": 80, "max_pages": 1}
+  },
+  "bancos_adheridos_modo": [
+    "macro",
+    "macroselecta",
+    "macrobusiness",
+    "macropreferencial",
+    "galicia",
+    "santander",
+    "bbva",
+    "bna",
+    "tdbna",
+    "semananacion",
+    "banco nacion",
+    "banco ciudad",
+    "buepp",
+    "icbc",
+    "yoy",
+    "comafi",
+    "supervielle",
+    "identite",
+    "credicoop",
+    "cabal",
+    "hipotecario",
+    "banco patagonia",
+    "bancopatagonia"
+  ]
+}
