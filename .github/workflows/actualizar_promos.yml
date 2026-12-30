@@ -54,6 +54,24 @@ jobs:
         run: |
           python scripts/capture_naranjax_aspects_cdp.py --sync --apply
 
+      - name: Actualizar promos Brubank (SSR + Help Center)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/sync_brubank_turso.py --apply
+
+      - name: Actualizar promos Banco Provincia (Tarjetas SSR)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/sync_bapro_turso.py --apply
+
       - name: Actualizar promos Payway y shoppings (watchlist)
         continue-on-error: true
         env:
