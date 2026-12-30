@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from fastapi.testclient import TestClient
 import pytest
 
 import api_promos
@@ -236,3 +237,232 @@ class TestConsultarPromosParaAsistente:
         for it in items:
             assert it["ahorro_simulado"] == 0.0
             assert it["neto_simulado"] == 0.0
+
+
+class TestStopwordsYTelemetriaAsistente:
+    @staticmethod
+    def _catalogo_pruebas():
+        return [
+            {
+                "id": 101,
+                "entidad": "Banco Macro",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Supermercados",
+                "comercio": "Menor Coste (Pinamar)",
+                "dias_semana": "Todos los días",
+                "porcentaje": 20.0,
+                "tope_reintegro": 15000.0,
+                "frecuencia_tope": "Por mes",
+                "medio_pago": "MODO",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "20% off en Pinamar · Hasta 2027-02-28",
+                "fecha_fin": "2027-02-28",
+                "zona_geografica": "Pinamar",
+                "estado_auditoria": "Verificada",
+                "en_revision": 0,
+            },
+            {
+                "id": 102,
+                "entidad": "Banco Galicia",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Gastronomía",
+                "comercio": "Costa Esmeralda Club House",
+                "dias_semana": "Todos los días",
+                "porcentaje": 25.0,
+                "tope_reintegro": 20000.0,
+                "frecuencia_tope": "Por mes",
+                "medio_pago": "Tarjeta de Crédito",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "25% off en Costa Atlántica · Hasta 2027-02-28",
+                "fecha_fin": "2027-02-28",
+                "zona_geografica": "Costa Atlántica",
+                "estado_auditoria": "Verificada",
+                "en_revision": 0,
+            },
+            {
+                "id": 103,
+                "entidad": "Banco Santander",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Supermercados",
+                "comercio": "Coto",
+                "dias_semana": "Todos los días",
+                "porcentaje": 25.0,
+                "tope_reintegro": 20000.0,
+                "frecuencia_tope": "Por semana",
+                "medio_pago": "Tarjeta de Débito",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "25% off en Coto · Hasta 2027-02-28",
+                "fecha_fin": "2027-02-28",
+                "zona_geografica": "Todo el país",
+                "estado_auditoria": "Verificada",
+                "en_revision": 0,
+            },
+            {
+                "id": 104,
+                "entidad": "Banco Nación",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Farmacias y Perfumerías",
+                "comercio": "Farmacias Especial",
+                "dias_semana": "Todos los días",
+                "porcentaje": 30.0,
+                "tope_reintegro": 10000.0,
+                "frecuencia_tope": "Por mes",
+                "medio_pago": "MODO",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "30% off · Hasta 2027-02-28",
+                "fecha_fin": "2027-02-28",
+                "zona_geografica": "Todo el país",
+                "estado_auditoria": "Verificada",
+                "en_revision": 0,
+            },
+            {
+                "id": 105,
+                "entidad": "Banco Ciudad",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Electro y Tecnología",
+                "comercio": "Compra Gamer",
+                "dias_semana": "Todos los días",
+                "porcentaje": 20.0,
+                "tope_reintegro": 15000.0,
+                "frecuencia_tope": "Por mes",
+                "medio_pago": "Tarjeta de Crédito",
+                "cuotas_sin_interes": 6,
+                "vigencia_detalle": "20% off · Hasta 2027-02-28",
+                "fecha_fin": "2027-02-28",
+                "zona_geografica": "CABA y GBA",
+                "estado_auditoria": "Verificada",
+                "en_revision": 0,
+            },
+            {
+                "id": 106,
+                "entidad": "Banco Galicia",
+                "tipo_entidad": "Banco",
+                "segmento": "Cartera General",
+                "rubro": "Farmacias y Perfumerías",
+                "comercio": "Farma Plus Online",
+                "dias_semana": "Todos los días",
+                "porcentaje": 25.0,
+                "tope_reintegro": 12000.0,
+                "frecuencia_tope": "Por mes",
+                "medio_pago": "MODO",
+                "cuotas_sin_interes": 0,
+                "vigencia_detalle": "25% off en farmacias · Hasta 2027-02-28",
+                "fecha_fin": "2027-02-28",
+                "zona_geografica": "Todo el país",
+                "estado_auditoria": "Verificada",
+                "en_revision": 0,
+            },
+        ]
+
+    def test_costa_atlantica_con_vigentes_resuelve_nivel1_y_no_loguea_fallida(self, monkeypatch):
+        _fijar_datetime(monkeypatch, datetime(2026, 12, 30, 12, 0, 0))
+        catalogo = self._catalogo_pruebas()
+        monkeypatch.setattr(api_promos, "get_promos_vigentes", lambda: catalogo)
+        monkeypatch.setattr(api_promos, "_cargar_promos_payway_fallback", lambda monto_efectivo=None: [])
+        monkeypatch.setattr(api_promos, "_registrar_metrica_asistente", lambda **kwargs: None)
+        monkeypatch.setattr(
+            api_promos,
+            "llamar_proveedor_ia_con_timeout",
+            lambda *a, **kw: ("En Costa Atlántica tenés promos en Pinamar y Costa Esmeralda.", "mock"),
+        )
+        llamadas_fallidas = []
+        monkeypatch.setattr(
+            api_promos,
+            "_registrar_busqueda_fallida_no_bloqueante",
+            lambda **kwargs: llamadas_fallidas.append(kwargs),
+        )
+        api_promos._asistente_cache.clear()
+
+        pregunta = "¿Qué promociones hay vigentes en Costa Atlántica?"
+        items, filtros = api_promos.consultar_promos_para_asistente(pregunta=pregunta)
+
+        assert filtros["tokens_comercio_q"] == []
+        assert filtros["zona"] == "Costa Atlántica"
+        assert filtros["nivel_match"] == 1
+        assert filtros["matches_exactos"] == 2
+        assert {it["id"] for it in items} == {101, 102}
+
+        client = TestClient(api_promos.app)
+        resp = client.post("/asistente", json={"pregunta": pregunta})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["nivel_match"] == 1
+        assert len(body["promos"]) == 2
+        assert llamadas_fallidas == []
+
+    def test_consulta_larga_coto_filtra_stopwords_y_evita_falsos_positivos_fuzzy(self, monkeypatch):
+        _fijar_datetime(monkeypatch, datetime(2026, 12, 30, 12, 0, 0))
+        catalogo = self._catalogo_pruebas()
+        monkeypatch.setattr(api_promos, "get_promos_vigentes", lambda: catalogo)
+        monkeypatch.setattr(api_promos, "_cargar_promos_payway_fallback", lambda monto_efectivo=None: [])
+
+        pregunta = "me podrías decir una compra de 75.000 pesos en el coto comprando lo esencial?"
+        items, filtros = api_promos.consultar_promos_para_asistente(pregunta=pregunta)
+
+        assert filtros["tokens_comercio_q"] == ["coto"]
+        assert filtros["monto"] == 75000.0
+        assert filtros["nivel_match"] == 1
+        assert filtros["matches_exactos"] == 1
+        comercios = {it["comercio"] for it in items}
+        assert "Coto" in comercios
+        assert "Farmacias Especial" not in comercios
+        assert "Compra Gamer" not in comercios
+
+    def test_cache_hit_en_asistente_no_duplica_busqueda_fallida(self, monkeypatch):
+        _fijar_datetime(monkeypatch, datetime(2026, 12, 30, 12, 0, 0))
+        catalogo = self._catalogo_pruebas()
+        monkeypatch.setattr(api_promos, "get_promos_vigentes", lambda: catalogo)
+        monkeypatch.setattr(api_promos, "_cargar_promos_payway_fallback", lambda monto_efectivo=None: [])
+        monkeypatch.setattr(api_promos, "_registrar_metrica_asistente", lambda **kwargs: None)
+        monkeypatch.setattr(
+            api_promos,
+            "llamar_proveedor_ia_con_timeout",
+            lambda *a, **kw: ("No encontramos esa tienda, pero te muestro alternativas.", "mock"),
+        )
+        llamadas_fallidas = []
+        monkeypatch.setattr(
+            api_promos,
+            "_registrar_busqueda_fallida_no_bloqueante",
+            lambda **kwargs: llamadas_fallidas.append(kwargs),
+        )
+        api_promos._asistente_cache.clear()
+
+        client = TestClient(api_promos.app)
+        payload = {"pregunta": "Tienda Fantasma XYZ"}
+
+        r1 = client.post("/asistente", json=payload)
+        assert r1.status_code == 200
+        assert r1.json()["cached"] is False
+        assert r1.json()["nivel_match"] == 3
+        assert len(llamadas_fallidas) == 1
+
+        r2 = client.post("/asistente", json=payload)
+        assert r2.status_code == 200
+        assert r2.json()["cached"] is True
+        assert r2.json()["nivel_match"] == 3
+        assert len(llamadas_fallidas) == 1
+
+    @pytest.mark.parametrize(
+        "pregunta,bancos",
+        [
+            ("promos en farmacia", ["Banco Galicia"]),
+            ("promos en farmasia", ["Galica"]),
+        ],
+    )
+    def test_regresion_farmacia_y_farmasia_galica_resuelven_nivel1(self, monkeypatch, pregunta, bancos):
+        _fijar_datetime(monkeypatch, datetime(2026, 12, 30, 12, 0, 0))
+        catalogo = self._catalogo_pruebas()
+        monkeypatch.setattr(api_promos, "get_promos_vigentes", lambda: catalogo)
+        monkeypatch.setattr(api_promos, "_cargar_promos_payway_fallback", lambda monto_efectivo=None: [])
+
+        items, filtros = api_promos.consultar_promos_para_asistente(pregunta=pregunta, bancos=bancos)
+
+        assert filtros["tokens_comercio_q"] == []
+        assert filtros["nivel_match"] == 1
+        assert filtros["matches_exactos"] == 1
+        assert [it["id"] for it in items] == [106]

@@ -165,14 +165,19 @@ STOPWORDS_ES = {
     "una", "uno", "unos", "unas", "los", "las", "del", "hay", "tengo",
     "conviene", "mejor", "mejores", "descuento", "descuentos", "promo",
     "promos", "promocion", "promociones", "beneficio", "beneficios",
-    "ahorro", "ahorrar", "pagar", "pago", "compra", "comprar", "pesos",
-    "hoy", "manana", "dia", "dias", "semana", "este", "esta", "estos",
-    "estas", "mis", "bancos", "banco", "tarjeta", "tarjetas", "usando",
-    "usar", "quiero", "necesito", "gastar", "gasto", "monto", "calculame",
-    "calcular", "cuanto", "sale", "queda", "seria", "hacer", "ir", "puedo",
-    "tienen", "tiene", "mas", "menos", "algo", "algun", "alguna", "algunos",
-    "sobre", "entre", "todos", "todas", "todo", "toda", "ahora", "estoy",
-    "voy", "aprox", "pesos", "plata", "tope", "reintegro", "billetera",
+    "ahorro", "ahorrar", "pagar", "pago", "compra", "comprar", "comprando",
+    "pesos", "hoy", "manana", "dia", "dias", "semana", "este", "esta",
+    "estos", "estas", "mis", "bancos", "banco", "tarjeta", "tarjetas",
+    "usando", "usar", "quiero", "necesito", "gastar", "gasto", "monto",
+    "calculame", "calcular", "cuanto", "sale", "queda", "seria", "hacer",
+    "ir", "puedo", "tienen", "tiene", "mas", "menos", "algo", "algun",
+    "alguna", "algunos", "sobre", "entre", "todos", "todas", "todo", "toda",
+    "ahora", "estoy", "voy", "aprox", "plata", "tope", "reintegro",
+    "billetera",
+    "vigente", "vigentes", "activo", "activos", "activa", "activas",
+    "disponible", "disponibles", "actual", "actuales",
+    "podrias", "podria", "decir", "decime", "contame",
+    "esencial", "basico", "basica",
 }
 
 SINONIMOS_RUBRO = {
@@ -1689,6 +1694,7 @@ def consultar_promos_para_asistente(
         "dia_hoy": dia_hoy,
         "monto": monto_efectivo,
         "zona": zona_detectada,
+        "tokens_comercio_q": list(tokens_comercio_q),
         "nivel_match": nivel_match,
         "fallback_nota": fallback_nota,
         "matches_exactos": matches_exactos,
@@ -4319,17 +4325,7 @@ def consultar_asistente(request: Request, payload: AsistenteIn):
             cached=True,
             fallback=False,
         )
-        promos_cache = respuesta_cacheada.get("promos") or []
-        nivel_cache = int(respuesta_cacheada.get("nivel_match") or 0)
-        if not promos_cache or nivel_cache in (2, 3):
-            bancos_cache = payload.bancos or filtros_cache.get("bancos") or []
-            _registrar_busqueda_fallida_no_bloqueante(
-                query=pregunta,
-                entidad_filtro=", ".join(b.strip() for b in bancos_cache if b and b.strip()),
-                zona_filtro=str(filtros_cache.get("zona") or _detectar_zona_consulta_asistente(normalizar_texto(pregunta))),
-                nivel_fallback=0 if not promos_cache else nivel_cache,
-                origen="chat",
-            )
+        # No duplicar busquedas_fallidas en cache hit: ya se registró en el cache miss original.
         return respuesta_cacheada
 
     items, filtros = consultar_promos_para_asistente(
