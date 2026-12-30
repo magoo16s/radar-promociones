@@ -1250,10 +1250,13 @@ _SEGMENTOS_GENERALES_NORM = {
     "n/a",
 }
 
+_RE_NIVEL_SEGMENTO = re.compile(r"\bnivel\s*([1-5])\b", flags=re.IGNORECASE)
+
 _PATRONES_SEGMENTO_PAQUETE: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"\bpatagonia\s+singular\b", flags=re.IGNORECASE), "Patagonia Singular"),
+    (re.compile(r"\bclasica\s+plus\b", flags=re.IGNORECASE), "Clásica Plus"),
+    (re.compile(r"\bmacro\s*business\b", flags=re.IGNORECASE), "Macro Business"),
     (re.compile(r"\bselecta\b", flags=re.IGNORECASE), "Selecta"),
-    (re.compile(r"\bnivel\s*4\b", flags=re.IGNORECASE), "Nivel 4"),
     (re.compile(r"\beminent\b", flags=re.IGNORECASE), "Éminent"),
     (re.compile(r"\bidentite\b", flags=re.IGNORECASE), "Identité"),
     (re.compile(r"\bblack\b(?!\s+friday\b)", flags=re.IGNORECASE), "Black"),
@@ -1264,10 +1267,19 @@ _PATRONES_SEGMENTO_PAQUETE: Tuple[Tuple[re.Pattern, str], ...] = (
 )
 
 
+def _extraer_nivel_segmento(texto_norm: str) -> str:
+    """Extrae 'Nivel 1'..'Nivel 5' desde texto normalizado si aparece explícitamente."""
+    m = _RE_NIVEL_SEGMENTO.search(texto_norm or "")
+    if m:
+        return f"Nivel {m.group(1)}"
+    return ""
+
+
 def inferir_segmento_paquete(promo: dict) -> str:
     """
     Si `segmento` viene vacío, 'General' o 'Cartera General', infiere el paquete/segmento
-    a partir de menciones explícitas en `comercio`, `vigencia_detalle` o `exclusiones_criticas`.
+    a partir de menciones explícitas en `comercio`, `vigencia_detalle` o `exclusiones_criticas`,
+    conservando segmentos compuestos como 'Selecta · Nivel 1..5'.
     Nunca pisa un segmento específico ya cargado.
     """
     if not isinstance(promo, dict):
@@ -1295,12 +1307,27 @@ def inferir_segmento_paquete(promo: dict) -> str:
         return "Jubilados"
 
     ent_norm = normalizar_clave(str(promo.get("entidad") or ""))
-    if "patagonia" in ent_norm and re.search(r"\bsingular\b", texto_norm):
-        return "Patagonia Singular"
+    nivel = _extraer_nivel_segmento(texto_norm)
+
+    if "patagonia" in ent_norm:
+        if re.search(r"\bsingular\b", texto_norm):
+            return "Patagonia Singular"
+        if re.search(r"\bclasica\s+plus\b", texto_norm):
+            return "Clásica Plus"
+
+    if re.search(r"\bselecta\b", texto_norm):
+        return f"Selecta · {nivel}" if nivel else "Selecta"
+    if re.search(r"\bmacro\s*business\b", texto_norm):
+        return f"Macro Business · {nivel}" if nivel else "Macro Business"
+    if re.search(r"\bpreferencial\b", texto_norm):
+        return f"Preferencial · {nivel}" if nivel else "Preferencial"
 
     for patron, etiqueta in _PATRONES_SEGMENTO_PAQUETE:
         if patron.search(texto_norm):
             return etiqueta
+
+    if nivel:
+        return nivel
 
     return seg_actual or "Cartera General"
 
@@ -2320,24 +2347,36 @@ def _decodificar_dias_playdigital(dias_raw: Any) -> str:
 
 
 def _normalizar_segmento_entidad(entidad: str, texto: str = "") -> str:
-    """Normaliza segmento bancario según entidad y señales textuales sin inventar categorías."""
+    """
+    Normaliza segmento bancario según entidad y señales textuales sin aplanar niveles
+    (ej. conserva 'Selecta · Nivel 1..5', 'Macro Business', 'Preferencial', 'Éminent',
+    'Identité', 'Patagonia Singular', 'Clásica Plus', 'Plan Sueldo / Jubilados').
+    """
     ent_n = normalizar_clave(entidad)
     txt_n = normalizar_clave(texto)
     if not txt_n:
         return "Cartera General"
+    nivel = _extraer_nivel_segmento(txt_n)
     if "icbc" in ent_n and "exclusive" in txt_n:
         return "Exclusive Banking"
-    if "patagonia" in ent_n and "singular" in txt_n:
-        return "Patagonia Singular"
+    if "patagonia" in ent_n:
+        if "singular" in txt_n:
+            return "Patagonia Singular"
+        if "clasica plus" in txt_n or ("clasica" in txt_n and "plus" in txt_n):
+            return "Clásica Plus"
     if "hipotecario" in ent_n and ("buho one" in txt_n or "buho" in txt_n):
         return "Búho One"
     if "comafi" in ent_n and "unico" in txt_n:
         return "Comafi Único"
     if "macro" in ent_n:
-        if "selecta" in txt_n:
-            return "Selecta"
-        if "preferencial" in txt_n:
-            return "Preferencial"
+        if "selecta" in txt_n or "macroselecta" in txt_n:
+            return f"Selecta · {nivel}" if nivel else "Selecta"
+        if "macro business" in txt_n or "macrobusiness" in txt_n or re.search(r"\bbusiness\b", txt_n):
+            return f"Macro Business · {nivel}" if nivel else "Macro Business"
+        if "preferencial" in txt_n or "macropreferencial" in txt_n:
+            return f"Preferencial · {nivel}" if nivel else "Preferencial"
+        if nivel:
+            return nivel
     if "galicia" in ent_n and "eminent" in txt_n:
         return "Éminent"
     if "santander" in ent_n and "select" in txt_n:
@@ -2348,6 +2387,8 @@ def _normalizar_segmento_entidad(entidad: str, texto: str = "") -> str:
         return "Identité"
     if any(k in txt_n for k in ("jubilados", "haberes", "plan sueldo")):
         return "Plan Sueldo / Jubilados"
+    if nivel:
+        return nivel
     return "Cartera General"
 
 
@@ -2442,7 +2483,7 @@ def _consultar_playdigital_api(
                 lineas.append(
                     f"- {comercio}: {beneficio}{tope_txt}{extras_txt}{dias_txt}{hasta_txt}{slug_txt} | Banco {entidad}"
                 )
-        texto = "\n".join(lineas)[:15000]
+        texto = "\n".join(lineas)
         return bool(texto), f"API PlayDigital {entidad} · {len(lineas)} promos", texto
     except Exception as exc:
         return False, f"API PlayDigital {entidad} error ({type(exc).__name__})", ""
@@ -2555,6 +2596,57 @@ def _parsear_fecha_fin_patagonia(texto_vigencia: str, hoy_iso: str = "") -> str:
         return ""
 
 
+def _extraer_tiers_patagonia_footer(footer_txt: str, nota_p6: str = "") -> List[Tuple[str, int]]:
+    """
+    Extrae pares (segmento, porcentaje) desde el footer de una card de Banco Patagonia.
+    Cuando el footer contiene múltiples paquetes (ej. 'CLASICA PLUS 20% SINGULAR 30%'),
+    desdobla en un item por paquete para no colapsar tiers en una sola fila.
+    """
+    nota_norm = normalizar_clave(nota_p6)
+    es_plan_sueldo = any(k in nota_norm for k in ("acreditar tu sueldo", "plan sueldo", "jubilados"))
+    footer_norm = normalizar_clave(footer_txt)
+
+    matches = [
+        m for m in re.finditer(r"(\d{1,2})\s*%", footer_txt or "")
+        if 0 < int(m.group(1)) <= 80
+    ]
+    if len(matches) >= 2:
+        tiers: List[Tuple[str, int]] = []
+        vistos_tier: set = set()
+        prev_end = 0
+        for m in matches:
+            pct = int(m.group(1))
+            etiqueta_raw = (footer_txt or "")[prev_end:m.start()]
+            prev_end = m.end()
+            et_norm = normalizar_clave(etiqueta_raw)
+            if "singular" in et_norm:
+                seg = "Patagonia Singular"
+            elif "clasica" in et_norm and "plus" in et_norm:
+                seg = "Plan Sueldo / Jubilados" if es_plan_sueldo else "Clásica Plus"
+            elif "plus" in et_norm:
+                seg = "Plan Sueldo / Jubilados" if es_plan_sueldo else "Clásica Plus"
+            elif "clasica" in et_norm:
+                seg = "Plan Sueldo / Jubilados" if es_plan_sueldo else "Cartera General"
+            else:
+                seg = "Plan Sueldo / Jubilados" if es_plan_sueldo else "Cartera General"
+            clave_t = (normalizar_clave(seg), pct)
+            if clave_t not in vistos_tier:
+                vistos_tier.add(clave_t)
+                tiers.append((seg, pct))
+        return tiers
+
+    pct_unico = int(matches[0].group(1)) if matches else 0
+    if es_plan_sueldo:
+        seg_unico = "Plan Sueldo / Jubilados"
+    elif "singular" in footer_norm and "clasica" not in footer_norm and "plus" not in footer_norm:
+        seg_unico = "Patagonia Singular"
+    elif "clasica" in footer_norm and "plus" in footer_norm:
+        seg_unico = "Clásica Plus"
+    else:
+        seg_unico = "Cartera General"
+    return [(seg_unico, pct_unico)]
+
+
 def _parsear_patagonia_html(
     html_text: str,
     base_url: str = PATAGONIA_BENEFICIOS_URL,
@@ -2617,21 +2709,13 @@ def _parsear_patagonia_html(
             if m_cuo:
                 cuotas = int(m_cuo.group(1))
 
-        # Extraer porcentajes por tier (CLASICA / PLUS / SINGULAR) sin inventar datos
-        pcts_footer = [int(m) for m in re.findall(r"(\d{1,2})\s*%", footer_txt) if 0 < int(m) <= 80]
-        porcentaje = pcts_footer[0] if pcts_footer else 0
-        if porcentaje <= 0 and cuotas <= 0:
+        # Extraer porcentajes por tier (CLASICA / PLUS / SINGULAR) desdoblando multi-paquete
+        tiers = _extraer_tiers_patagonia_footer(footer_txt, nota_p6=nota_p6)
+        tiers_validos = [(seg, pct) for seg, pct in tiers if pct > 0 or cuotas > 0]
+        if not tiers_validos:
             continue
 
-        # Determinar segmento real
         nota_norm = normalizar_clave(nota_p6)
-        footer_norm = normalizar_clave(footer_txt)
-        if any(k in nota_norm for k in ("acreditar tu sueldo", "plan sueldo", "jubilados")):
-            segmento = "Plan Sueldo / Jubilados"
-        elif "singular" in footer_norm and "clasica" not in footer_norm and "plus" not in footer_norm:
-            segmento = "Patagonia Singular"
-        else:
-            segmento = "Cartera General"
 
         # Tope: nunca inventar monto si dice 'Ver tope'
         tope_norm = normalizar_clave(tope_txt)
@@ -2666,51 +2750,52 @@ def _parsear_patagonia_html(
         if rubro == "Otros" and "electro" in nota_norm:
             rubro = "Electro y Tecnología"
 
-        # Armar vigencia_detalle limpia sin duplicar datos
-        partes_vig: List[str] = []
-        if footer_txt and len(pcts_footer) > 1:
-            partes_vig.append(footer_txt)
-        elif cuotas > 0:
-            partes_vig.append(f"{cuotas} cuotas sin interés")
-        if es_sin_tope:
-            partes_vig.append("Sin tope")
-        if nota_p6:
-            partes_vig.append(nota_p6)
-        if vig_txt and not fecha_fin:
-            partes_vig.append(vig_txt)
-        vigencia_detalle = normalizar_vigencia_detalle(" · ".join(partes_vig)[:260], fecha_fin)
-
         exclusiones = (
             "Ver tope y condiciones en legales de Banco Patagonia"
             if es_ver_tope and tope_reintegro is None
             else "Verificar tarjetas participantes, locales adheridos y vigencia en Banco Patagonia"
         )
 
-        clave_dedup = (com_norm, normalizar_clave(segmento), dias_semana, porcentaje, cuotas)
-        if clave_dedup in vistos:
-            continue
-        vistos.add(clave_dedup)
+        es_multi_tier = len(tiers_validos) > 1
+        for segmento, porcentaje in tiers_validos:
+            partes_vig: List[str] = []
+            if es_multi_tier and porcentaje > 0:
+                partes_vig.append(f"{porcentaje}% ({segmento})")
+            elif cuotas > 0:
+                partes_vig.append(f"{cuotas} cuotas sin interés")
+            if es_sin_tope:
+                partes_vig.append("Sin tope")
+            if nota_p6:
+                partes_vig.append(nota_p6)
+            if vig_txt and not fecha_fin:
+                partes_vig.append(vig_txt)
+            vigencia_detalle = normalizar_vigencia_detalle(" · ".join(partes_vig)[:260], fecha_fin)
 
-        promos.append({
-            "entidad": "Banco Patagonia",
-            "tipo_entidad": "Banco",
-            "segmento": segmento,
-            "rubro": rubro,
-            "comercio": comercio,
-            "dias_semana": dias_semana,
-            "porcentaje": porcentaje,
-            "tope_reintegro": tope_reintegro,
-            "frecuencia_tope": frecuencia_tope,
-            "medio_pago": "Tarjeta Banco Patagonia",
-            "cuotas_sin_interes": cuotas,
-            "vigencia_detalle": vigencia_detalle,
-            "fuente": "Portal Banco Patagonia",
-            "fecha_fin": fecha_fin,
-            "url_fuente": url_fuente,
-            "exclusiones_criticas": exclusiones,
-            "estado_auditoria": estado_auditoria,
-            "solo_actualizar_si_no_es_modo": False,
-        })
+            clave_dedup = (com_norm, normalizar_clave(segmento), dias_semana, porcentaje, cuotas)
+            if clave_dedup in vistos:
+                continue
+            vistos.add(clave_dedup)
+
+            promos.append({
+                "entidad": "Banco Patagonia",
+                "tipo_entidad": "Banco",
+                "segmento": segmento,
+                "rubro": rubro,
+                "comercio": comercio,
+                "dias_semana": dias_semana,
+                "porcentaje": porcentaje,
+                "tope_reintegro": tope_reintegro,
+                "frecuencia_tope": frecuencia_tope,
+                "medio_pago": "Tarjeta Banco Patagonia",
+                "cuotas_sin_interes": cuotas,
+                "vigencia_detalle": vigencia_detalle,
+                "fuente": "Portal Banco Patagonia",
+                "fecha_fin": fecha_fin,
+                "url_fuente": url_fuente,
+                "exclusiones_criticas": exclusiones,
+                "estado_auditoria": estado_auditoria,
+                "solo_actualizar_si_no_es_modo": False,
+            })
 
     return promos
 
@@ -3525,7 +3610,105 @@ def recolectar_promos_fintech(
     return promos_total, logs_fintech
 
 
-def _consultar_modo_api(limit_total: int = 50) -> Tuple[bool, str, str]:
+_DIAS_MODO_EN_ORDER: Tuple[Tuple[str, str], ...] = (
+    ("monday", "Lunes"),
+    ("tuesday", "Martes"),
+    ("wednesday", "Miércoles"),
+    ("thursday", "Jueves"),
+    ("friday", "Viernes"),
+    ("saturday", "Sábado"),
+    ("sunday", "Domingo"),
+)
+
+_BANCOS_COBERTURA_DIRECTA_MODO = {
+    "banco macro",
+    "banco galicia",
+    "banco santander",
+    "bbva",
+    "banco nacion",
+    "banco ciudad",
+    "banco patagonia",
+    "banco supervielle",
+    "icbc",
+    "banco hipotecario",
+    "banco credicoop",
+    "banco comafi",
+}
+
+_PATRONES_BANCO_MODO_META: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"(?:^|[^a-z0-9])(macroselecta|macrobusiness|macropreferencial|macro)(?:$|[^a-z0-9])", re.I), "Banco Macro"),
+    (re.compile(r"(?:^|[^a-z0-9])(tdbna|bna|banconacion|banco[-_\s]?nacion|semananacion)(?:$|[^a-z0-9])", re.I), "Banco Nación"),
+    (re.compile(r"(?:^|[^a-z0-9])(galicia|eminent)(?:$|[^a-z0-9])", re.I), "Banco Galicia"),
+    (re.compile(r"(?:^|[^a-z0-9])(santander)(?:$|[^a-z0-9])", re.I), "Banco Santander"),
+    (re.compile(r"(?:^|[^a-z0-9])(bbva)(?:$|[^a-z0-9])", re.I), "BBVA"),
+    (re.compile(r"(?:^|[^a-z0-9])(icbc|yoy)(?:$|[^a-z0-9])", re.I), "ICBC"),
+    (re.compile(r"(?:^|[^a-z0-9])(bancociudad|banco[-_\s]?ciudad|buepp|ciudad)(?:$|[^a-z0-9])", re.I), "Banco Ciudad"),
+    (re.compile(r"(?:^|[^a-z0-9])(supervielle|identite)(?:$|[^a-z0-9])", re.I), "Banco Supervielle"),
+    (re.compile(r"(?:^|[^a-z0-9])(comafi)(?:$|[^a-z0-9])", re.I), "Banco Comafi"),
+    (re.compile(r"(?:^|[^a-z0-9])(credicoop|cabal)(?:$|[^a-z0-9])", re.I), "Banco Credicoop"),
+    (re.compile(r"(?:^|[^a-z0-9])(hipotecario)(?:$|[^a-z0-9])", re.I), "Banco Hipotecario"),
+    (re.compile(r"(?:^|[^a-z0-9])(bancopatagonia|banco[-_\s]?patagonia)(?:$|[^a-z0-9])", re.I), "Banco Patagonia"),
+    (re.compile(r"(?:^|[^a-z0-9])(bancoprovincia|banco[-_\s]?provincia|bapro|cuentadni)(?:$|[^a-z0-9])", re.I), "Banco Provincia"),
+    (re.compile(r"(?:^|[^a-z0-9])(corrientes)(?:$|[^a-z0-9])", re.I), "Banco de Corrientes"),
+    (re.compile(r"(?:^|[^a-z0-9])(bancor)(?:$|[^a-z0-9])", re.I), "Bancor"),
+    (re.compile(r"(?:^|[^a-z0-9])(gp)(?:$|[^a-z0-9])", re.I), "Grupo Petersen"),
+)
+
+
+def _decodificar_dias_modo_en(days_raw: Any) -> str:
+    """Convierte schedule.days_of_week de API MODO (inglés) a días normalizados en español."""
+    if not days_raw:
+        return ""
+    if isinstance(days_raw, str):
+        tokens = {t.strip().lower() for t in re.split(r"[,;/|\s]+", days_raw) if t.strip()}
+    elif isinstance(days_raw, (list, tuple, set)):
+        tokens = {str(t or "").strip().lower() for t in days_raw if str(t or "").strip()}
+    else:
+        return ""
+    presentes = [es for en, es in _DIAS_MODO_EN_ORDER if en in tokens]
+    if not presentes:
+        return ""
+    if len(presentes) == 7:
+        return "Todos los días"
+    return ", ".join(presentes)
+
+
+def _detectar_banco_desde_modo_metadata(
+    slug: str = "",
+    short_desc: str = "",
+    ben_name: str = "",
+) -> str:
+    """
+    Detecta si un slot de API MODO pertenece a un banco específico a partir de
+    publication.slug, publication.short_description y benefit.name.
+    Devuelve '' si es una campaña genuinamente multi-banco de MODO.
+    """
+    fuentes = (
+        normalizar_clave(slug),
+        normalizar_clave(short_desc),
+        normalizar_clave(ben_name),
+    )
+    for texto in fuentes:
+        if not texto:
+            continue
+        for patron, banco in _PATRONES_BANCO_MODO_META:
+            # Evitar falsos positivos de 'ciudad' en nombres genéricos que no vienen en slug/desc
+            if banco == "Banco Ciudad" and texto == fuentes[2] and "ciudad" not in fuentes[0] and "ciudad" not in fuentes[1]:
+                if "banco ciudad" not in texto and not texto.endswith(" ciudad"):
+                    continue
+            # Evitar falso positivo de 'gp' fuera de short_description tipo '2609-GP-...'
+            if banco == "Grupo Petersen" and texto != fuentes[1]:
+                continue
+            if patron.search(texto):
+                return banco
+    return ""
+
+
+def _sanear_campo_pipe_modo(valor: Any) -> str:
+    return " ".join(str(valor or "").replace("|", " - ").split()).strip()
+
+
+def _consultar_modo_api(limit_total: int = 150) -> Tuple[bool, str, str]:
     api_url = "https://www.modo.com.ar/promos/api/rewards/v2/slots"
     headers = {
         "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
@@ -3550,21 +3733,49 @@ def _consultar_modo_api(limit_total: int = 50) -> Tuple[bool, str, str]:
         lineas, vistos = [], set()
         for slot in r.json().get("slots", []):
             for item in slot.get("cards", []):
-                cid = item.get("card_id")
-                if cid in vistos:
+                cid = str(item.get("card_id") or "").strip()
+                if cid and cid in vistos:
                     continue
-                vistos.add(cid)
+                if cid:
+                    vistos.add(cid)
                 card = item.get("card") or {}
                 ben = item.get("benefit") or {}
-                comercio = (card.get("validity_place") or ben.get("name") or "").strip()
-                beneficio = (card.get("benefit") or "").strip()
-                if comercio and beneficio:
-                    lineas.append(f"- {comercio}: {beneficio}")
+                pub = ben.get("publication") or {}
+                cond = ben.get("conditions") or {}
+                sched = cond.get("schedule") or {}
+
+                comercio = _sanear_campo_pipe_modo(card.get("validity_place") or ben.get("name") or "")
+                beneficio = _sanear_campo_pipe_modo(card.get("benefit") or "")
+                if not comercio or not beneficio:
+                    continue
+
+                partes_meta: List[str] = []
+                if cid:
+                    partes_meta.append(f"card_id:{_sanear_campo_pipe_modo(cid)}")
+                slug = _sanear_campo_pipe_modo(pub.get("slug") or "")
+                if slug:
+                    partes_meta.append(f"slug:{slug}")
+                short_desc = _sanear_campo_pipe_modo(pub.get("short_description") or "")
+                if short_desc:
+                    partes_meta.append(f"desc:{short_desc}")
+                ben_name = _sanear_campo_pipe_modo(ben.get("name") or "")
+                if ben_name:
+                    partes_meta.append(f"name:{ben_name}")
+                dias_es = _decodificar_dias_modo_en(sched.get("days_of_week"))
+                if dias_es:
+                    partes_meta.append(f"dias:{dias_es}")
+                stop_raw = str(sched.get("stop_date") or "").strip()
+                fecha_fin = validar_fecha_iso_estricta(stop_raw[:10]) if len(stop_raw) >= 10 else ""
+                if fecha_fin:
+                    partes_meta.append(f"hasta {fecha_fin}")
+
+                sufijo_meta = f" | {' | '.join(partes_meta)}" if partes_meta else ""
+                lineas.append(f"- {comercio}: {beneficio}{sufijo_meta}")
                 if len(lineas) >= limit_total:
                     break
             if len(lineas) >= limit_total:
                 break
-        texto = "\n".join(lineas)[:15000]
+        texto = "\n".join(lineas)
         return bool(texto), f"API MODO · {len(lineas)} promos", texto
     except Exception as exc:
         return False, f"API MODO error ({type(exc).__name__})", ""
@@ -4494,7 +4705,7 @@ def consultar_portal_oficial(feed: dict) -> Tuple[bool, str, str]:
         if "santander.com.ar" in url:
             return _consultar_playdigital_api("167504f6-caaf-4ead-b65b-6e6695ae6209", "Banco Santander", limit=100)
         if "modo.com.ar" in url:
-            return _consultar_modo_api(limit_total=50)
+            return _consultar_modo_api(limit_total=150)
         if "semananacion.com.ar" in url:
             return _consultar_bna_api(limit_total=100)
         if "bancociudad.com.ar" in url:
@@ -4752,6 +4963,7 @@ def _parsear_playdigital_directo(
         tope = 0
         dias_partes: List[str] = []
         fecha_fin = ""
+        slug = ""
         notas_segmento: List[str] = [beneficio]
         for p in partes[1:]:
             p_low = p.lower()
@@ -4769,7 +4981,10 @@ def _parsear_playdigital_directo(
                 if not fecha_fin:
                     fecha_fin = fecha_pt
                 continue
-            if p_low.startswith(("slug:", "banco ")):
+            if p_low.startswith("slug:"):
+                slug = p.split(":", 1)[1].strip()
+                continue
+            if p_low.startswith("banco "):
                 continue
             tokens_dia = [t for t in re.split(r"[,;/|\s]+", p_low) if t]
             if any(t in DIAS_MAP for t in tokens_dia):
@@ -4789,12 +5004,31 @@ def _parsear_playdigital_directo(
             else normalizar_dias(beneficio)
         )
 
+        # Extraer pistas explícitas de paquete/nivel desde slug sin mezclar nombre del comercio
+        if slug:
+            slug_tokens = " ".join(re.findall(
+                r"(?:macroselecta|macrobusiness|macropreferencial|selecta|preferencial|eminent|identite|singular|buho|unico|nivel\s*[1-5])",
+                slug,
+                flags=re.IGNORECASE,
+            ))
+            if slug_tokens:
+                notas_segmento.append(slug_tokens)
+
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", " ".join(notas_segmento), flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
         segmento = _normalizar_segmento_entidad(entidad, " ".join(notas_segmento))
 
         comercio_limpio = limpiar_comercio(comercio)
-        clave = (comercio_limpio.lower(), segmento.lower(), pct, tope)
+        clave_externa = (
+            f"playdigital:{normalizar_clave(entidad)}:{slug}"
+            if slug
+            else ""
+        )
+        clave = (
+            ("ext", clave_externa)
+            if clave_externa
+            else (comercio_limpio.lower(), segmento.lower(), pct, tope)
+        )
         if clave in vistos:
             continue
         vistos.add(clave)
@@ -4815,6 +5049,7 @@ def _parsear_playdigital_directo(
             "fuente": "API PlayDigital",
             "fecha_fin": fecha_fin,
             "url_fuente": resolver_url_fuente(entidad, url_fuente),
+            "clave_externa": clave_externa,
             "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
             "solo_actualizar_si_no_es_modo": False,
         })
@@ -4995,24 +5230,103 @@ def _parsear_bna_directo(
     return promos
 
 
-def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, texto_web: str) -> List[dict]:
+def _parsear_modo_directo(
+    entidad: str,
+    tipo_entidad: str,
+    url_fuente: str,
+    texto_web: str,
+    hoy_iso: str = "",
+) -> List[dict]:
     promos: List[dict] = []
     vistos = set()
     for linea in (texto_web or "").splitlines():
         linea = linea.strip().lstrip("-").strip()
         if ":" not in linea:
             continue
-        comercio, beneficio = [x.strip() for x in linea.split(":", 1)]
+        comercio, resto = [x.strip() for x in linea.split(":", 1)]
+        partes = [p.strip() for p in resto.split("|")]
+        beneficio = partes[0] if partes else ""
+
+        card_id = ""
+        slug = ""
+        short_desc = ""
+        ben_name = ""
+        dias_meta = ""
+        fecha_fin = ""
+        for p in partes[1:]:
+            p_low = p.lower()
+            if p_low.startswith("card_id:"):
+                card_id = p.split(":", 1)[1].strip()
+            elif p_low.startswith("slug:"):
+                slug = p.split(":", 1)[1].strip()
+            elif p_low.startswith("desc:"):
+                short_desc = p.split(":", 1)[1].strip()
+            elif p_low.startswith("name:"):
+                ben_name = p.split(":", 1)[1].strip()
+            elif p_low.startswith("dias:"):
+                dias_meta = p.split(":", 1)[1].strip()
+            elif p_low.startswith("hasta "):
+                fecha_pt = validar_fecha_iso_estricta(p[6:].strip()) or extraer_fecha_fin_desde_texto(p)
+                if fecha_pt and not fecha_fin:
+                    fecha_fin = fecha_pt
+
         pcts_ben = extraer_porcentajes_explicitos_vigencia(beneficio)
         if not pcts_ben:
             continue
         pct = int(round(pcts_ben[0]))
         if pct <= 0 or pct > 80:
             continue
+
+        if not fecha_fin:
+            fecha_fin = extraer_fecha_fin_desde_texto(beneficio)
+        if hoy_iso and fecha_fin and fecha_fin < hoy_iso:
+            continue
+
+        banco_detectado = _detectar_banco_desde_modo_metadata(
+            slug=slug,
+            short_desc=short_desc,
+            ben_name=ben_name,
+        )
+        if banco_detectado:
+            banco_norm = normalizar_clave(banco_detectado)
+            if banco_norm in _BANCOS_COBERTURA_DIRECTA_MODO:
+                # Banco ya cubierto por API directa (PlayDigital/BNA/Galicia/Ciudad/Supervielle/Patagonia):
+                # descartar para no inyectar duplicados con tope=0 ni atribuirlos a MODO.
+                continue
+            entidad_final = banco_detectado
+            tipo_entidad_final = "Banco"
+            segmento_final = _normalizar_segmento_entidad(
+                banco_detectado,
+                " ".join([beneficio, ben_name, short_desc, slug]),
+            )
+            clave_externa = (
+                f"playdigital:{banco_norm}:{slug}"
+                if slug
+                else (f"modo_slot:{card_id}" if card_id else "")
+            )
+            medio_pago_final = "QR MODO / Tarjeta"
+            url_final = resolver_url_fuente(banco_detectado, url_fuente)
+        else:
+            entidad_final = entidad
+            tipo_entidad_final = tipo_entidad
+            segmento_final = "Billetera Virtual"
+            clave_externa = (
+                f"modo_slot:{card_id}"
+                if card_id
+                else (f"modo_slug:{slug}" if slug else "")
+            )
+            medio_pago_final = "MODO"
+            url_final = url_fuente
+
+        dias_semana = normalizar_dias(dias_meta) if dias_meta else "Todos los días"
         m_cuotas = re.search(r"(\d{1,2})\s*cuotas", beneficio, flags=re.I)
         cuotas = int(m_cuotas.group(1)) if m_cuotas else 0
         comercio_limpio = limpiar_comercio(comercio)
-        clave = (comercio_limpio.lower(), pct)
+        clave = (
+            ("ext", clave_externa)
+            if clave_externa
+            else (normalizar_clave(entidad_final), comercio_limpio.lower(), segmento_final.lower(), pct, dias_semana)
+        )
         if clave in vistos:
             continue
         vistos.add(clave)
@@ -5020,21 +5334,22 @@ def _parsear_modo_directo(entidad: str, tipo_entidad: str, url_fuente: str, text
         if rubro_modo == "Otros":
             rubro_modo = _inferir_rubro_modo(f"{comercio_limpio} {beneficio}")
         promos.append({
-            "entidad": entidad,
-            "tipo_entidad": tipo_entidad,
-            "segmento": "Billetera Virtual",
+            "entidad": entidad_final,
+            "tipo_entidad": tipo_entidad_final,
+            "segmento": segmento_final,
             "rubro": rubro_modo,
             "comercio": comercio_limpio,
-            "dias_semana": "Todos los días",
+            "dias_semana": dias_semana,
             "porcentaje": pct,
             "tope_reintegro": 0,
             "frecuencia_tope": "Por mes",
-            "medio_pago": "MODO",
+            "medio_pago": medio_pago_final,
             "cuotas_sin_interes": cuotas,
             "vigencia_detalle": beneficio or "Vigente según portal oficial",
             "fuente": "API MODO",
-            "fecha_fin": extraer_fecha_fin_desde_texto(beneficio),
-            "url_fuente": url_fuente,
+            "fecha_fin": fecha_fin,
+            "url_fuente": url_final,
+            "clave_externa": clave_externa,
             "exclusiones_criticas": "Verificar comercios adheridos, topes y vigencias en app MODO",
             "solo_actualizar_si_no_es_modo": False,
         })
@@ -5410,9 +5725,9 @@ def parsear_promos_con_gemini(
     hoy_iso: str = "",
 ):
     if "modo.com.ar" in (url_fuente or ""):
-        return _parsear_modo_directo(entidad, tipo_entidad, url_fuente, texto_web)
+        return _parsear_modo_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso=hoy_iso)
     if "macro.com.ar" in (url_fuente or "") or "santander.com.ar" in (url_fuente or ""):
-        return _parsear_playdigital_directo(entidad, tipo_entidad, url_fuente, texto_web)
+        return _parsear_playdigital_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso=hoy_iso)
     if "galicia.ar" in (url_fuente or ""):
         return _parsear_galicia_directo(entidad, tipo_entidad, url_fuente, texto_web, hoy_iso)
     if "semananacion.com.ar" in (url_fuente or ""):
@@ -5701,11 +6016,39 @@ def _elegir_rubro_en_update(
     return ex
 
 
+def _es_fila_compatible_en_match(
+    row: dict,
+    clave_ext: str,
+    seg_in_norm: str,
+    validar_segmento: bool,
+) -> bool:
+    """
+    Valida si una fila existente es compatible por clave_externa y segmento para un match
+    sin colisionar entre niveles/paquetes distintos ni bloquear altas nuevas por una fila
+    vieja en en_revision=1 de otro segmento o sin clave_externa coincidente.
+    """
+    row_clave_ext = str(row.get("clave_externa") or "").strip()
+    if clave_ext and row_clave_ext and clave_ext != row_clave_ext:
+        return False
+    if clave_ext and _es_fila_en_revision(row) and row_clave_ext != clave_ext:
+        return False
+    if validar_segmento:
+        es_gen_in = seg_in_norm in _SEGMENTOS_GENERALES_NORM
+        seg_row_norm = normalizar_clave(row.get("segmento") or "")
+        es_gen_row = seg_row_norm in _SEGMENTOS_GENERALES_NORM
+        if es_gen_in != es_gen_row:
+            return False
+        if not es_gen_in and seg_in_norm != seg_row_norm:
+            return False
+    return True
+
+
 def _buscar_promo_existente(
     existentes: List[dict],
     entidad: str,
     comercio: str,
     clave_externa: str = "",
+    segmento: str = "",
 ) -> Optional[dict]:
     clave_ext = str(clave_externa or "").strip()
     es_entrante_curada = clave_ext.lower().startswith("curada:")
@@ -5724,12 +6067,17 @@ def _buscar_promo_existente(
     if not com_completo and not com_base:
         return None
 
+    validar_segmento = bool(str(segmento or "").strip())
+    seg_in_norm = normalizar_clave(segmento)
+
     for row in existentes:
         if int(row.get("activa") or 0) != 1:
             continue
         if str(row.get("estado_auditoria") or "Verificada") == "Vencida":
             continue
         if not es_entrante_curada and _es_fila_curada(row):
+            continue
+        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
@@ -5743,6 +6091,8 @@ def _buscar_promo_existente(
             continue
         if not es_entrante_curada and _es_fila_curada(row):
             continue
+        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento):
+            continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
         if ent_n in row_ent and com_base == row_com:
@@ -5754,6 +6104,8 @@ def _buscar_promo_existente(
         if str(row.get("estado_auditoria") or "Verificada") == "Vencida":
             continue
         if not es_entrante_curada and _es_fila_curada(row):
+            continue
+        if not _es_fila_compatible_en_match(row, clave_ext, seg_in_norm, validar_segmento):
             continue
         row_ent = normalizar_clave(row.get("entidad", ""))
         row_com = normalizar_clave(row.get("comercio", ""))
@@ -6138,7 +6490,7 @@ def deduplicar_candidatas_inteligente(candidatas: Sequence[dict]) -> List[dict]:
         fecha_n = validar_fecha_iso_estricta(pm.get("fecha_fin")) or ""
         clave_dedup = (
             ("ext", clave_ext, "", "", "")
-            if clave_ext and "::" in clave_ext
+            if clave_ext
             else (ent_n, com_n, seg_n, dias_n, fecha_n)
         )
         prev = mejor_por_clave.get(clave_dedup)
@@ -6818,7 +7170,7 @@ def ejecutar_actualizacion_turso(
         existentes = turso_query(
             pipeline_url,
             turso_token,
-            "SELECT id, entidad, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
+            "SELECT id, entidad, segmento, rubro, comercio, porcentaje, tope_reintegro, dias_semana, fecha_fin, "
             "vigencia_detalle, frecuencia_tope, alerta_vencimiento, estado_auditoria, "
             "COALESCE(en_revision, 0) AS en_revision, activa, "
             "url_fuente, ultima_verificacion, clave_externa, url_fuente_es_generica, url_comercio_oficial, "
@@ -7011,6 +7363,7 @@ def ejecutar_actualizacion_turso(
                 pm["entidad"],
                 pm["comercio"],
                 clave_externa=pm["clave_externa"],
+                segmento=pm["segmento"],
             )
             if existente:
                 pid = existente["id"]
@@ -7023,6 +7376,8 @@ def ejecutar_actualizacion_turso(
                         f"id={pid} {pm['entidad']} · {pm['comercio']}"
                     )
                     continue
+                if pm["clave_externa"] and not str(existente.get("clave_externa") or "").strip():
+                    existente["clave_externa"] = pm["clave_externa"]
                 fecha_fin_existente = validar_fecha_iso_estricta(existente.get("fecha_fin"))
                 fecha_fin_update = validar_fecha_iso_estricta(pm["fecha_fin"]) or fecha_fin_existente
                 freq_tope_nueva = str(pm.get("frecuencia_tope") or "").strip()
@@ -7137,6 +7492,12 @@ def ejecutar_actualizacion_turso(
                             ELSE frecuencia_tope
                         END,
                         dias_semana = CASE WHEN ? != 'Todos los días' THEN ? ELSE dias_semana END,
+                        segmento = CASE
+                            WHEN LOWER(TRIM(COALESCE(segmento, ''))) IN ('', 'general', 'cartera general')
+                                 AND LOWER(TRIM(?)) NOT IN ('', 'general', 'cartera general')
+                            THEN ?
+                            ELSE segmento
+                        END,
                         rubro = CASE WHEN COALESCE(NULLIF(TRIM(rubro), ''), 'Otros') = 'Otros' AND ? != 'Otros' THEN ? ELSE rubro END,
                         zona_geografica = CASE
                             WHEN COALESCE(NULLIF(TRIM(zona_geografica), ''), 'Todo el país') = 'Todo el país'
@@ -7182,6 +7543,8 @@ def ejecutar_actualizacion_turso(
                         freq_tope_nueva,
                         pm["dias_semana"],
                         pm["dias_semana"],
+                        pm["segmento"],
+                        pm["segmento"],
                         rubro_final_update,
                         rubro_final_update,
                         pm["zona_geografica"],
@@ -7220,7 +7583,12 @@ def ejecutar_actualizacion_turso(
                 clave_ins = (
                     ("ext", pm["clave_externa"])
                     if pm["clave_externa"]
-                    else (normalizar_clave(pm["entidad"]), normalizar_clave(pm["comercio"]), pm["dias_semana"])
+                    else (
+                        normalizar_clave(pm["entidad"]),
+                        normalizar_clave(pm["comercio"]),
+                        normalizar_clave(pm["segmento"]),
+                        pm["dias_semana"],
+                    )
                 )
                 if clave_ins in claves_insertadas:
                     continue

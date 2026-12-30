@@ -230,19 +230,26 @@ def test_obtener_promos_patagonia_html_enriquece_fichas_y_mantiene_pendiente_si_
 
     promos, msg = apt.obtener_promos_patagonia_html(hoy_iso="2026-04-20")
     por_comercio = {p["comercio"]: p for p in promos}
+    rapanuis = [p for p in promos if p["comercio"] == "Rapanui"]
 
     # Supermercado TODO ya estaba completo en el listado -> NO se fetchea su ficha
     urls_fetcheadas = [u for u, _ in llamadas]
     assert all("supermercado-todo.html" not in u for u in urls_fetcheadas)
-    assert len(llamadas) == 4  # listado + rapanui3 + awada + mostaza
+    assert len(llamadas) == 4  # listado + rapanui3 (cacheada para ambos tiers) + awada + mostaza
     assert all(t == apt.PATAGONIA_FICHA_TIMEOUT for u, t in llamadas[1:])
 
-    # Rapanui (20% en listado) toma el bloque de 20% ($12500) y pasa a Verificada
-    rap = por_comercio["Rapanui"]
-    assert rap["porcentaje"] == 20
-    assert rap["tope_reintegro"] == 12500
-    assert rap["fecha_fin"] == "2026-12-31"
-    assert rap["estado_auditoria"] == "Verificada"
+    # Rapanui se desdobla en 2 tiers (20% Plan Sueldo/Jubilados $12500 y 30% Singular $20000)
+    assert len(rapanuis) == 2
+    rap_por_pct = {p["porcentaje"]: p for p in rapanuis}
+    assert rap_por_pct[20]["segmento"] == "Plan Sueldo / Jubilados"
+    assert rap_por_pct[20]["tope_reintegro"] == 12500
+    assert rap_por_pct[20]["fecha_fin"] == "2026-12-31"
+    assert rap_por_pct[20]["estado_auditoria"] == "Verificada"
+
+    assert rap_por_pct[30]["segmento"] == "Patagonia Singular"
+    assert rap_por_pct[30]["tope_reintegro"] == 20000
+    assert rap_por_pct[30]["fecha_fin"] == "2026-12-31"
+    assert rap_por_pct[30]["estado_auditoria"] == "Verificada"
 
     # Awada toma Del 16/04/2026 al 31/12/2026 y Tope: $30000 y pasa a Verificada
     awa = por_comercio["Awada"]
@@ -258,7 +265,7 @@ def test_obtener_promos_patagonia_html_enriquece_fichas_y_mantiene_pendiente_si_
     assert mos["estado_auditoria"] == "Pendiente_verificacion"
 
     assert "fichas=3" in msg
-    assert "enriquecidas=2" in msg
+    assert "enriquecidas=3" in msg
     assert "err=1" in msg
 
 
