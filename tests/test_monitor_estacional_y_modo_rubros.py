@@ -179,6 +179,7 @@ def test_e2e_upsert_y_limpieza_corrigen_rubro_existente_modo_samsung_y_shoppings
             alerta_vencimiento TEXT,
             url_fuente TEXT,
             exclusiones_criticas TEXT,
+            zona_geografica TEXT DEFAULT 'Todo el país',
             estado_acumulable TEXT,
             detalle_acumulable TEXT,
             reportes INTEGER DEFAULT 0,

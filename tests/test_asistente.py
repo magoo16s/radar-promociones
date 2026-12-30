@@ -157,8 +157,12 @@ class TestConsultarPromosParaAsistente:
             bancos=["Banco Inexistente"],
         )
 
-        assert items == []
+        # No hay promos para el banco pedido -> cae a fallback cross-bank (nivel 2)
         assert filtros["total_disponibles"] == 0
+        assert filtros["nivel_match"] == 2
+        assert 1 <= len(items) <= 3
+        assert all(it["entidad"] != "Banco Inexistente" for it in items)
+        assert "Banco Inexistente" in (filtros.get("fallback_nota") or "")
 
     def test_respeta_filtro_de_monto_parametro_y_calcula_ahorro_y_division(
         self, monkeypatch, promos_sinteticas

@@ -1236,8 +1236,73 @@ _PALABRAS_CINE_2X1 = ("cine", "cinema", "2x1", "dos por uno")
 
 TOPE_MIN_VALIDO = 100
 TOPE_MAX_VALIDO = 5_000_000
+TOPE_REINTEGRO_ANOMALO_UMBRAL = 250_000
 TOPE_ANIO_ANOMALO_MIN = 2020
 TOPE_ANIO_ANOMALO_MAX = 2039
+
+_SEGMENTOS_GENERALES_NORM = {
+    "",
+    "cartera general",
+    "general",
+    "todos",
+    "todas",
+    "sin especificar",
+    "n/a",
+}
+
+_PATRONES_SEGMENTO_PAQUETE: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"\bpatagonia\s+singular\b", flags=re.IGNORECASE), "Patagonia Singular"),
+    (re.compile(r"\bselecta\b", flags=re.IGNORECASE), "Selecta"),
+    (re.compile(r"\bnivel\s*4\b", flags=re.IGNORECASE), "Nivel 4"),
+    (re.compile(r"\beminent\b", flags=re.IGNORECASE), "Éminent"),
+    (re.compile(r"\bidentite\b", flags=re.IGNORECASE), "Identité"),
+    (re.compile(r"\bblack\b(?!\s+friday\b)", flags=re.IGNORECASE), "Black"),
+    (re.compile(r"\bpreferencial\b", flags=re.IGNORECASE), "Preferencial"),
+    (re.compile(r"\bsignature\b", flags=re.IGNORECASE), "Signature"),
+    (re.compile(r"\bplatinum\b", flags=re.IGNORECASE), "Platinum"),
+    (re.compile(r"\bbuho(?:\s+one)?\b", flags=re.IGNORECASE), "Búho"),
+)
+
+
+def inferir_segmento_paquete(promo: dict) -> str:
+    """
+    Si `segmento` viene vacío, 'General' o 'Cartera General', infiere el paquete/segmento
+    a partir de menciones explícitas en `comercio`, `vigencia_detalle` o `exclusiones_criticas`.
+    Nunca pisa un segmento específico ya cargado.
+    """
+    if not isinstance(promo, dict):
+        return "Cartera General"
+    seg_actual = str(promo.get("segmento") or "").strip()
+    if normalizar_clave(seg_actual) not in _SEGMENTOS_GENERALES_NORM:
+        return seg_actual
+
+    texto_norm = normalizar_clave(
+        " ".join(
+            str(promo.get(k) or "")
+            for k in ("comercio", "vigencia_detalle", "exclusiones_criticas")
+        )
+    )
+    if not texto_norm:
+        return seg_actual or "Cartera General"
+
+    tiene_plan_sueldo = bool(re.search(r"\bplan\s+sueldo\b", texto_norm))
+    tiene_jubilados = bool(re.search(r"\bjubilad[oa]s?\b", texto_norm))
+    if tiene_plan_sueldo and tiene_jubilados:
+        return "Plan Sueldo / Jubilados"
+    if tiene_plan_sueldo:
+        return "Plan Sueldo"
+    if tiene_jubilados:
+        return "Jubilados"
+
+    ent_norm = normalizar_clave(str(promo.get("entidad") or ""))
+    if "patagonia" in ent_norm and re.search(r"\bsingular\b", texto_norm):
+        return "Patagonia Singular"
+
+    for patron, etiqueta in _PATRONES_SEGMENTO_PAQUETE:
+        if patron.search(texto_norm):
+            return etiqueta
+
+    return seg_actual or "Cartera General"
 
 _RE_PROMO_2X1 = re.compile(r"\b(?:2\s*x\s*1|dos\s+por\s+uno)\b", flags=re.IGNORECASE)
 _RE_PCT_EXPLICITO = re.compile(r"(?<!\d)(\d{1,3})(?:[.,](\d{1,2}))?\s*%")
@@ -1384,11 +1449,16 @@ def validar_porcentaje_vs_vigencia_detalle(pm: dict) -> Tuple[bool, str, List[fl
 
 
 def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
-    """Valida y sanea porcentaje, tope y rubro antes de persistir en Turso."""
+    """Valida y sanea porcentaje, tope, segmento y rubro antes de persistir en Turso."""
     motivos: list[str] = []
     if not isinstance(promo, dict):
         return {}, ["promo_no_dict"]
     out = dict(promo)
+
+    # Respetar filas en revisión sin pisar campos curados ni reactivarlas
+    if int(out.get("en_revision") or 0) == 1:
+        out["en_revision"] = 1
+        return out, ["en_revision_protegida"]
 
     comercio = str(out.get("comercio") or "").strip()
     rubro = str(out.get("rubro") or "").strip()
@@ -1461,8 +1531,26 @@ def sanear_promo_antes_de_turso(promo: dict) -> tuple[dict, list[str]]:
     tope_anom, motivo_tope_anom = es_tope_anomalo(tope)
     if tope_anom:
         motivos.append(f"tope_anomalo_anulado:{motivo_tope_anom}")
+        print(
+            f"[WARN][SANEAMIENTO] Tope anómalo ({motivo_tope_anom}) en "
+            f"{out.get('entidad') or '?'} · {comercio or '?'}: {tope} -> 0"
+        )
+        tope = 0
+    elif tope >= TOPE_REINTEGRO_ANOMALO_UMBRAL:
+        motivos.append(f"tope_anomalo_excesivo:{tope}")
+        print(
+            f"[WARN][SANEAMIENTO] Tope excesivo (>= {TOPE_REINTEGRO_ANOMALO_UMBRAL}) en "
+            f"{out.get('entidad') or '?'} · {comercio or '?'}: {tope} -> 0"
+        )
         tope = 0
     out["tope_reintegro"] = tope
+
+    seg_previo = str(out.get("segmento") or "").strip()
+    seg_inferido = inferir_segmento_paquete(out)
+    if seg_inferido and normalizar_clave(seg_inferido) != normalizar_clave(seg_previo):
+        if normalizar_clave(seg_inferido) not in _SEGMENTOS_GENERALES_NORM:
+            out["segmento"] = seg_inferido
+            motivos.append(f"segmento_inferido:{seg_inferido}")
 
     sin_tope_ok = tope == 0 and any(f in texto_legal for f in _FRASES_SIN_TOPE)
     if tope == 0 and not sin_tope_ok and pct > 0:
@@ -1541,6 +1629,12 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
             f"{entidad} · {comercio}: {tope_reintegro} -> 0"
         )
         tope_reintegro = 0
+    elif tope_reintegro >= TOPE_REINTEGRO_ANOMALO_UMBRAL:
+        print(
+            f"[GUARDRAIL] Tope excesivo anulado (>= {TOPE_REINTEGRO_ANOMALO_UMBRAL}) en "
+            f"{entidad} · {comercio}: {tope_reintegro} -> 0"
+        )
+        tope_reintegro = 0
 
     cuotas_raw = pm.get("cuotas_sin_interes", 0)
     if isinstance(cuotas_raw, bool):
@@ -1571,7 +1665,15 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         )
 
     tipo_entidad = str(pm.get("tipo_entidad") or "").strip() or inferir_tipo_entidad(entidad)
-    segmento = str(pm.get("segmento") or "").strip() or "Cartera General"
+    segmento = inferir_segmento_paquete(
+        {
+            "entidad": entidad,
+            "segmento": pm.get("segmento"),
+            "comercio": comercio,
+            "vigencia_detalle": pm.get("vigencia_detalle"),
+            "exclusiones_criticas": pm.get("exclusiones_criticas"),
+        }
+    )
     rubro = normalizar_rubro(str(pm.get("rubro") or "Otros"))
     dias_semana = str(pm.get("dias_semana") or "").strip() or "Todos los días"
     frecuencia_tope = str(pm.get("frecuencia_tope") or "").strip() or "Por mes"

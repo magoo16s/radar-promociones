@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 import sqlite3
 from unittest.mock import patch
 
@@ -227,6 +228,10 @@ def test_e2e_normalizacion_sin_tope_solo_cuotas_y_proteccion_playdigital(monkeyp
         """
     )
 
+    fecha_futura_corta = (datetime.now(apt.TZ_AR) + timedelta(days=10)).strftime("%Y-%m-%d")
+    fecha_futura_media = (datetime.now(apt.TZ_AR) + timedelta(days=30)).strftime("%Y-%m-%d")
+    fecha_futura_larga = (datetime.now(apt.TZ_AR) + timedelta(days=60)).strftime("%Y-%m-%d")
+
     conn.executemany(
         """
         INSERT INTO promociones (
@@ -241,32 +246,32 @@ def test_e2e_normalizacion_sin_tope_solo_cuotas_y_proteccion_playdigital(monkeyp
             (
                 238, "Banco Ciudad", "Farmacias y Perfumerías", "Rouge",
                 10, 0, "Por mes", 12,
-                "Sin tope, 12 cuotas sin interés", "API Banco Ciudad", "2026-12-31",
+                "Sin tope, 12 cuotas sin interés", "API Banco Ciudad", fecha_futura_corta,
                 "https://www.bancociudad.com.ar/beneficios/", "Verificada_parcial",
             ),
             (
                 944, "Banco Macro", "Librería", "Yenny",
                 10, 0, "Por mes", 3,
-                "10% reintegro y 3 cuotas sin interés. Sin tope. Presencial.", "Portal Macro", "2027-01-31",
+                "10% reintegro y 3 cuotas sin interés. Sin tope. Presencial.", "Portal Macro", fecha_futura_media,
                 "https://www.macro.com.ar/beneficios", "Verificada_parcial",
             ),
             (
                 945, "Banco Macro", "Librería", "El Ateneo",
                 10, 0, "Por mes", 3,
-                "10% reintegro y 3 cuotas sin interés. Sin tope. Presencial.", "Portal Macro", "2027-01-31",
+                "10% reintegro y 3 cuotas sin interés. Sin tope. Presencial.", "Portal Macro", fecha_futura_media,
                 "https://www.macro.com.ar/beneficios", "Verificada_parcial",
             ),
             # Caso 2: solo cuotas sin interés (pct=0, cuotas>0 o texto cuotas, fecha_fin presente) -> 'Verificada'
             (
                 537, "Banco Ciudad", "Electro y Tecnología", "Tienda Ciudad",
                 0, 0, "Por mes", 18,
-                "Hasta en 18 cuotas sin interés en productos seleccionados", "API Banco Ciudad", "2027-01-31",
+                "Hasta en 18 cuotas sin interés en productos seleccionados", "API Banco Ciudad", fecha_futura_media,
                 "https://www.bancociudad.com.ar/beneficios/", "Verificada_parcial",
             ),
             (
                 599, "Banco Ciudad", "Deportes y Calzado", "Bici Urbana",
                 0, 0, "Por mes", 0,
-                "24 cuotas sin interés.", "API Banco Ciudad", "2026-12-31",
+                "24 cuotas sin interés.", "API Banco Ciudad", fecha_futura_corta,
                 "https://www.bancociudad.com.ar/beneficios/", "Verificada_parcial",
             ),
             # Solo cuotas SIN fecha_fin -> debe mantenerse Verificada_parcial
@@ -280,25 +285,25 @@ def test_e2e_normalizacion_sin_tope_solo_cuotas_y_proteccion_playdigital(monkeyp
             (
                 402, "Banco Macro", "Combustibles", "Combustibles WICO",
                 15, 0, "Por transacción", 0,
-                "15% de reintegro", "API PlayDigital", "2027-03-11",
+                "15% de reintegro", "API PlayDigital", fecha_futura_larga,
                 "https://www.macro.com.ar/beneficios", "Verificada_parcial",
             ),
             (
                 963, "Banco Macro", "Supermercados", "Coto",
                 25, 0, "Por mes", 0,
-                "25% de reintegro", "API PlayDigital", "2027-02-28",
+                "25% de reintegro", "API PlayDigital", fecha_futura_larga,
                 "https://www.macro.com.ar/beneficios", "Verificada_parcial",
             ),
             (
                 318, "Banco Macro", "Supermercados", "Diarco Barrio",
                 20, 0, "Por mes", 0,
-                "20% de reintegro", "API PlayDigital", "2026-12-27",
+                "20% de reintegro", "API PlayDigital", fecha_futura_corta,
                 "https://www.macro.com.ar/beneficios", "Verificada_parcial",
             ),
             (
                 337, "Banco Macro", "Supermercados", "Diarco Pueblo",
                 20, 0, "Por mes", 0,
-                "20% de reintegro", "API PlayDigital", "2026-12-27",
+                "20% de reintegro", "API PlayDigital", fecha_futura_corta,
                 "https://www.macro.com.ar/beneficios", "Verificada_parcial",
             ),
         ],

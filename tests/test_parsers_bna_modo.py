@@ -107,8 +107,8 @@ class TestParserBancoNacion:
     def test_parsear_bna_directo_topes_con_puntos_cuotas_vencidas_y_dedup(self):
         texto = "\n".join([
             "- Coto [Supermercados]: 30% de descuento y 3 cuotas sin interés | Tope $15.000 | Miércoles | hasta 2026-12-31 | Banco Nación",
-            # Duplicado exacto (mismo comercio, pct, tope) -> debe deduplicarse
-            "- coto [Supermercados]: 30% de descuento | Tope $15.000 | Miércoles | hasta 2026-12-31 | Banco Nación",
+            # Duplicado exacto (mismo comercio, pct, cuotas, tope) -> debe deduplicarse
+            "- coto [Supermercados]: 30% de descuento y 3 cuotas sin interés | Tope $15.000 | Miércoles | hasta 2026-12-31 | Banco Nación",
             # Vencida respecto a hoy_iso -> debe filtrarse
             "- Carrefour [Supermercados]: 25% de descuento | Tope $10.000 | Jueves | hasta 2026-11-30 | Banco Nación",
             # Porcentaje fuera de rango (>80%) -> debe filtrarse
