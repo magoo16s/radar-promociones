@@ -1660,6 +1660,7 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
     if porcentaje < 0 or porcentaje > 100:
         return None
 
+    fuente_pm = str(pm.get("fuente") or "").strip()
     tope_raw = pm.get("tope_reintegro", 0)
     if isinstance(tope_raw, bool):
         tope_reintegro = 0
@@ -1676,11 +1677,15 @@ def preparar_promo_para_guardado(pm: Any, hoy_iso: str = "") -> Optional[dict]:
         )
         tope_reintegro = 0
     elif tope_reintegro >= TOPE_REINTEGRO_ANOMALO_UMBRAL:
-        print(
-            f"[GUARDRAIL] Tope excesivo anulado (>= {TOPE_REINTEGRO_ANOMALO_UMBRAL}) en "
-            f"{entidad} · {comercio}: {tope_reintegro} -> 0"
-        )
-        tope_reintegro = 0
+        if not (
+            _es_fuente_tope_estructurado_confiable(fuente_pm)
+            and tope_reintegro <= TOPE_REINTEGRO_API_ESTRUCTURADA_MAX
+        ):
+            print(
+                f"[GUARDRAIL] Tope excesivo anulado (>= {TOPE_REINTEGRO_ANOMALO_UMBRAL}) en "
+                f"{entidad} · {comercio}: {tope_reintegro} -> 0"
+            )
+            tope_reintegro = 0
 
     cuotas_raw = pm.get("cuotas_sin_interes", 0)
     if isinstance(cuotas_raw, bool):
@@ -2477,8 +2482,7 @@ _REGLAS_RUBRO_PLAYDIGITAL_TAGS: Tuple[Tuple[re.Pattern, str], ...] = (
     (re.compile(r"\b(?:electro|tecnologia|celulares|informatica|computacion|electrodomesticos)\b", re.I), "Electro y Tecnología"),
     (re.compile(r"\b(?:hogar|deco|decoracion|muebles|colchones|sommier|construccion|pinturerias?|ferreterias?|sanitarios|bazar|blanqueria|jardin)\b", re.I), "Hogar y Construcción"),
     (re.compile(r"\b(?:jugueterias?|juguetes)\b", re.I), "Jugueterías"),
-    (re.compile(r"\b(?:librerias?|libros|papeleria)\b", re.I), "Librería"),
-    (re.compile(r"\b(?:cines?|teatros?|espectaculos?|shows?|recitales?|entretenimiento|ocio|balnearios?)\b", re.I), "Cines, Librerías y Ocio"),
+    (re.compile(r"\b(?:librerias?|libros|papeleria|cines?|teatros?|espectaculos?|shows?|recitales?|entretenimiento|ocio|balnearios?)\b", re.I), "Cines, Librerías y Ocio"),
     (re.compile(r"\b(?:turismo|viajes|hoteles?|vuelos|pasajes|aereos|alojamiento)\b", re.I), "Turismo"),
     (re.compile(r"\b(?:mascotas?|veterinarias?|pet\s*shops?|forrajeria)\b", re.I), "Mascotas"),
     (re.compile(r"\b(?:transporte|telepase|sube|peajes?|automotor|neumaticos|gomerias?|talleres?|lubricentros?)\b", re.I), "Transporte y Movilidad"),
@@ -2564,8 +2568,6 @@ def _inferir_rubro_playdigital_desde_card(
         if mc == 13:
             if 15 in subs and 20 not in subs:
                 return "Jugueterías"
-            if 20 in subs and 15 not in subs:
-                return "Librería"
             return "Cines, Librerías y Ocio"
         if mc == 14:
             if 7 in subs and 31 not in subs and 57 not in subs:
@@ -5406,6 +5408,8 @@ def _parsear_playdigital_directo(
             rubro_final = _inferir_rubro_playdigital_desde_card(search_tags=tags_meta) or "Otros"
         else:
             rubro_final = rubro_inferido
+        if rubro_final in ("Cine", "Librería"):
+            rubro_final = "Cines, Librerías y Ocio"
 
         promos.append({
             "entidad": entidad,

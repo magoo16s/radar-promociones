@@ -220,3 +220,57 @@ class TestMapeoCategoriasPlayDigital:
         }
         for r in rubros.values():
             assert r in apt.RUBROS_VALIDOS
+
+    def test_unifica_cine_y_libreria_en_playdigital_y_en_api_promos(self, monkeypatch):
+        payload = {
+            "metadata": {"pagination": {"page": 1, "page_results": 3, "total_pages": 1, "total_results": 3}},
+            "data": {
+                "cards": [
+                    {
+                        "slug": "lib-1", "days_of_week": "LMXJVSD", "stop_date": "2027-03-31",
+                        "categories_whitelist": {"categories": [{"map_category": 13, "sub_categories": [20]}]},
+                        "content": {"row": [{"text": "Estación del Libro"}, {"text": "20% de reintegro"}, {"text": "15000"}, {"text": "Macro"}]},
+                    },
+                    {
+                        "slug": "lib-2", "days_of_week": "LMXJVSD", "stop_date": "2027-03-31",
+                        "categories_whitelist": {"categories": [{"map_category": 15, "sub_categories": [11]}]},
+                        "search_tags": ["macro", "libreria"],
+                        "content": {"row": [{"text": "Ateneo Local"}, {"text": "15% de reintegro"}, {"text": "10000"}, {"text": "Macro"}]},
+                    },
+                    {
+                        "slug": "cine-1", "days_of_week": "V", "stop_date": "2027-03-31",
+                        "categories_whitelist": {"categories": [{"map_category": 14, "sub_categories": [9]}]},
+                        "content": {"row": [{"text": "Cinemark"}, {"text": "30% de reintegro"}, {"text": "10000"}, {"text": "Macro"}]},
+                    },
+                ]
+            },
+        }
+        monkeypatch.setattr(apt.requests, "get", lambda *a, **k: _mock_response(200, json_data=payload))
+
+        ok, _, texto = apt._consultar_playdigital_api("uuid-macro", "Macro", limit=100)
+        assert ok is True
+        promos = apt._parsear_playdigital_directo(
+            entidad="Banco Macro",
+            tipo_entidad="Banco",
+            url_fuente="https://www.macro.com.ar/beneficios",
+            texto_web=texto,
+            hoy_iso="2026-12-30",
+        )
+        assert all(p["rubro"] == "Cines, Librerías y Ocio" for p in promos)
+
+        # Verificar también en GET /promos que filas históricas en Turso ('Cine', 'Librería')
+        # se unifican y responden bajo el filtro 'Cines, Librerías y Ocio'
+        filas_turso = [
+            {"id": 1, "entidad": "Banco Macro", "tipo_entidad": "Banco", "segmento": "Cartera General", "rubro": "Cine", "comercio": "Hoyts", "dias_semana": "Viernes", "porcentaje": 50, "tope_reintegro": 15000, "frecuencia_tope": "Por mes", "vigencia_detalle": "50%", "estado_auditoria": "Verificada", "en_revision": 0, "activa": 1, "zona_geografica": "Todo el país"},
+            {"id": 2, "entidad": "Banco Macro", "tipo_entidad": "Banco", "segmento": "Cartera General", "rubro": "Librería", "comercio": "Yenny", "dias_semana": "Jueves", "porcentaje": 20, "tope_reintegro": 12000, "frecuencia_tope": "Por mes", "vigencia_detalle": "20%", "estado_auditoria": "Verificada", "en_revision": 0, "activa": 1, "zona_geografica": "Todo el país"},
+            {"id": 3, "entidad": "Banco Macro", "tipo_entidad": "Banco", "segmento": "Cartera General", "rubro": "Cines, Librerías y Ocio", "comercio": "Show LP", "dias_semana": "Sábado", "porcentaje": 25, "tope_reintegro": 20000, "frecuencia_tope": "Por mes", "vigencia_detalle": "25%", "estado_auditoria": "Verificada", "en_revision": 0, "activa": 1, "zona_geografica": "Todo el país"},
+            {"id": 4, "entidad": "Banco Macro", "tipo_entidad": "Banco", "segmento": "Cartera General", "rubro": "Supermercados", "comercio": "Coto", "dias_semana": "Martes", "porcentaje": 25, "tope_reintegro": 20000, "frecuencia_tope": "Por mes", "vigencia_detalle": "25%", "estado_auditoria": "Verificada", "en_revision": 0, "activa": 1, "zona_geografica": "Todo el país"},
+        ]
+        monkeypatch.setattr(api_promos, "get_promos_vigentes", lambda: filas_turso)
+        client = TestClient(api_promos.app)
+        resp = client.get("/promos", params={"rubro": "Cines, Librerías y Ocio"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 3
+        assert {it["comercio"] for it in body["items"]} == {"Hoyts", "Yenny", "Show LP"}
+        assert all(it["rubro"] == "Cines, Librerías y Ocio" for it in body["items"])

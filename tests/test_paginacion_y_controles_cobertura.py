@@ -399,6 +399,29 @@ class TestDiffSaltosSnapshot:
         lines_alerta = cob.formatear_alertas_cobertura(diag_nuevo)
         assert any("Alpasion" in ln and "[conocidos=1]" in ln for ln in lines_alerta)
 
+    def test_snapshot_legacy_sin_clave_saltos_se_trata_como_baseline_inicial(self):
+        promos = [
+            {"id": 1, "entidad": "Banco Macro", "comercio": "Alba La Pergola", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 1", "activa": 1, "en_revision": 0},
+            {"id": 2, "entidad": "Banco Macro", "comercio": "Alba La Pergola", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 2", "activa": 1, "en_revision": 0},
+            {"id": 3, "entidad": "Banco Macro", "comercio": "Alba La Pergola", "dias_semana": "Todos los días", "segmento": "Selecta · Nivel 4", "activa": 1, "en_revision": 0},
+        ]
+        snapshot_legacy = {
+            "fecha": "2026-12-29",
+            "por_entidad": {"Banco Macro": 120},
+        }
+        for eval_global in (True, False):
+            diag = cob.verificar_cobertura_y_niveles(
+                promos,
+                config={},
+                snapshot_anterior=snapshot_legacy,
+                evaluar_cobertura_global=eval_global,
+            )
+            assert diag["saltos_baseline_inicial"] is True
+            assert diag["saltos_nivel_nuevos"] == []
+            assert diag["saltos_conocidos"] == 1
+            assert diag["ok"] is True
+            assert cob.formatear_alertas_cobertura(diag) == []
+
     def test_detecta_truncamiento_limit_igual_recibidas_sin_metadata(self):
         truncs = cob.detectar_truncamientos_api([
             {"fuente": "API PlayDigital", "entidad": "BBVA", "limit_usado": 60, "recibidas": 60, "paginas_leidas": 1},

@@ -271,11 +271,21 @@ RUBROS_CERCANOS = {
 _RUBRO_CANONICO_MAP = {
     "combustible": "Combustibles",
     "combustibles": "Combustibles",
+    "cine": "Cines, Librerías y Ocio",
+    "cines": "Cines, Librerías y Ocio",
+    "libreria": "Cines, Librerías y Ocio",
+    "librerias": "Cines, Librerías y Ocio",
+    "cines, librerias y ocio": "Cines, Librerías y Ocio",
 }
 
 _RUBROS_EQUIVALENTES_FILTRO = {
     "combustible": ("combustibles", "combustible"),
     "combustibles": ("combustibles", "combustible"),
+    "cines, librerias y ocio": ("cines, librerias y ocio", "cine", "cines", "libreria", "librerias"),
+    "cine": ("cines, librerias y ocio", "cine", "cines", "libreria", "librerias"),
+    "cines": ("cines, librerias y ocio", "cine", "cines", "libreria", "librerias"),
+    "libreria": ("cines, librerias y ocio", "cine", "cines", "libreria", "librerias"),
+    "librerias": ("cines, librerias y ocio", "cine", "cines", "libreria", "librerias"),
 }
 
 

@@ -492,8 +492,9 @@ def verificar_cobertura_y_niveles(
         prev_claves = {str(c) for c in snapshot_anterior["saltos_nivel_claves"]}
         saltos_nivel_nuevos = [s for s in saltos_nivel if _clave_salto_nivel(s) not in prev_claves]
         saltos_nivel_conocidos = [s for s in saltos_nivel if _clave_salto_nivel(s) in prev_claves]
-    elif evaluar_cobertura_global:
-        # Primera corrida o entorno efímero sin snapshot previo: guardar baseline sin spamear alertas
+    elif evaluar_cobertura_global or isinstance(snapshot_anterior, dict):
+        # Primera corrida, entorno efímero sin snapshot o snapshot legacy sin saltos_nivel_claves:
+        # guardar baseline inicial sin spamear falsas alertas
         saltos_baseline_inicial = True
         saltos_nivel_nuevos = []
         saltos_nivel_conocidos = list(saltos_nivel)

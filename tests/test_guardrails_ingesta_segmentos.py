@@ -69,6 +69,29 @@ class TestGuardrailTopeExcesivo:
         assert f"tope_alto_respaldado_api:{tope_real_api}" in motivos
         assert not any(m.startswith("tope_anomalo") for m in motivos)
 
+        # El segundo guardrail en preparar_promo_para_guardado también debe preservarlo
+        preparada = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-30")
+        assert preparada is not None
+        assert preparada["tope_reintegro"] == tope_real_api
+
+    @pytest.mark.parametrize("fuente_no_estructurada", ["Portal Personal Pay", "Actualización Automática Gemini", ""])
+    def test_preparar_bloquea_tope_300k_en_fuentes_no_estructuradas(self, fuente_no_estructurada):
+        promo = {
+            "entidad": "Personal Pay",
+            "comercio": "Supermercados Día",
+            "rubro": "Supermercados",
+            "segmento": "Cartera General",
+            "porcentaje": 15,
+            "tope_reintegro": 300_000,
+            "frecuencia_tope": "Por mes",
+            "vigencia_detalle": "15% de reintegro",
+            "fuente": fuente_no_estructurada,
+            "fecha_fin": "2027-03-31",
+        }
+        preparada = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-30")
+        assert preparada is not None
+        assert preparada["tope_reintegro"] == 0
+
     def test_sanear_bloquea_tope_desproporcionado_incluso_en_api_estructurada(self):
         promo = {
             "entidad": "Banco Macro",
@@ -85,6 +108,10 @@ class TestGuardrailTopeExcesivo:
         saneada, motivos = apt.sanear_promo_antes_de_turso(promo)
         assert saneada["tope_reintegro"] == 0
         assert "tope_anomalo_excesivo:3000000" in motivos
+
+        preparada = apt.preparar_promo_para_guardado(promo, hoy_iso="2026-12-30")
+        assert preparada is not None
+        assert preparada["tope_reintegro"] == 0
 
 
 class TestInferenciaSegmentoPaquete:
