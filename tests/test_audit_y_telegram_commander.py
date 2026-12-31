@@ -62,22 +62,23 @@ def _exec_en_sqlite(conn: sqlite3.Connection, stmts: list[dict]) -> list[dict]:
 
 
 class TestAuditAndCuratePromos:
-    def test_seleccion_pendientes_incluye_cero_y_null_excluye_sin_tope_y_curadas(self, monkeypatch):
+    def test_seleccion_pendientes_incluye_cero_y_null_excluye_sin_tope_solo_cuotas_y_curadas(self, monkeypatch):
         conn = _crear_db_promociones()
         conn.executemany(
             """
             INSERT INTO promociones (
-                entidad, comercio, porcentaje, tope_reintegro, frecuencia_tope,
+                entidad, comercio, porcentaje, cuotas_sin_interes, tope_reintegro, frecuencia_tope,
                 vigencia_detalle, activa, en_revision, estado_auditoria
-            ) VALUES (?, ?, 20, ?, ?, ?, 1, ?, 'Verificada')
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'Verificada')
             """,
             [
-                ("Mercado Pago", "Promo NULL pendiente", None, "Consultar", "Hasta 2027-01-31", 0),
-                ("Mercado Pago", "Promo Cero pendiente", 0, "Consultar en app", "Hasta 2027-01-31", 0),
-                ("Cuenta DNI", "Promo Cero Sin Tope", 0, "Sin tope", "20% off · Sin tope", 0),
-                ("Banco Macro", "Promo Cero Sin Limite Legal", 0, "Consultar", "Descuento sin límite de reintegro", 0),
-                ("Banco Galicia", "Promo Ya Curada", 15000, "Por mes", "Tope $15.000", 0),
-                ("Mercado Pago", "Promo En Revision", 0, "Consultar", "Hasta 2027-01-31", 1),
+                ("Mercado Pago", "Promo NULL pendiente", 20, 0, None, "Consultar", "Hasta 2027-01-31", 0),
+                ("Mercado Pago", "Promo Cero pendiente", 20, 0, 0, "Consultar en app", "Hasta 2027-01-31", 0),
+                ("Banco Macro", "Promo Solo Cuotas", 0, 6, 0, "Consultar", "6 cuotas sin interés", 0),
+                ("Cuenta DNI", "Promo Cero Sin Tope", 20, 0, 0, "Sin tope", "20% off · Sin tope", 0),
+                ("Banco Macro", "Promo Cero Sin Limite Legal", 20, 0, 0, "Consultar", "Descuento sin límite de reintegro", 0),
+                ("Banco Galicia", "Promo Ya Curada", 20, 0, 15000, "Por mes", "Tope $15.000", 0),
+                ("Mercado Pago", "Promo En Revision", 20, 0, 0, "Consultar", "Hasta 2027-01-31", 1),
             ],
         )
         conn.commit()
@@ -88,8 +89,84 @@ class TestAuditAndCuratePromos:
         assert comercios == ["Promo NULL pendiente", "Promo Cero pendiente"]
         assert stats["total_sin_tope_null"] == 1
         assert stats["total_tope_cero_sin_confirmar"] == 1
+        assert stats["total_solo_cuotas"] == 1
         assert stats["total_explicito_sin_tope"] == 2
         assert stats["total_en_revision"] == 1
+
+        # /topes también debe excluir 'Promo Solo Cuotas' y mostrar el conteo excluido
+        out_topes = tg.cmd_topes(audit_json_path=Path("/nonexistent/audit_last.json"))
+        assert "Promo Solo Cuotas" not in out_topes
+        assert "Promo Cero pendiente" in out_topes
+        assert "solo cuotas excluidas=1" in out_topes
+
+    def test_circuit_breaker_gemini_403_avisa_una_sola_vez_y_registra_proveedor_claude(
+        self, monkeypatch, tmp_path: Path, capsys
+    ):
+        conn = _crear_db_promociones()
+        conn.executemany(
+            """
+            INSERT INTO promociones (
+                entidad, comercio, porcentaje, cuotas_sin_interes, tope_reintegro, frecuencia_tope,
+                vigencia_detalle, activa, en_revision, estado_auditoria
+            ) VALUES ('Mercado Pago', ?, 20, 0, 0, 'Consultar', ?, 1, 0, 'Verificada')
+            """,
+            [
+                ("Comercio A", "20% off · Tope $10.000 por semana"),
+                ("Comercio B", "20% off · Tope $15.000 por mes"),
+                ("Comercio C", "20% off · Consultar condiciones"),
+            ],
+        )
+        conn.commit()
+        monkeypatch.setattr(auditor, "load_dotenv", lambda *a, **kw: None)
+        monkeypatch.setenv("GEMINI_API_KEY", "bad-key")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "good-claude-key")
+        monkeypatch.setattr(auditor, "turso_exec", lambda stmts, timeout=30: _exec_en_sqlite(conn, stmts))
+
+        gemini_calls = []
+        claude_calls = []
+
+        class _Auth403Error(Exception):
+            status_code = 403
+
+        def _fake_gemini(*args, **kwargs):
+            gemini_calls.append(1)
+            raise _Auth403Error("403 PERMISSION_DENIED: invalid API key")
+
+        def _fake_claude(prompt: str, **kwargs):
+            claude_calls.append(1)
+            if "$10.000" in prompt:
+                return json.dumps({"tope_reintegro": 10000, "frecuencia_tope": "Por semana", "evidencia": "Tope $10.000"})
+            if "$15.000" in prompt:
+                return json.dumps({"tope_reintegro": 15000, "frecuencia_tope": "Por mes", "evidencia": "Tope $15.000"})
+            return json.dumps({"tope_reintegro": None, "frecuencia_tope": None, "evidencia": None})
+
+        monkeypatch.setattr(auditor, "_llamar_gemini_texto", _fake_gemini)
+        monkeypatch.setattr(auditor, "_llamar_claude_texto", _fake_claude)
+
+        enviados = []
+        monkeypatch.setattr(auditor, "enviar_resumen_telegram", lambda txt: (enviados.append(txt) or True))
+
+        report_file = tmp_path / "audit_last.json"
+        rc = auditor.main(["--dry-run", "--limit", "5", "--report-path", str(report_file)])
+        assert rc == 0
+
+        # Gemini solo se llamó 1 vez (circuit-breaker), Claude atendió las 3 promos
+        assert len(gemini_calls) == 1
+        assert len(claude_calls) == 3
+
+        stdout = capsys.readouterr().out
+        assert stdout.count("Circuit-breaker IA:") == 1
+
+        reporte = json.loads(report_file.read_text(encoding="utf-8"))
+        assert reporte["gemini_circuit_breaker"]["activado"] is True
+        assert "403" in reporte["gemini_circuit_breaker"]["motivo"]
+        assert reporte["proveedores_usados"] == {"gemini": 0, "claude": 3, "ninguno": 0}
+        assert len(reporte["sugerencias"]) == 2
+        assert len(reporte["sin_evidencia"]) == 1
+        assert all(item["proveedor"] == "claude" for item in reporte["sugerencias"] + reporte["sin_evidencia"])
+        assert len(enviados) == 1
+        assert "403" in enviados[0]
+        assert "claude=3" in enviados[0]
 
     def test_extraer_tope_con_ia_acepta_monto_explicito_y_rechaza_alucinacion(self, monkeypatch):
         promo_con_tope = {
@@ -103,13 +180,14 @@ class TestAuditAndCuratePromos:
             "llamar_ia_con_fallback",
             lambda *a, **kw: (
                 json.dumps({"tope_reintegro": 12000, "frecuencia_tope": "Por semana", "evidencia": "Tope $12.000"}),
-                "gemini-3.5-flash-lite",
+                "gemini",
             ),
         )
         res_ok = auditor.extraer_tope_con_ia(promo_con_tope)
         assert res_ok["confiable"] is True
         assert res_ok["tope_reintegro"] == 12000
         assert res_ok["frecuencia_tope"] == "Por semana"
+        assert res_ok["proveedor"] == "gemini"
 
         # Si el LLM inventa un monto que NO aparece en el texto -> guardrail lo descarta
         promo_sin_monto = {
@@ -243,9 +321,10 @@ class TestTelegramCommander:
                     "total_activas": 3885,
                     "total_en_revision": 1,
                     "total_sin_tope_null": 0,
-                    "total_tope_cero_sin_confirmar": 1096,
+                    "total_tope_cero_sin_confirmar": 931,
                     "total_explicito_sin_tope": 428,
-                    "total_pendientes": 1096,
+                    "total_solo_cuotas": 165,
+                    "total_pendientes": 931,
                 },
             ),
         )
@@ -256,7 +335,8 @@ class TestTelegramCommander:
         )
         assert "HTTP 200" in out
         assert "Activas: 3885" in out
-        assert "Tope=0 sin confirmar: 1096" in out
+        assert "Tope=0 sin confirmar: 931" in out
+        assert "solo cuotas=165" in out
         assert "TMP MP OK" in out
         assert "TMP SANTANDER OK" in out
         assert "TMP LUNES OK" in out

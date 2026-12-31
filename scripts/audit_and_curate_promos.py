@@ -27,6 +27,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -69,6 +70,19 @@ _SQL_ES_SIN_TOPE = (
     f"OR {_SQL_TEXTO_TOPE_LOWER} LIKE '%sin límite%' "
     f"OR {_SQL_TEXTO_TOPE_LOWER} LIKE '%sin limite%')"
 )
+
+_SQL_ES_SOLO_CUOTAS = (
+    "(COALESCE(porcentaje, 0) = 0 AND COALESCE(cuotas_sin_interes, 0) > 0)"
+)
+
+
+@dataclass
+class EstadoCircuitoIA:
+    """Circuit-breaker por corrida para desactivar Gemini ante 401/403."""
+
+    gemini_deshabilitado: bool = False
+    motivo_gemini: Optional[str] = None
+    aviso_emitido: bool = False
 
 _SCHEMA_TOPE_JSON: Dict[str, Any] = {
     "type": "object",
@@ -125,11 +139,25 @@ def es_promo_sin_tope_explicito(promo: Dict[str, Any]) -> bool:
     return any(frase in blob for frase in _SIN_TOPE_FRASES)
 
 
+def es_promo_solo_cuotas(promo: Dict[str, Any]) -> bool:
+    """Devuelve True si la promo es exclusivamente cuotas sin interés (porcentaje = 0 y cuotas > 0)."""
+    try:
+        pct = float(promo.get("porcentaje") or 0)
+    except (TypeError, ValueError):
+        pct = 0.0
+    try:
+        cuotas = int(promo.get("cuotas_sin_interes") or 0)
+    except (TypeError, ValueError):
+        cuotas = 0
+    return pct == 0.0 and cuotas > 0
+
+
 def es_promo_pendiente_tope(promo: Dict[str, Any]) -> bool:
     """
     Criterio unificado para detectar promos visibles sin tope confirmado:
       - en_revision == 0
-      - tope_reintegro IS NULL, o bien tope_reintegro == 0 sin mención explícita de 'sin tope'.
+      - tope_reintegro IS NULL, o bien tope_reintegro == 0 sin mención explícita de
+        'sin tope' y sin ser exclusivamente cuotas sin interés (porcentaje = 0 y cuotas > 0).
     Nunca incluye filas con tope_reintegro > 0 ni filas con en_revision = 1.
     """
     if int(promo.get("en_revision") or 0) == 1:
@@ -143,7 +171,9 @@ def es_promo_pendiente_tope(promo: Dict[str, Any]) -> bool:
         return False
     if tope_val > 0:
         return False
-    return not es_promo_sin_tope_explicito(promo)
+    if es_promo_sin_tope_explicito(promo) or es_promo_solo_cuotas(promo):
+        return False
+    return True
 
 
 def turso_exec(statements: Sequence[Dict[str, Any]], timeout: int = 30) -> List[Dict[str, Any]]:
@@ -248,6 +278,15 @@ def consultar_promos_sin_tope(limit: int = DEFAULT_LIMIT) -> Tuple[List[Dict[str
                                   AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'
                                   AND tope_reintegro = 0
                                   AND NOT {_SQL_ES_SIN_TOPE}
+                                  AND {_SQL_ES_SOLO_CUOTAS}
+                            THEN 1 ELSE 0 END
+                        ) AS total_solo_cuotas,
+                        SUM(
+                            CASE WHEN COALESCE(en_revision, 0) = 0
+                                  AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'
+                                  AND tope_reintegro = 0
+                                  AND NOT {_SQL_ES_SIN_TOPE}
+                                  AND NOT {_SQL_ES_SOLO_CUOTAS}
                             THEN 1 ELSE 0 END
                         ) AS total_tope_cero_sin_confirmar
                     FROM promociones
@@ -272,6 +311,7 @@ def consultar_promos_sin_tope(limit: int = DEFAULT_LIMIT) -> Tuple[List[Dict[str
                         OR (
                           tope_reintegro = 0
                           AND NOT {_SQL_ES_SIN_TOPE}
+                          AND NOT {_SQL_ES_SOLO_CUOTAS}
                         )
                       )
                     ORDER BY
@@ -299,6 +339,7 @@ def consultar_promos_sin_tope(limit: int = DEFAULT_LIMIT) -> Tuple[List[Dict[str
         "total_en_revision": int(stats_row.get("total_en_revision") or 0),
         "total_sin_tope_null": total_null,
         "total_explicito_sin_tope": int(stats_row.get("total_explicito_sin_tope") or 0),
+        "total_solo_cuotas": int(stats_row.get("total_solo_cuotas") or 0),
         "total_tope_cero_sin_confirmar": total_cero,
         "total_pendientes": total_null + total_cero,
     }
@@ -425,34 +466,78 @@ def _llamar_claude_texto(
     return texto.strip() or None
 
 
+def _detectar_error_auth_http(exc: Exception) -> Optional[int]:
+    """Detecta HTTP 401/403 desde atributos del error o del mensaje para activar el circuit-breaker."""
+    for attr in ("status_code", "code"):
+        val = getattr(exc, attr, None)
+        if val in (401, 403):
+            return int(val)
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        sc = getattr(resp, "status_code", None)
+        if sc in (401, 403):
+            return int(sc)
+    txt = str(exc)
+    m = re.search(r"\b(401|403)\b", txt)
+    if m:
+        return int(m.group(1))
+    upper = txt.upper()
+    if "UNAUTHENTICATED" in upper or "API_KEY_INVALID" in upper:
+        return 401
+    if "PERMISSION_DENIED" in upper:
+        return 403
+    return None
+
+
 def llamar_ia_con_fallback(
     prompt: str,
     *,
     json_schema: Optional[Dict[str, Any]] = None,
     max_tokens_claude: int = 800,
+    circuito: Optional[EstadoCircuitoIA] = None,
 ) -> Tuple[Optional[str], str]:
     """
     Invoca `gemini-3.5-flash-lite` y, si falla o no hay clave, hace fallback a
-    Anthropic Claude (`ANTHROPIC_API_KEY`). Devuelve `(texto | None, proveedor)`.
+    Anthropic Claude (`ANTHROPIC_API_KEY`).
+    Si Gemini devuelve HTTP 401/403, el `circuito` lo desactiva por el resto del lote
+    emitiendo una única advertencia.
+    Devuelve `(texto | None, proveedor)` donde proveedor ∈ {'gemini', 'claude', 'ninguno'}.
     """
-    try:
-        out = _llamar_gemini_texto(prompt, json_schema=json_schema)
-        if out:
-            return out, "gemini-3.5-flash-lite"
-    except Exception as exc:
-        print(f"[WARN] Gemini falló ({type(exc).__name__}: {exc}); intentando fallback Claude...", flush=True)
+    gemini_bloqueado = bool(circuito and circuito.gemini_deshabilitado)
+    if not gemini_bloqueado:
+        try:
+            out = _llamar_gemini_texto(prompt, json_schema=json_schema)
+            if out:
+                return out, "gemini"
+        except Exception as exc:
+            auth_code = _detectar_error_auth_http(exc)
+            if auth_code in (401, 403) and circuito is not None:
+                circuito.gemini_deshabilitado = True
+                circuito.motivo_gemini = (
+                    f"Gemini devolvió HTTP {auth_code}; desactivado por el resto del lote "
+                    "(usando fallback Claude si está disponible)."
+                )
+                if not circuito.aviso_emitido:
+                    circuito.aviso_emitido = True
+                    print(f"[WARN] Circuit-breaker IA: {circuito.motivo_gemini}", flush=True)
+            else:
+                print(f"[WARN] Gemini falló ({type(exc).__name__}: {exc}); intentando fallback Claude...", flush=True)
 
     try:
         out_claude = _llamar_claude_texto(prompt, max_tokens=max_tokens_claude)
         if out_claude:
-            return out_claude, "anthropic-claude"
+            return out_claude, "claude"
     except Exception as exc:
         print(f"[WARN] Anthropic Claude falló ({type(exc).__name__}: {exc}).", flush=True)
 
     return None, "ninguno"
 
 
-def extraer_tope_con_ia(promo: Dict[str, Any]) -> Dict[str, Any]:
+def extraer_tope_con_ia(
+    promo: Dict[str, Any],
+    *,
+    circuito: Optional[EstadoCircuitoIA] = None,
+) -> Dict[str, Any]:
     """
     Analiza la descripción/legales de una promo para extraer `tope_reintegro` y
     `frecuencia_tope` ÚNICAMENTE si el monto figura explícito en el texto.
@@ -462,7 +547,15 @@ def extraer_tope_con_ia(promo: Dict[str, Any]) -> Dict[str, Any]:
             "tope_reintegro": None,
             "frecuencia_tope": None,
             "evidencia": "explicito_sin_tope",
-            "proveedor": "omitido",
+            "proveedor": "ninguno",
+            "confiable": False,
+        }
+    if es_promo_solo_cuotas(promo):
+        return {
+            "tope_reintegro": None,
+            "frecuencia_tope": None,
+            "evidencia": "solo_cuotas_sin_interes",
+            "proveedor": "ninguno",
             "confiable": False,
         }
 
@@ -479,7 +572,12 @@ def extraer_tope_con_ia(promo: Dict[str, Any]) -> Dict[str, Any]:
         f"TEXTO:\n{texto_fuente}"
     )
 
-    raw, proveedor = llamar_ia_con_fallback(prompt, json_schema=_SCHEMA_TOPE_JSON, max_tokens_claude=400)
+    raw, proveedor = llamar_ia_con_fallback(
+        prompt,
+        json_schema=_SCHEMA_TOPE_JSON,
+        max_tokens_claude=400,
+        circuito=circuito,
+    )
     if not raw:
         return {
             "tope_reintegro": None,
@@ -596,12 +694,14 @@ def enviar_resumen_telegram(texto: str) -> bool:
 def formatear_resumen_telegram(reporte: Dict[str, Any]) -> str:
     stats = reporte["stats"]
     sugs = reporte["sugerencias"]
+    provs = reporte.get("proveedores_usados") or {}
+    prov_resumen = ", ".join(f"{k}={v}" for k, v in provs.items() if v) if provs else "ninguno"
     lineas = [
         "🔎 Auditoría de topes (dry-run)",
         f"• Promos activas: {stats['total_activas']} (en_rev=1: {stats['total_en_revision']})",
         f"• Pendientes sin tope: {stats['total_pendientes']} (NULL: {stats['total_sin_tope_null']} · tope=0 sin confirmar: {stats['total_tope_cero_sin_confirmar']})",
-        f"• Explícitas 'Sin tope' excluidas: {stats['total_explicito_sin_tope']}",
-        f"• Analizadas en este lote: {reporte['analizadas']} | Sugerencias confiables: {len(sugs)}",
+        f"• Excluidas: 'Sin tope'={stats['total_explicito_sin_tope']} · solo cuotas={stats['total_solo_cuotas']}",
+        f"• Analizadas en este lote: {reporte['analizadas']} ({prov_resumen}) | Sugerencias confiables: {len(sugs)}",
     ]
     if reporte.get("aviso_ia"):
         lineas.append(f"⚠️ {reporte['aviso_ia']}")
@@ -610,7 +710,7 @@ def formatear_resumen_telegram(reporte: Dict[str, Any]) -> str:
         for s in sugs[:8]:
             monto_fmt = f"${int(s['tope_reintegro']):,}".replace(",", ".")
             freq_txt = f" ({s['frecuencia_tope']})" if s.get("frecuencia_tope") else ""
-            lineas.append(f"  - #{s['id']} {s['entidad']} · {s['comercio']}: {monto_fmt}{freq_txt}")
+            lineas.append(f"  - #{s['id']} {s['entidad']} · {s['comercio']}: {monto_fmt}{freq_txt} [{s.get('proveedor', 'ninguno')}]")
         lineas.append("")
         lineas.append("Aprobar por bot: /aprobar <id> <tope> [frecuencia]")
         lineas.append("O masivo: .venv/bin/python scripts/audit_and_curate_promos.py --apply")
@@ -724,6 +824,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     hay_ia = ia_disponible()
     aviso_ia: Optional[str] = None
+    circuito = EstadoCircuitoIA()
     sugerencias: List[Dict[str, Any]] = []
     sin_evidencia: List[Dict[str, Any]] = []
 
@@ -751,7 +852,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
     else:
         for promo in promos:
-            res_ia = extraer_tope_con_ia(promo)
+            res_ia = extraer_tope_con_ia(promo, circuito=circuito)
             registro = {
                 "id": int(promo["id"]),
                 "entidad": str(promo.get("entidad") or ""),
@@ -770,12 +871,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 sin_evidencia.append(registro)
 
+        if circuito.gemini_deshabilitado and circuito.motivo_gemini:
+            aviso_ia = circuito.motivo_gemini
+
+    proveedores_usados: Dict[str, int] = {"gemini": 0, "claude": 0, "ninguno": 0}
+    for reg in sugerencias + sin_evidencia:
+        prov = str(reg.get("proveedor") or "ninguno")
+        proveedores_usados[prov] = proveedores_usados.get(prov, 0) + 1
+
     reporte: Dict[str, Any] = {
         "timestamp_art": now_iso,
         "modo": "APPLY" if es_apply else "DRY-RUN",
         "limit": max(1, int(args.limit)),
         "ia_disponible": hay_ia,
         "aviso_ia": aviso_ia,
+        "gemini_circuit_breaker": {
+            "activado": circuito.gemini_deshabilitado,
+            "motivo": circuito.motivo_gemini,
+        },
+        "proveedores_usados": proveedores_usados,
         "stats": stats,
         "analizadas": len(promos),
         "sugerencias": sugerencias,
@@ -791,12 +905,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"Turso -> activas={stats['total_activas']} | en_rev=1={stats['total_en_revision']} | "
         f"pendientes={stats['total_pendientes']} (NULL={stats['total_sin_tope_null']}, "
         f"tope=0 sin confirmar={stats['total_tope_cero_sin_confirmar']}) | "
-        f"sin_tope_explicito={stats['total_explicito_sin_tope']}",
+        f"excluidas: sin_tope={stats['total_explicito_sin_tope']}, solo_cuotas={stats['total_solo_cuotas']}",
         flush=True,
     )
     print(
-        f"Analizadas={len(promos)} | ia_disponible={hay_ia} | sugerencias_confiables={len(sugerencias)} | "
-        f"sin_evidencia={len(sin_evidencia)} | reporte={report_path}",
+        f"Analizadas={len(promos)} | ia_disponible={hay_ia} | proveedores={proveedores_usados} | "
+        f"sugerencias_confiables={len(sugerencias)} | sin_evidencia={len(sin_evidencia)} | "
+        f"reporte={report_path}",
         flush=True,
     )
 

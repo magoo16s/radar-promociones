@@ -117,8 +117,8 @@ def cmd_estado(
             f"• Activas: {stats['total_activas']}",
             f"• En revisión (en_revision=1): {stats['total_en_revision']}",
             f"• Sin tope NULL: {stats['total_sin_tope_null']}",
-            f"• Tope=0 sin confirmar: {stats['total_tope_cero_sin_confirmar']} "
-            f"(explícito 'Sin tope': {stats['total_explicito_sin_tope']})",
+            f"• Tope=0 sin confirmar: {stats['total_tope_cero_sin_confirmar']}",
+            f"• Excluidas (tope=0): 'Sin tope'={stats['total_explicito_sin_tope']} · solo cuotas={stats['total_solo_cuotas']}",
         ]
     except Exception as exc:
         turso_lines = [f"• Error Turso: {type(exc).__name__}: {exc}"]
@@ -171,13 +171,15 @@ def cmd_topes(*, audit_json_path: Path = DEFAULT_AUDIT_JSON) -> str:
     if not rows:
         return (
             "✅ No hay promos activas visibles pendientes de tope "
-            "(ni NULL ni tope=0 sin confirmar)."
+            f"(excluidas: 'Sin tope'={stats['total_explicito_sin_tope']}, "
+            f"solo cuotas={stats['total_solo_cuotas']})."
         )
 
     lineas = [
         f"🧾 Últimas {len(rows)} promos activas pendientes de tope "
         f"(total={stats['total_pendientes']}: NULL={stats['total_sin_tope_null']}, "
-        f"tope=0={stats['total_tope_cero_sin_confirmar']}):"
+        f"tope=0={stats['total_tope_cero_sin_confirmar']} · "
+        f"solo cuotas excluidas={stats['total_solo_cuotas']}):"
     ]
     for r in rows:
         pid = int(r["id"])
