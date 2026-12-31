@@ -4,6 +4,7 @@ cron_lunes.log
 logs/
 .env
 .venv/
+IDEAS.md
 .agents/
 experimental/
 snapshots/
