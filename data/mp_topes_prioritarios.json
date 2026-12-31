@@ -8,52 +8,52 @@
   },
   "1985": {
     "nota": "Combustibles · Puma Energy · 10% · Viernes · solo online · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 5000,
+    "frecuencia_tope": "Por semana",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $5.000 (1 uso por viernes) · App Puma Pris con dinero en cuenta · Sin monto mínimo · Reintegro en hasta 5 días hábiles",
     "sin_tope_confirmado": false
   },
   "2094": {
     "nota": "Combustibles · Dapsa · 10% · Miércoles · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 6000,
+    "frecuencia_tope": "Por compra",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $6.000 · Monto mínimo $60.000 por compra · Descuento inmediato en local",
     "sin_tope_confirmado": false
   },
   "1971": {
     "nota": "Supermercados · Coto · 25% · Viernes · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-01-01 · Sin tope de descuento · Sin monto mínimo · Usos ilimitados · QR en tienda física (productos seleccionados) · No acumulable",
+    "sin_tope_confirmado": true
   },
   "1970": {
     "nota": "Supermercados · Coto · 20% · Sábado · presencial · hasta 2027-02-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-02-01 · Sin tope de descuento · Sin monto mínimo · Usos ilimitados · QR en tienda física (productos seleccionados) · No acumulable",
+    "sin_tope_confirmado": true
   },
   "1983": {
     "nota": "Supermercados / Costa · Supermercado Toledo · 20% · Viernes, Sábado, Domingo · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 7500,
+    "frecuencia_tope": "Por compra",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $7.500 · Sin monto mínimo · Descuento inmediato en línea de caja",
     "sin_tope_confirmado": false
   },
   "1984": {
     "nota": "Supermercados / Costa · Supermercado Toledo · 15% · Martes · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-01-01 · Sin tope de descuento · Sin monto mínimo · Descuento inmediato en línea de caja",
+    "sin_tope_confirmado": true
   },
   "1974": {
     "nota": "Supermercados · Carrefour · 15% · Jueves · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-02-01 · Monto mínimo $20.000 por compra · Usos ilimitados · QR en tienda física · Acumulable · Sin tope de descuento",
+    "sin_tope_confirmado": true
   },
   "1975": {
     "nota": "Supermercados · Supermercados Dia · 15% · Miércoles · presencial · hasta 2026-12-28",
@@ -64,37 +64,37 @@
   },
   "1977": {
     "nota": "Supermercados · Supermercados La Anónima · 15% · Lunes · presencial · hasta 2026-12-31",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-02-28 · Sin tope de descuento · Sin monto mínimo · Usos ilimitados · Descuento inmediato en caja (excluye carne, frutas y verduras)",
+    "sin_tope_confirmado": true
   },
   "2037": {
     "nota": "Supermercados · Red Vital · 15% · Lunes, Miércoles · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 4500,
+    "frecuencia_tope": "Por compra",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $4.500 · Monto mínimo $25.000 por compra · Descuento inmediato en línea de caja",
     "sin_tope_confirmado": false
   },
   "1991": {
     "nota": "Supermercados · MasGo · 15% · Martes · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2028-01-01 · Sin tope de descuento · Sin monto mínimo · Usos ilimitados · QR en tienda física · Descuento inmediato en caja",
+    "sin_tope_confirmado": true
   },
   "1989": {
     "nota": "Supermercados · The Food Market (online) · 25% · Lunes, Domingo · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 15000,
+    "frecuencia_tope": "Por vigencia",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $15.000 (válido para 1 uso) · Monto mínimo $50.000 por compra · Tienda online con dinero en cuenta",
     "sin_tope_confirmado": false
   },
   "1990": {
     "nota": "Supermercados · The Food Market (presencial) · 25% · Lunes, Domingo · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 15000,
+    "frecuencia_tope": "Por vigencia",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $15.000 (válido para 1 uso) · Monto mínimo $50.000 por compra · Tienda física con dinero en cuenta",
     "sin_tope_confirmado": false
   },
   "1993": {
@@ -106,23 +106,23 @@
   },
   "2125": {
     "nota": "Supermercados · Mami Supermercado · 10% · Martes, Jueves · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
+    "tope_reintegro": 100000,
+    "frecuencia_tope": "Por compra",
+    "vigencia_detalle": "Hasta 2027-01-01 · Tope $100.000 · Monto mínimo $10.000 por compra · Tienda física con dinero en cuenta · Descuento inmediato en caja",
     "sin_tope_confirmado": false
   },
   "1995": {
     "nota": "Supermercados · Open 25 · 10% · Todos los días · online · hasta 2027-04-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-04-01 · Monto mínimo $50.000 por compra · Tienda online con dinero en cuenta · Descuento inmediato · Sin tope de descuento",
+    "sin_tope_confirmado": true
   },
   "1980": {
     "nota": "Supermercados · Maxiconsumo · 5% · Todos los días · presencial · hasta 2027-01-01",
-    "tope_reintegro": null,
-    "frecuencia_tope": null,
-    "vigencia_detalle": null,
-    "sin_tope_confirmado": false
+    "tope_reintegro": 0,
+    "frecuencia_tope": "Sin tope",
+    "vigencia_detalle": "Hasta 2027-02-01 · Sin tope de descuento · Sin monto mínimo · Usos ilimitados · Tienda física con dinero en cuenta · Descuento inmediato en caja",
+    "sin_tope_confirmado": true
   }
 }
