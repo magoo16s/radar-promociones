@@ -2328,6 +2328,26 @@ def obtener_promos_modo() -> Tuple[List[dict], str]:
     return normalizadas, fuente_usada
 
 
+def _filtrar_promos_modo_legacy_paso_3a(promos: Sequence[dict]) -> Tuple[List[dict], int]:
+    """
+    Excluye del paso 3a (`obtener_promos_modo` / `API Pública MODO`) las candidatas
+    de `entidad == 'MODO'` sin `clave_externa`, ya que MODO se ingesta de forma
+    determinística en el paso 3b (`API MODO` con `clave_externa = 'modo_slot:*'`)
+    y se enriquece vía `scripts/enrich_galicia_modo_topes.py`.
+    Conserva intactas las candidatas de otras entidades/bancos (`solo_actualizar_si_no_es_modo=True`).
+    """
+    conservadas: List[dict] = []
+    omitidas = 0
+    for p in promos:
+        ent_norm = normalizar_clave(str(p.get("entidad") or ""))
+        clave_ext = str(p.get("clave_externa") or "").strip()
+        if ent_norm == "modo" and not clave_ext:
+            omitidas += 1
+            continue
+        conservadas.append(p)
+    return conservadas, omitidas
+
+
 def _consultar_macro_curl(url: str) -> Tuple[bool, str, str]:
     import subprocess
     res = subprocess.run(
@@ -7745,17 +7765,27 @@ def ejecutar_actualizacion_turso(
             error_scraping=error_modo,
         )
         if modo_valido:
-            portales_verificados[normalizar_clave("MODO")] = "https://www.modo.com.ar/promos"
+            promos_modo_filtradas, omitidas_modo_legacy = _filtrar_promos_modo_legacy_paso_3a(
+                promos_modo_vigentes
+            )
+            if omitidas_modo_legacy:
+                print(
+                    f"[INFO] Paso 3a (API Pública MODO): omitidas {omitidas_modo_legacy} "
+                    "candidatas legacy de entidad='MODO' sin clave_externa (cubiertas por paso 3b modo_slot:*)."
+                )
             if mediodia:
-                promos_modo_aplicables = [p for p in promos_modo_vigentes if _es_promo_mediodia(p)]
+                promos_modo_aplicables = [p for p in promos_modo_filtradas if _es_promo_mediodia(p)]
                 candidatas.extend(promos_modo_aplicables)
                 logs.append(
                     f"MODO Sync ({fuente_modo or 'sin respuesta'}): "
-                    f"{len(promos_modo_aplicables)}/{len(promos_modo_vigentes)} seleccionadas (mediodía)"
+                    f"{len(promos_modo_aplicables)}/{len(promos_modo_filtradas)} seleccionadas (mediodía, omitidas_legacy={omitidas_modo_legacy})"
                 )
             else:
-                candidatas.extend(promos_modo_vigentes)
-                logs.append(f"MODO Sync ({fuente_modo or 'sin respuesta'}): {len(promos_modo_vigentes)} detectadas")
+                candidatas.extend(promos_modo_filtradas)
+                logs.append(
+                    f"MODO Sync ({fuente_modo or 'sin respuesta'}): "
+                    f"{len(promos_modo_filtradas)} detectadas (omitidas_legacy={omitidas_modo_legacy})"
+                )
         else:
             entidades_fallidas.add(normalizar_clave("MODO"))
             assert adv_modo is not None
@@ -8179,7 +8209,10 @@ def ejecutar_actualizacion_turso(
                     ))
                 actualizadas += 1
             else:
-                if pm["solo_actualizar_si_no_es_modo"] and pm["entidad"].upper() != "MODO":
+                if pm["solo_actualizar_si_no_es_modo"] and (
+                    pm["entidad"].upper() != "MODO"
+                    or not str(pm.get("clave_externa") or "").strip()
+                ):
                     continue
 
                 clave_ins = (
