@@ -98,6 +98,15 @@ jobs:
           python scrapers/push_payway_turso.py --push-turso
           python scripts/sync_payway_to_promociones.py
 
+      - name: Enriquecer topes Banco Galicia y MODO (best-effort)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/enrich_galicia_modo_topes.py --apply --workers 3
+
       - name: Invalidar caché de Render y verificar post-refresh
         if: success()
         env:

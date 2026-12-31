@@ -15,15 +15,13 @@ if ! flock -n 9; then
   exit 0
 fi
 
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/scripts/_net_helpers.sh"
+
 exec > >(tee -a "$LOG_FILE") 2>&1
 echo "=== Inicio actualizar_lunes: $(date -Is) ==="
 
-if [ -f ".env" ]; then
-  set -a
-  # shellcheck disable=SC1091
-  source ".env"
-  set +a
-fi
+cargar_env_seguro ".env"
 
 PYTHON_BIN="${SCRIPT_DIR}/.venv/bin/python"
 if [ ! -x "$PYTHON_BIN" ]; then
@@ -33,6 +31,15 @@ fi
 
 RC=0
 "$PYTHON_BIN" "${SCRIPT_DIR}/actualizar_promos_turso.py" "$@" || RC=$?
+
+if [ "$RC" -eq 0 ]; then
+  echo "=== Enriqueciendo topes nuevos de Banco Galicia y MODO (best-effort) ==="
+  ENRICH_RC=0
+  "$PYTHON_BIN" "${SCRIPT_DIR}/scripts/enrich_galicia_modo_topes.py" --apply --workers 3 || ENRICH_RC=$?
+  if [ "$ENRICH_RC" -ne 0 ]; then
+    echo "[WARN] enrich_galicia_modo_topes.py devolvió exit=${ENRICH_RC} (best-effort; no aborta actualizar_lunes)."
+  fi
+fi
 
 find logs -name "actualizar_lunes_*.log" -mtime +14 -delete 2>/dev/null || true
 echo "=== Fin actualizar_lunes: $(date -Is) (exit=${RC}) ==="

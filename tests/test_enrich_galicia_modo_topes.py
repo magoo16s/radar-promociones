@@ -339,3 +339,198 @@ class TestModoRSC:
         assert len(sin_cambio) == 2
         assert resumen["MODO"]["sin_slug"] == 1
         assert resumen["MODO"]["errores_http"] == 1
+
+
+class TestProteccionUpsertYNetPrecheck:
+    def test_update_principal_no_pisa_frecuencia_especifica_con_default_por_mes(self):
+        import inspect
+        import re
+        import actualizar_promos_turso as apt
+
+        src = inspect.getsource(apt.ejecutar_actualizacion_turso)
+        m_sql = re.search(
+            r'"""(\s*UPDATE promociones\s+SET porcentaje = \?.*?WHERE id = \? AND COALESCE\(en_revision, 0\) = 0\s*)"""',
+            src,
+            flags=re.DOTALL,
+        )
+        assert m_sql is not None, "No se encontró el SQL UPDATE principal en ejecutar_actualizacion_turso"
+        sql_update = m_sql.group(1)
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE promociones (
+                id INTEGER PRIMARY KEY,
+                entidad TEXT, segmento TEXT, rubro TEXT, comercio TEXT,
+                dias_semana TEXT, porcentaje INTEGER, tope_reintegro INTEGER,
+                frecuencia_tope TEXT, zona_geografica TEXT, vigencia_detalle TEXT,
+                fecha_fin TEXT, ultima_actualizacion TEXT, ultima_verificacion TEXT,
+                url_fuente TEXT, fuente TEXT, clave_externa TEXT,
+                url_fuente_es_generica INTEGER, url_comercio_oficial TEXT,
+                exclusiones_tags TEXT, exclusiones_habituales_super INTEGER,
+                exclusiones_habituales_texto TEXT, estado_auditoria TEXT,
+                activa INTEGER, en_revision INTEGER
+            )
+            """
+        )
+        filas_iniciales = [
+            (1, "Por vigencia", 22000, 0),
+            (2, "Por semana", 6000, 0),
+            (3, "Por día", 7000, 0),
+            (4, "Por compra", 5000, 0),
+            (5, "Sin tope", 0, 0),
+            (6, "Por vigencia", 22000, 1),  # en_revision=1 protegida
+        ]
+        for pid, frec, tope, en_rev in filas_iniciales:
+            conn.execute(
+                """
+                INSERT INTO promociones (
+                    id, entidad, segmento, rubro, comercio, dias_semana, porcentaje,
+                    tope_reintegro, frecuencia_tope, zona_geografica, vigencia_detalle,
+                    fecha_fin, ultima_actualizacion, ultima_verificacion, url_fuente,
+                    fuente, clave_externa, url_fuente_es_generica, url_comercio_oficial,
+                    exclusiones_tags, exclusiones_habituales_super,
+                    exclusiones_habituales_texto, estado_auditoria, activa, en_revision
+                ) VALUES (
+                    ?, 'Banco Galicia', 'Eminent', 'Combustibles', 'Combustible',
+                    'Domingo', 25, ?, ?, 'Todo el país', '25% de ahorro', '2027-01-31',
+                    '2026-12-31', '31/12/2026 10:00', 'https://beneficios.galicia.ar/detalle/199209',
+                    'API Galicia', '', 0, '', '', 0, '', 'Verificada', 1, ?
+                )
+                """,
+                (pid, tope, frec, en_rev),
+            )
+        conn.commit()
+
+        # Simular UPDATE con listado que trae tope_reintegro > 0 y frecuencia default 'Por mes'
+        for pid in (1, 2, 3, 4, 5, 6):
+            conn.execute(
+                sql_update,
+                (
+                    25,           # porcentaje
+                    "Por mes",    # tope CASE sin tope
+                    22000,        # tope > 0
+                    22000,        # THEN tope
+                    0,            # tope_existente_anomalo
+                    "Por mes",    # frec CASE sin tope
+                    22000,        # frec WHEN ? > 0
+                    "Por mes",    # AND TRIM(?) != ''
+                    "Por mes",    # LOWER(TRIM(?)) != 'por mes'
+                    "Por mes",    # THEN ?
+                    "Por mes",    # WHEN ... AND TRIM(?) != ''
+                    "Por mes",    # THEN ?
+                    "Domingo", "Domingo",
+                    "Eminent", "Eminent",
+                    "Combustibles", "Combustibles",
+                    "Todo el país", "Todo el país",
+                    "25% de ahorro",
+                    "2027-01-31",
+                    "2026-12-31",
+                    "31/12/2026 14:00",
+                    "https://beneficios.galicia.ar/detalle/199209",
+                    "API Galicia", "API Galicia", "API Galicia", "API Galicia",
+                    "", "",
+                    0,
+                    "", "",
+                    "", 0, "",
+                    "Verificada",
+                    pid,
+                ),
+            )
+        conn.commit()
+
+        rows = {r["id"]: dict(r) for r in conn.execute("SELECT id, tope_reintegro, frecuencia_tope, en_revision FROM promociones").fetchall()}
+        assert rows[1]["frecuencia_tope"] == "Por vigencia"
+        assert rows[2]["frecuencia_tope"] == "Por semana"
+        assert rows[3]["frecuencia_tope"] == "Por día"
+        assert rows[4]["frecuencia_tope"] == "Por compra"
+        # Si antes era 'Sin tope' (0) y ahora llega tope > 0, pasa coherentemente a 'Por mes'
+        assert rows[5]["tope_reintegro"] == 22000
+        assert rows[5]["frecuencia_tope"] == "Por mes"
+        # Fila en_revision=1 queda intacta
+        assert rows[6]["frecuencia_tope"] == "Por vigencia"
+        assert rows[6]["en_revision"] == 1
+        conn.close()
+
+    def test_boilerplate_entrante_no_pisa_exclusiones_criticas_enriquecidas_para_tags(self):
+        import actualizar_promos_turso as apt
+
+        curada = (
+            "Tope de reintegro: $25.000 por cliente por mes. "
+            "No incluye bebidas alcohólicas ni electrodomésticos."
+        )
+        for bp in (
+            "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            "Verificar comercios adheridos, topes y vigencias en app MODO",
+            "Verificar comercios adheridos y tope por banco en app MODO",
+        ):
+            elegida = apt._elegir_exclusiones_criticas_para_update(curada, bp)
+            assert elegida == curada
+            tags, hab_super, _ = apt.resolver_exclusiones_promo(
+                {"rubro": "Supermercados", "exclusiones_criticas": elegida, "vigencia_detalle": "25% off"}
+            )
+            assert "Bebidas alcohólicas" in tags
+            assert "Electrodomésticos" in tags
+            assert hab_super is False
+
+        # Si entra texto real (no boilerplate), sí se adopta el nuevo
+        nueva_real = "No incluye carnicería."
+        assert apt._elegir_exclusiones_criticas_para_update(curada, nueva_real) == nueva_real
+
+    def test_net_precheck_shell_reintento_y_agotamiento_offline(self, tmp_path):
+        import os
+        import subprocess
+
+        state_file = tmp_path / "calls.txt"
+        mock_cmd = tmp_path / "mock_net.sh"
+        mock_cmd.write_text(
+            f"""#!/usr/bin/env bash
+count=0
+[[ -f "{state_file}" ]] && count="$(cat "{state_file}")"
+count=$((count + 1))
+echo "$count" > "{state_file}"
+if [[ "$count" -lt 2 ]]; then
+  exit 1
+fi
+exit 0
+""",
+            encoding="utf-8",
+        )
+        mock_cmd.chmod(0o755)
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "NET_CHECK_MAX_ATTEMPTS": "3",
+                "NET_CHECK_DELAY_SECONDS": "0",
+                "NET_CHECK_CMD": str(mock_cmd),
+            }
+        )
+        # Caso 1: falla intento 1 y recupera en intento 2 -> exit 0
+        p_ok = subprocess.run(
+            ["bash", "-c", 'source scripts/_net_helpers.sh && esperar_conectividad_dns "ejemplo.test"'],
+            cwd=str(enr.ROOT_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert p_ok.returncode == 0
+        assert "Intento 1/3 sin DNS/red" in p_ok.stdout
+        assert "Conectividad DNS/HTTPS OK" in p_ok.stdout
+
+        # Caso 2: falla siempre -> exit 1 rápido
+        fail_cmd = tmp_path / "mock_fail.sh"
+        fail_cmd.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+        fail_cmd.chmod(0o755)
+        env["NET_CHECK_CMD"] = str(fail_cmd)
+        env["NET_CHECK_MAX_ATTEMPTS"] = "2"
+        p_fail = subprocess.run(
+            ["bash", "-c", 'source scripts/_net_helpers.sh && esperar_conectividad_dns "caido.test"'],
+            cwd=str(enr.ROOT_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert p_fail.returncode == 1
+        assert "ERROR [NET]: sin resolución DNS o conectividad HTTPS hacia caido.test tras 2 intentos." in p_fail.stderr

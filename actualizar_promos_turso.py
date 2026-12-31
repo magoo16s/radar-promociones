@@ -1201,6 +1201,28 @@ def serializar_exclusiones_tags(tags: Sequence[str]) -> str:
     return json.dumps(limpios, ensure_ascii=False)
 
 
+_EXCLUSIONES_CRITICAS_BOILERPLATE = {
+    "",
+    "verificar topes, tarjetas participantes y vigencia en el portal oficial",
+    "verificar comercios adheridos, topes y vigencias en app modo",
+    "verificar comercios adheridos y tope por banco en app modo",
+}
+
+
+def _elegir_exclusiones_criticas_para_update(excl_existente: Any, excl_entrante: Any) -> str:
+    """
+    Evita que el boilerplate de un listado (Galicia/MODO/genérico) tape las
+    `exclusiones_criticas` enriquecidas o curadas al recalcular `exclusiones_tags`.
+    """
+    ex_txt = str(excl_existente or "").strip()
+    nu_txt = str(excl_entrante or "").strip()
+    ex_norm = " ".join(ex_txt.lower().split())
+    nu_norm = " ".join(nu_txt.lower().split())
+    if ex_norm not in _EXCLUSIONES_CRITICAS_BOILERPLATE and nu_norm in _EXCLUSIONES_CRITICAS_BOILERPLATE:
+        return ex_txt
+    return nu_txt or ex_txt
+
+
 def resolver_exclusiones_promo(
     promo: dict,
     rubro_override: Optional[str] = None,
@@ -8019,13 +8041,17 @@ def ejecutar_actualizacion_turso(
                     pm["comercio"],
                 )
                 tags_existentes = normalizar_exclusiones_tags(existente.get("exclusiones_tags"))
+                excl_criticas_para_tags = _elegir_exclusiones_criticas_para_update(
+                    existente.get("exclusiones_criticas"),
+                    pm.get("exclusiones_criticas"),
+                )
                 tags_update, excl_hab_super_update, excl_hab_texto_update = resolver_exclusiones_promo(
                     {
                         "rubro": rubro_final_update,
                         "exclusiones_tags": _deduplicar_y_ordenar_tags_exclusiones(
                             tags_existentes + list(pm.get("exclusiones_tags") or [])
                         ),
-                        "exclusiones_criticas": pm.get("exclusiones_criticas") or existente.get("exclusiones_criticas"),
+                        "exclusiones_criticas": excl_criticas_para_tags,
                         "vigencia_detalle": vigencia_detalle_update,
                     },
                     rubro_override=rubro_final_update,
@@ -8058,7 +8084,11 @@ def ejecutar_actualizacion_turso(
                         END,
                         frecuencia_tope = CASE
                             WHEN LOWER(TRIM(?)) = 'sin tope' THEN 'Sin tope'
-                            WHEN ? > 0 AND TRIM(?) != '' THEN ?
+                            WHEN ? > 0 AND TRIM(?) != '' AND (
+                                LOWER(TRIM(?)) != 'por mes'
+                                OR LOWER(TRIM(COALESCE(NULLIF(TRIM(frecuencia_tope), ''), 'Por mes')))
+                                   IN ('por mes', 'sin tope', 'consultar', 'consultar en app', 'por banco / campaña')
+                            ) THEN ?
                             WHEN COALESCE(NULLIF(TRIM(frecuencia_tope), ''), 'Por mes') = 'Por mes' AND TRIM(?) != '' THEN ?
                             ELSE frecuencia_tope
                         END,
@@ -8108,6 +8138,7 @@ def ejecutar_actualizacion_turso(
                         1 if tope_existente_anomalo else 0,
                         freq_tope_nueva,
                         pm["tope_reintegro"],
+                        freq_tope_nueva,
                         freq_tope_nueva,
                         freq_tope_nueva,
                         freq_tope_nueva,
