@@ -56,6 +56,50 @@ FRECUENCIAS_VALIDAS = {
 
 _SIN_TOPE_FRASES: Tuple[str, ...] = ("sin tope", "sin límite", "sin limite")
 
+_BOILERPLATE_FRASES: Tuple[str, ...] = (
+    "verificar topes, tarjetas participantes y vigencia en el portal oficial",
+    "verificar comercios adheridos, topes y vigencias en app modo",
+    "verificar comercios adheridos y tope por banco en app modo",
+    "verificar niveles, topes y vigencia en personal pay",
+    "verificar tarjetas participantes, locales adheridos y vigencia",
+    "ver tope y condiciones en legales de banco patagonia",
+    "ver tope y condiciones en legales",
+    "sincronizado automáticamente desde modo",
+    "sincronizado automaticamente desde modo",
+    "consultar vigencia en app",
+    "consultar condiciones en la app",
+    "vigente según portal oficial",
+    "vigente segun portal oficial",
+    "habitualmente quedan excluidos electrodomésticos, bebidas alcohólicas, ciertos cortes de carne y leches maternizadas; verificar condiciones en el portal oficial.",
+    "habitualmente quedan excluidos electrodomésticos, bebidas alcohólicas, ciertos cortes de carne y leches maternizadas",
+)
+
+_RE_FECHA_ISO = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
+_RE_FECHA_BARRA = re.compile(r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b")
+_RE_FECHA_ES = re.compile(
+    r"\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)"
+    r"(?:\s+(?:de|del)\s+20\d{2}|\s+20\d{2})?\b",
+    flags=re.IGNORECASE,
+)
+_RE_PORCENTAJE = re.compile(r"\b\d+(?:[.,]\d+)?\s*%")
+_RE_CUOTAS = re.compile(r"\b\d{1,2}\s*cuotas?\b", flags=re.IGNORECASE)
+_RE_ANIO = re.compile(r"\b20(?:2\d|3[0-5])\b")
+_RE_NIVEL = re.compile(r"\bnivel\s*\d+\b", flags=re.IGNORECASE)
+
+_RE_MONEDA_CON_MONTO = re.compile(
+    r"(?:\$\s*\d+(?:[.,]\d{3})*(?:[.,]\d+)?|\b(?:ars|pesos?)\s*\$?\s*\d+(?:[.,]\d{3})*"
+    r"|\b\d+(?:[.,]\d{3})+\s*(?:pesos?|ars)\b|\b\d{3,7}\s*(?:pesos?|ars)\b"
+    r"|\b\d+(?:[.,]\d+)?\s*(?:mil|k)\s*(?:pesos?|ars)\b)",
+    flags=re.IGNORECASE,
+)
+_RE_CIFRA_MILES = re.compile(r"\b\d{1,3}(?:[.,]\d{3})+\b")
+_RE_MIL_O_K = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:mil|k)\b", flags=re.IGNORECASE)
+_RE_CONTEXTO_TOPE = re.compile(
+    r"(?:\$|\b(?:tope|reintegro|devoluci[oó]n|m[aá]x(?:imo)?|hasta|pesos?|ars)\b)",
+    flags=re.IGNORECASE,
+)
+_RE_ENTERO_3_7 = re.compile(r"\b\d{3,7}\b")
+
 _SQL_TEXTO_TOPE_LOWER = (
     "LOWER("
     "COALESCE(frecuencia_tope, '') || ' ' || "
@@ -176,6 +220,56 @@ def es_promo_pendiente_tope(promo: Dict[str, Any]) -> bool:
     return True
 
 
+def tiene_evidencia_potencial_tope(promo: Dict[str, Any]) -> Tuple[bool, str]:
+    """
+    Pre-filtro determinístico previo al LLM sobre los textos de condiciones/legales
+    (`vigencia_detalle`, `exclusiones_criticas`, `exclusiones_habituales_texto`).
+
+    Elimina placeholders repetidos y falsos positivos numéricos (porcentajes, cuotas,
+    fechas, años, niveles) y devuelve `(True, motivo)` únicamente si queda señal real
+    de posible monto/tope.
+    """
+    texto_bruto = " | ".join(
+        str(promo.get(k) or "").strip()
+        for k in (
+            "vigencia_detalle",
+            "exclusiones_criticas",
+            "exclusiones_habituales_texto",
+        )
+        if str(promo.get(k) or "").strip()
+    )
+    if not texto_bruto:
+        return False, "sin_texto"
+
+    limpio = texto_bruto
+    for bp in _BOILERPLATE_FRASES:
+        limpio = re.sub(re.escape(bp), " ", limpio, flags=re.IGNORECASE)
+
+    limpio = _RE_FECHA_ISO.sub(" ", limpio)
+    limpio = _RE_FECHA_BARRA.sub(" ", limpio)
+    limpio = _RE_FECHA_ES.sub(" ", limpio)
+    limpio = _RE_PORCENTAJE.sub(" ", limpio)
+    limpio = _RE_CUOTAS.sub(" ", limpio)
+    limpio = _RE_ANIO.sub(" ", limpio)
+    limpio = _RE_NIVEL.sub(" ", limpio)
+    limpio = " ".join(limpio.split()).strip(" |·-—")
+
+    if not limpio:
+        return False, "solo_boilerplate"
+
+    if _RE_MONEDA_CON_MONTO.search(limpio):
+        return True, "moneda_con_monto"
+    if _RE_CIFRA_MILES.search(limpio):
+        return True, "cifra_con_miles"
+    if _RE_MIL_O_K.search(limpio) and _RE_CONTEXTO_TOPE.search(limpio):
+        return True, "monto_mil_o_k"
+    for m_num in _RE_ENTERO_3_7.findall(limpio):
+        if int(m_num) >= 500:
+            return True, "monto_entero_ge_500"
+
+    return False, "sin_candidato_numerico"
+
+
 def turso_exec(statements: Sequence[Dict[str, Any]], timeout: int = 30) -> List[Dict[str, Any]]:
     """Ejecuta sentencias en Turso reutilizando el pipeline y codificación de `actualizar_promos_turso`."""
     raw_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
@@ -247,12 +341,46 @@ def disparar_refresh_render(timeout: float = 20.0) -> Tuple[bool, str]:
         return False, f"Refresh Render pendiente ({type(exc).__name__}; posible cold start o TTL)"
 
 
-def consultar_promos_sin_tope(limit: int = DEFAULT_LIMIT) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+def consultar_promos_sin_tope(limit: Optional[int] = DEFAULT_LIMIT) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
     """
     Consulta promociones vigentes visibles (`COALESCE(en_revision, 0) = 0`) con
-    `tope_reintegro IS NULL` o `tope_reintegro = 0` sin mención explícita de 'sin tope',
-    priorizando NULL y entidades principales, y ordenando por más recientes (`id DESC`).
+    `tope_reintegro IS NULL` o `tope_reintegro = 0` sin mención explícita de 'sin tope'
+    ni solo cuotas sin interés, priorizando NULL y entidades principales (`id DESC`).
+    Si `limit` es None o <= 0, devuelve todas las pendientes sin cláusula LIMIT.
     """
+    usa_limit = limit is not None and int(limit) > 0
+    sql_select = f"""
+                    SELECT id, entidad, rubro, comercio, dias_semana, porcentaje,
+                           cuotas_sin_interes, tope_reintegro, frecuencia_tope,
+                           medio_pago, vigencia_detalle, exclusiones_criticas,
+                           exclusiones_habituales_texto, fecha_fin, fuente,
+                           ultima_actualizacion,
+                           COALESCE(en_revision, 0) AS en_revision
+                    FROM promociones
+                    WHERE COALESCE(activa, 0) = 1
+                      AND COALESCE(en_revision, 0) = 0
+                      AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'
+                      AND (
+                        tope_reintegro IS NULL
+                        OR (
+                          tope_reintegro = 0
+                          AND NOT {_SQL_ES_SIN_TOPE}
+                          AND NOT {_SQL_ES_SOLO_CUOTAS}
+                        )
+                      )
+                    ORDER BY
+                      CASE WHEN tope_reintegro IS NULL THEN 0 ELSE 1 END ASC,
+                      CASE
+                        WHEN LOWER(TRIM(entidad)) IN (
+                          'mercado pago', 'banco macro', 'banco galicia',
+                          'banco santander', 'banco nación', 'banco nacion',
+                          'modo', 'cuenta dni'
+                        ) THEN 0
+                        ELSE 1
+                      END ASC,
+                      id DESC
+                    {"LIMIT ?" if usa_limit else ""}
+                """
     res = turso_exec(
         [
             {
@@ -295,39 +423,8 @@ def consultar_promos_sin_tope(limit: int = DEFAULT_LIMIT) -> Tuple[List[Dict[str
                 "args": [],
             },
             {
-                "sql": f"""
-                    SELECT id, entidad, rubro, comercio, dias_semana, porcentaje,
-                           cuotas_sin_interes, tope_reintegro, frecuencia_tope,
-                           medio_pago, vigencia_detalle, exclusiones_criticas,
-                           exclusiones_habituales_texto, fecha_fin, fuente,
-                           ultima_actualizacion,
-                           COALESCE(en_revision, 0) AS en_revision
-                    FROM promociones
-                    WHERE COALESCE(activa, 0) = 1
-                      AND COALESCE(en_revision, 0) = 0
-                      AND COALESCE(estado_auditoria, 'Verificada') != 'Vencida'
-                      AND (
-                        tope_reintegro IS NULL
-                        OR (
-                          tope_reintegro = 0
-                          AND NOT {_SQL_ES_SIN_TOPE}
-                          AND NOT {_SQL_ES_SOLO_CUOTAS}
-                        )
-                      )
-                    ORDER BY
-                      CASE WHEN tope_reintegro IS NULL THEN 0 ELSE 1 END ASC,
-                      CASE
-                        WHEN LOWER(TRIM(entidad)) IN (
-                          'mercado pago', 'banco macro', 'banco galicia',
-                          'banco santander', 'banco nación', 'banco nacion',
-                          'modo', 'cuenta dni'
-                        ) THEN 0
-                        ELSE 1
-                      END ASC,
-                      id DESC
-                    LIMIT ?
-                """,
-                "args": [apt._turso_encode_arg(max(1, int(limit)))],
+                "sql": sql_select,
+                "args": [apt._turso_encode_arg(int(limit))] if usa_limit else [],
             },
         ]
     )
@@ -696,12 +793,14 @@ def formatear_resumen_telegram(reporte: Dict[str, Any]) -> str:
     sugs = reporte["sugerencias"]
     provs = reporte.get("proveedores_usados") or {}
     prov_resumen = ", ".join(f"{k}={v}" for k, v in provs.items() if v) if provs else "ninguno"
+    omitidas_txt = int(reporte.get("omitidas_sin_evidencia_texto") or 0)
     lineas = [
         "🔎 Auditoría de topes (dry-run)",
         f"• Promos activas: {stats['total_activas']} (en_rev=1: {stats['total_en_revision']})",
         f"• Pendientes sin tope: {stats['total_pendientes']} (NULL: {stats['total_sin_tope_null']} · tope=0 sin confirmar: {stats['total_tope_cero_sin_confirmar']})",
         f"• Excluidas: 'Sin tope'={stats['total_explicito_sin_tope']} · solo cuotas={stats['total_solo_cuotas']}",
-        f"• Analizadas en este lote: {reporte['analizadas']} ({prov_resumen}) | Sugerencias confiables: {len(sugs)}",
+        f"• Pre-filtro texto: omitidas_sin_evidencia_texto={omitidas_txt} · analizadas_LLM={reporte['analizadas']} ({prov_resumen})",
+        f"• Sugerencias confiables: {len(sugs)}",
     ]
     if reporte.get("aviso_ia"):
         lineas.append(f"⚠️ {reporte['aviso_ia']}")
@@ -804,6 +903,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="Ruta del reporte JSON (default: logs/audit_last.json).",
     )
     parser.add_argument(
+        "--incluir-sin-texto",
+        action="store_true",
+        help="Fuerza el análisis LLM incluso sobre promos sin evidencia textual potencial de tope.",
+    )
+    parser.add_argument(
         "--no-telegram",
         action="store_true",
         help="Omitir envío del resumen por Telegram.",
@@ -816,11 +920,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     load_dotenv(ROOT_DIR / ".env")
 
     es_apply = bool(args.apply)
+    incluir_sin_texto = bool(args.incluir_sin_texto)
+    limite = max(1, int(args.limit))
     ahora = datetime.now(TZ_ART)
     now_iso = ahora.isoformat(timespec="seconds")
     now_str = ahora.strftime("%d/%m/%Y %H:%M")
 
-    promos, stats = consultar_promos_sin_tope(limit=args.limit)
+    if incluir_sin_texto:
+        promos, stats = consultar_promos_sin_tope(limit=limite)
+        omitidas_sin_evidencia_texto = 0
+    else:
+        todas_pendientes, stats = consultar_promos_sin_tope(limit=None)
+        con_evidencia: List[Dict[str, Any]] = []
+        omitidas_sin_evidencia_texto = 0
+        for p in todas_pendientes:
+            ok_ev, _motivo_ev = tiene_evidencia_potencial_tope(p)
+            if ok_ev:
+                con_evidencia.append(p)
+            else:
+                omitidas_sin_evidencia_texto += 1
+        promos = con_evidencia[:limite]
 
     hay_ia = ia_disponible()
     aviso_ia: Optional[str] = None
@@ -882,7 +1001,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     reporte: Dict[str, Any] = {
         "timestamp_art": now_iso,
         "modo": "APPLY" if es_apply else "DRY-RUN",
-        "limit": max(1, int(args.limit)),
+        "limit": limite,
+        "incluir_sin_texto": incluir_sin_texto,
+        "omitidas_sin_evidencia_texto": omitidas_sin_evidencia_texto,
         "ia_disponible": hay_ia,
         "aviso_ia": aviso_ia,
         "gemini_circuit_breaker": {
@@ -900,7 +1021,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(reporte, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print(f"Modo: {reporte['modo']} | Fecha: {now_iso} | Limit: {reporte['limit']}", flush=True)
+    print(
+        f"Modo: {reporte['modo']} | Fecha: {now_iso} | Limit: {reporte['limit']} | "
+        f"incluir_sin_texto={incluir_sin_texto}",
+        flush=True,
+    )
     print(
         f"Turso -> activas={stats['total_activas']} | en_rev=1={stats['total_en_revision']} | "
         f"pendientes={stats['total_pendientes']} (NULL={stats['total_sin_tope_null']}, "
@@ -909,7 +1034,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         flush=True,
     )
     print(
-        f"Analizadas={len(promos)} | ia_disponible={hay_ia} | proveedores={proveedores_usados} | "
+        f"Pre-filtro -> omitidas_sin_evidencia_texto={omitidas_sin_evidencia_texto} | "
+        f"analizadas={len(promos)} | ia_disponible={hay_ia} | proveedores={proveedores_usados} | "
         f"sugerencias_confiables={len(sugerencias)} | sin_evidencia={len(sin_evidencia)} | "
         f"reporte={report_path}",
         flush=True,

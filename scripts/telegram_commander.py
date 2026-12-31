@@ -110,14 +110,16 @@ def cmd_estado(
     except Exception as exc:
         health_line = f"ERROR ({type(exc).__name__}: {exc})"
 
-    # 2. Conteos en Turso (reutilizando criterio unificado)
+    # 2. Conteos en Turso (reutilizando criterio unificado + pre-filtro en memoria)
     try:
-        _, stats = auditor.consultar_promos_sin_tope(limit=1)
+        pendientes_rows, stats = auditor.consultar_promos_sin_tope(limit=None)
+        con_pista = sum(1 for r in pendientes_rows if auditor.tiene_evidencia_potencial_tope(r)[0])
+        sin_pista = len(pendientes_rows) - con_pista
         turso_lines = [
             f"• Activas: {stats['total_activas']}",
             f"• En revisión (en_revision=1): {stats['total_en_revision']}",
             f"• Sin tope NULL: {stats['total_sin_tope_null']}",
-            f"• Tope=0 sin confirmar: {stats['total_tope_cero_sin_confirmar']}",
+            f"• Tope=0 sin confirmar: {stats['total_tope_cero_sin_confirmar']} ([texto]={con_pista} · [sin pista]={sin_pista})",
             f"• Excluidas (tope=0): 'Sin tope'={stats['total_explicito_sin_tope']} · solo cuotas={stats['total_solo_cuotas']}",
         ]
     except Exception as exc:
@@ -187,7 +189,9 @@ def cmd_topes(*, audit_json_path: Path = DEFAULT_AUDIT_JSON) -> str:
         com = str(r.get("comercio") or "").strip()[:45]
         pct = r.get("porcentaje") or 0
         tope_tag = "NULL" if r.get("tope_reintegro") is None else "0"
-        linea = f"• #{pid} | {ent} · {com} ({pct}% · tope={tope_tag})"
+        tiene_pista, _ = auditor.tiene_evidencia_potencial_tope(r)
+        pista_tag = "[texto]" if tiene_pista else "[sin pista]"
+        linea = f"• #{pid} | {ent} · {com} ({pct}% · tope={tope_tag}) {pista_tag}"
         sug = sugerencias.get(pid)
         if sug and sug.get("tope_reintegro") is not None:
             monto_fmt = f"${int(sug['tope_reintegro']):,}".replace(",", ".")

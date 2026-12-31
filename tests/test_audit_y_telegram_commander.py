@@ -103,6 +103,8 @@ class TestAuditAndCuratePromos:
         self, monkeypatch, tmp_path: Path, capsys
     ):
         conn = _crear_db_promociones()
+        # En el test del circuit-breaker, las 3 promos tienen texto con potencial monto
+        # (la 3ra tiene un monto mínimo $5.000 que pasa el pre-filtro pero IA devuelve null)
         conn.executemany(
             """
             INSERT INTO promociones (
@@ -113,7 +115,7 @@ class TestAuditAndCuratePromos:
             [
                 ("Comercio A", "20% off · Tope $10.000 por semana"),
                 ("Comercio B", "20% off · Tope $15.000 por mes"),
-                ("Comercio C", "20% off · Consultar condiciones"),
+                ("Comercio C", "20% off · Compra mínima $5.000"),
             ],
         )
         conn.commit()
@@ -251,7 +253,7 @@ class TestAuditAndCuratePromos:
             INSERT INTO promociones (
                 entidad, comercio, porcentaje, tope_reintegro, frecuencia_tope,
                 vigencia_detalle, activa, en_revision, estado_auditoria
-            ) VALUES ('Mercado Pago', 'Coto', 20, 0, 'Consultar en app', 'Hasta 2027-01-31', 1, 0, 'Verificada')
+            ) VALUES ('Mercado Pago', 'Coto', 20, 0, 'Consultar en app', 'Tope $10.000 por semana · Hasta 2027-01-31', 1, 0, 'Verificada')
             """
         )
         conn.commit()
@@ -272,6 +274,90 @@ class TestAuditAndCuratePromos:
         assert data["analizadas"] == 1
         assert len(enviados) == 1
         assert "GEMINI_API_KEY" in enviados[0]
+
+    def test_prefiltro_evidencia_textual_y_cupo_limit(self, monkeypatch, tmp_path: Path):
+        # 1) Placeholder exacto tipo promo 5144 -> omitida
+        ok_bp, _ = auditor.tiene_evidencia_potencial_tope(
+            {
+                "vigencia_detalle": "25% de ahorro",
+                "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial",
+            }
+        )
+        assert ok_bp is False
+
+        # 2) Texto solo con porcentaje, cuotas y fecha -> omitida
+        ok_meta, _ = auditor.tiene_evidencia_potencial_tope(
+            {"vigencia_detalle": "25% en 6 cuotas hasta el 31/12/2026"}
+        )
+        assert ok_meta is False
+
+        # 3) Textos con montos reales -> pasan el pre-filtro
+        for texto in (
+            "Tope $15.000 por mes",
+            "hasta 10 mil pesos por semana",
+            "devolución máx 8000 por compra",
+        ):
+            ok_real, _ = auditor.tiene_evidencia_potencial_tope({"vigencia_detalle": texto})
+            assert ok_real is True, f"Debía pasar pre-filtro: {texto!r}"
+
+        # 4) Integración en main(): placeholders NO gastan llamadas LLM ni cupo de --limit
+        conn = _crear_db_promociones()
+        conn.executemany(
+            """
+            INSERT INTO promociones (
+                entidad, comercio, porcentaje, cuotas_sin_interes, tope_reintegro, frecuencia_tope,
+                vigencia_detalle, exclusiones_criticas, activa, en_revision, estado_auditoria
+            ) VALUES ('Mercado Pago', ?, 20, 0, 0, 'Consultar', ?, ?, 1, 0, 'Verificada')
+            """,
+            [
+                ("Boilerplate 1", "25% de ahorro", "Verificar topes, tarjetas participantes y vigencia en el portal oficial"),
+                ("Boilerplate 2", "25% en 6 cuotas hasta el 31/12/2026", ""),
+                ("Real 1", "Tope $15.000 por mes", ""),
+                ("Real 2", "hasta 10 mil pesos", ""),
+                ("Real 3", "devolución máx 8000", ""),
+            ],
+        )
+        conn.commit()
+        monkeypatch.setattr(auditor, "load_dotenv", lambda *a, **kw: None)
+        monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+        monkeypatch.setattr(auditor, "turso_exec", lambda stmts, timeout=30: _exec_en_sqlite(conn, stmts))
+
+        llm_calls = []
+
+        def _fake_llm(prompt: str, **kwargs):
+            llm_calls.append(prompt)
+            return json.dumps({"tope_reintegro": None, "frecuencia_tope": None, "evidencia": None}), "gemini"
+
+        monkeypatch.setattr(auditor, "llamar_ia_con_fallback", _fake_llm)
+        monkeypatch.setattr(auditor, "enviar_resumen_telegram", lambda txt: True)
+
+        report_file = tmp_path / "audit_prefiltro.json"
+        rc = auditor.main(["--dry-run", "--limit", "2", "--report-path", str(report_file)])
+        assert rc == 0
+        # 2 boilerplates omitidas; de las 3 reales se analizan exactamente --limit=2
+        assert len(llm_calls) == 2
+        assert all("Boilerplate" not in p for p in llm_calls)
+        rep = json.loads(report_file.read_text(encoding="utf-8"))
+        assert rep["omitidas_sin_evidencia_texto"] == 2
+        assert rep["analizadas"] == 2
+        assert rep["proveedores_usados"]["gemini"] == 2
+
+        # 5) --incluir-sin-texto salta el pre-filtro y evalúa también los boilerplates
+        llm_calls.clear()
+        report_all = tmp_path / "audit_incluir_sin_texto.json"
+        rc_all = auditor.main(["--dry-run", "--limit", "4", "--incluir-sin-texto", "--report-path", str(report_all)])
+        assert rc_all == 0
+        assert len(llm_calls) == 4
+        rep_all = json.loads(report_all.read_text(encoding="utf-8"))
+        assert rep_all["incluir_sin_texto"] is True
+        assert rep_all["omitidas_sin_evidencia_texto"] == 0
+        assert rep_all["analizadas"] == 4
+
+        # 6) /topes NO oculta promos sin texto, solo las marca con [texto] / [sin pista]
+        out_topes = tg.cmd_topes(audit_json_path=tmp_path / "no_existe.json")
+        assert "Boilerplate 1" in out_topes
+        assert "[sin pista]" in out_topes
+        assert "[texto]" in out_topes
 
 
 class TestTelegramCommander:
@@ -315,8 +401,11 @@ class TestTelegramCommander:
         monkeypatch.setattr(
             auditor,
             "consultar_promos_sin_tope",
-            lambda limit=1: (
-                [],
+            lambda limit=None: (
+                [
+                    {"vigencia_detalle": "Tope $15.000 por mes"},
+                    {"vigencia_detalle": "25% de ahorro", "exclusiones_criticas": "Verificar topes, tarjetas participantes y vigencia en el portal oficial"},
+                ],
                 {
                     "total_activas": 3885,
                     "total_en_revision": 1,
@@ -335,7 +424,7 @@ class TestTelegramCommander:
         )
         assert "HTTP 200" in out
         assert "Activas: 3885" in out
-        assert "Tope=0 sin confirmar: 931" in out
+        assert "Tope=0 sin confirmar: 931 ([texto]=1 · [sin pista]=1)" in out
         assert "solo cuotas=165" in out
         assert "TMP MP OK" in out
         assert "TMP SANTANDER OK" in out
