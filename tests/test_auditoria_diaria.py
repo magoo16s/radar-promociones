@@ -598,6 +598,44 @@ class TestTopesSospechososYDiscrepanciasPct:
         por_id = {h["id"]: h["motivo"] for h in hallazgos}
         assert por_id == {1326: "tope_excesivo_sin_respaldo_api:300000"}
 
+    def test_excepcion_acotada_api_galicia_hasta_500k_con_evidencia(self):
+        assert "url_fuente" in aud.SQL_SELECT_ACTIVAS_TURSO
+        assert "exclusiones_criticas" in aud.SQL_SELECT_ACTIVAS_TURSO
+
+        # 1) Galicia verificada 250.000 y 500.000 con url /detalle/ y monto en exclusiones -> NO alerta
+        gal_250 = _promo(2411, entidad="Banco Galicia", comercio="Mistura", tope_reintegro=250000)
+        gal_250["fuente"] = "API Galicia"
+        gal_250["url_fuente"] = "https://beneficios.galicia.ar/detalle/193007"
+        gal_250["exclusiones_criticas"] = "Tope de reintegro: $250.000 por cliente por mes."
+
+        gal_500 = _promo(294, entidad="Banco Galicia", comercio="Mistura", tope_reintegro=500000)
+        gal_500["fuente"] = "API Galicia"
+        gal_500["url_fuente"] = "https://beneficios.galicia.ar/detalle/193018"
+        gal_500["exclusiones_criticas"] = "Tope de reintegro: $500.000 por cliente por mes."
+
+        # 2) Galicia > 500.000 -> SÍ alerta
+        gal_600 = _promo(9901, entidad="Banco Galicia", comercio="Lujo", tope_reintegro=600000)
+        gal_600["fuente"] = "API Galicia"
+        gal_600["url_fuente"] = "https://beneficios.galicia.ar/detalle/999999"
+        gal_600["exclusiones_criticas"] = "Tope de reintegro: $600.000 por cliente por mes."
+
+        # 3) Galicia <= 500.000 pero SIN mención del monto en exclusiones_criticas -> SÍ alerta
+        gal_sin_txt = _promo(9902, entidad="Banco Galicia", comercio="SinTexto", tope_reintegro=250000)
+        gal_sin_txt["fuente"] = "API Galicia"
+        gal_sin_txt["url_fuente"] = "https://beneficios.galicia.ar/detalle/193008"
+        gal_sin_txt["exclusiones_criticas"] = "Verificar topes en el portal oficial"
+
+        # 4) Otra entidad/fuente con 250.000 -> SÍ alerta
+        otra_250 = _promo(9903, entidad="Personal Pay", tipo_entidad="Billetera", comercio="Tienda", tope_reintegro=250000)
+        otra_250["fuente"] = "Portal Personal Pay"
+        otra_250["url_fuente"] = "https://www.personal.com.ar/pay/beneficios"
+        otra_250["exclusiones_criticas"] = "Tope de reintegro: $250.000"
+
+        hallazgos = aud.detectar_topes_sospechosos([gal_250, gal_500, gal_600, gal_sin_txt, otra_250])
+        por_id = {h["id"]: h["motivo"] for h in hallazgos}
+        assert set(por_id.keys()) == {9901, 9902, 9903}
+        assert all(m.startswith("tope_excesivo_sin_respaldo_api:") for m in por_id.values())
+
     def test_detecta_discrepancias_porcentaje_e_ignora_2x1_y_cuotas(self):
         filas = [
             _promo(581, entidad="Banco Supervielle", comercio="Supermercados Día", porcentaje=30, vigencia_detalle="20% de ahorro los viernes y sábados en Dia"),

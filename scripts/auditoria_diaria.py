@@ -76,6 +76,13 @@ _RE_TOPE_EN_VIGENCIA = re.compile(
     flags=re.IGNORECASE,
 )
 
+TOPE_API_GALICIA_VERIFICADO_MAX = 500_000
+_RE_URL_GALICIA_DETALLE = re.compile(
+    r"^https?://(?:www\.)?beneficios\.galicia\.ar/detalle/\d+",
+    flags=re.IGNORECASE,
+)
+_RE_MONTO_NUMERICO = re.compile(r"(?<!\d)\d{1,3}(?:[.,]\d{3})+(?!\d)|(?<!\d)\d{4,}(?!\d)")
+
 SQL_SELECT_ACTIVAS_TURSO = """
 SELECT
     id,
@@ -91,7 +98,9 @@ SELECT
     frecuencia_tope,
     cuotas_sin_interes,
     vigencia_detalle,
+    COALESCE(exclusiones_criticas, '') AS exclusiones_criticas,
     fuente,
+    COALESCE(url_fuente, '') AS url_fuente,
     fecha_fin,
     estado_auditoria,
     COALESCE(en_revision, 0) AS en_revision,
@@ -443,6 +452,32 @@ def _extraer_topes_explicitos_vigencia(vigencia_detalle: Any) -> List[int]:
     return encontrados
 
 
+def _es_tope_verificado_api_galicia(row: dict, tope_int: int) -> bool:
+    """
+    Excepción estricta para topes verificados de `API Galicia` (ej. Galicia Uruguay
+    con tope ARS $250.000 / $500.000 en el BFF oficial):
+      - `fuente == 'API Galicia'`
+      - `url_fuente` apunta a `beneficios.galicia.ar/detalle/<id>`
+      - `0 < tope_reintegro <= 500000`
+      - el monto exacto figura en `exclusiones_criticas` (normalizando separadores de miles).
+    """
+    if tope_int <= 0 or tope_int > TOPE_API_GALICIA_VERIFICADO_MAX:
+        return False
+    if str(row.get("fuente") or "").strip() != "API Galicia":
+        return False
+    url = str(row.get("url_fuente") or "").strip()
+    if not _RE_URL_GALICIA_DETALLE.search(url):
+        return False
+    excl = str(row.get("exclusiones_criticas") or "")
+    if not excl:
+        return False
+    for m in _RE_MONTO_NUMERICO.finditer(excl):
+        digitos = m.group(0).replace(".", "").replace(",", "")
+        if digitos.isdigit() and int(digitos) == tope_int:
+            return True
+    return False
+
+
 def detectar_topes_sospechosos(promos_turso_activas: Sequence[dict]) -> List[Dict[str, Any]]:
     """
     Detecta topes sospechosos en promos activas:
@@ -470,10 +505,16 @@ def detectar_topes_sospechosos(promos_turso_activas: Sequence[dict]) -> List[Dic
 
         tope_int = _to_int_safe(tope_raw)
         fuente_row = str(row.get("fuente") or "").strip()
-        if tope_int >= TOPE_REINTEGRO_ANOMALO_UMBRAL and not (
-            _es_fuente_tope_estructurado_confiable(fuente_row)
-            and tope_int <= TOPE_REINTEGRO_API_ESTRUCTURADA_MAX
-        ):
+        es_api_galicia = normalizar_clave(fuente_row) == "api galicia"
+        respaldado = (
+            _es_tope_verificado_api_galicia(row, tope_int)
+            if es_api_galicia
+            else (
+                _es_fuente_tope_estructurado_confiable(fuente_row)
+                and tope_int <= TOPE_REINTEGRO_API_ESTRUCTURADA_MAX
+            )
+        )
+        if tope_int >= TOPE_REINTEGRO_ANOMALO_UMBRAL and not respaldado:
             hallazgos.append(
                 {
                     "id": row.get("id"),
