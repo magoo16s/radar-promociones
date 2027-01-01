@@ -3877,8 +3877,12 @@ def listar_promociones(
     solo_verificadas: bool = Query(False, description="Excluir promociones en revisión o no verificadas"),
     excluir_pendientes: bool = Query(False, description="Excluir promociones con estado_auditoria = Pendiente_verificacion"),
     monto_simulador: float = Query(0.0, ge=0, description="Monto de compra para calcular reintegro real en pesos"),
+    entidad: Optional[str] = Query(None, description="Alias singular legacy de 'entidades' (solo si no viene 'entidades')"),
 ):
     rows = get_promos_vigentes()
+
+    if not entidades and isinstance(entidad, str) and entidad.strip():
+        entidades = entidad
 
     ent_norm_set = {normalizar_texto(e) for e in entidades.split(",") if e.strip()} if entidades else set()
     entidades_disp_norm = {normalizar_texto(r.get("entidad", "")) for r in rows if r.get("entidad")}
