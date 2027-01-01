@@ -127,23 +127,23 @@ def _dataset_mp_sano() -> list[dict]:
             1483,
             entidad="Mercado Pago",
             tipo_entidad="Billetera",
-            comercio="Mercado Pago",
+            comercio="Coto",
             porcentaje=20,
-            tope_reintegro=10000,
-            dias_semana="Martes",
-            vigencia_detalle="Martes",
-            fecha_fin="2026-12-31",
+            tope_reintegro=0,
+            dias_semana="Sábado, Domingo",
+            vigencia_detalle="Hasta 2027-02-01 · Sin tope de descuento",
+            fecha_fin="2027-02-01",
         ),
         _promo(
             1485,
             entidad="Mercado Pago",
             tipo_entidad="Billetera",
-            comercio="Supermercados adheridos",
-            porcentaje=25,
-            tope_reintegro=15000,
-            dias_semana="Miércoles",
-            vigencia_detalle="Miércoles de cada semana",
-            fecha_fin="2026-12-31",
+            comercio="Carrefour",
+            porcentaje=15,
+            tope_reintegro=0,
+            dias_semana="Jueves",
+            vigencia_detalle="Hasta 2027-02-01 · Sin tope de descuento",
+            fecha_fin="2027-02-01",
         ),
     ]
 
@@ -277,8 +277,8 @@ class TestMercadoPago:
             filas,
             min_esperadas=8,
             comercios_esperados=(
-                "Supermercados adheridos",
-                "Mercado Pago",
+                "Coto",
+                "Carrefour",
                 "Mercado Libre",
                 "Burger King",
                 "Farmacity",
@@ -299,11 +299,11 @@ class TestMercadoPago:
                 2001,
                 entidad="Mercado Pago",
                 tipo_entidad="Billetera",
-                comercio="Supermercados adheridos",
-                porcentaje=25,
-                tope_reintegro=15000,
-                dias_semana="Miércoles",
-                vigencia_detalle="Miércoles en supermercados",
+                comercio="Carrefour",
+                porcentaje=15,
+                tope_reintegro=0,
+                dias_semana="Jueves",
+                vigencia_detalle="Jueves en supermercados",
             )
         )
         filas[0]["clave_externa"] = "mp_ml_10000"
@@ -324,7 +324,7 @@ class TestMercadoPago:
         res = aud.verificar_mercado_pago(
             filas,
             min_esperadas=15,
-            comercios_esperados=("Supermercados adheridos", "Burger King"),
+            comercios_esperados=("Carrefour", "Burger King"),
         )
         assert res["ok"] is False
         assert res["bajo_minimo"] is True

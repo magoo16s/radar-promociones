@@ -1,5 +1,6 @@
 """Tests unitarios para parsers directos de Banco Nación y MODO en actualizar_promos_turso."""
 
+from datetime import date
 import json
 from unittest.mock import MagicMock
 
@@ -17,6 +18,8 @@ def _mock_response(status_code=200, json_data=None, text=""):
 
 class TestParserBancoNacion:
     def test_consultar_bna_api_y_parsear_sin_slugs_entre_parentesis(self, monkeypatch):
+        fin_iso = f"{date.today().year + 1}-12-31"
+        fin_futuro = f"{fin_iso}T23:59:59Z"
         payload_bna = [
             {
                 "promotionTitle": "ChangoMás",
@@ -24,7 +27,7 @@ class TestParserBancoNacion:
                 "categories": [{"label": "Supermercados"}],
                 "incentive": {"discount": {"value": 30, "cashbackLimit": 12000}},
                 "activeDays": ["WE"],
-                "endDate": "2026-12-31T23:59:59Z",
+                "endDate": fin_futuro,
             },
             {
                 "promotionTitle": "YPF",
@@ -32,7 +35,7 @@ class TestParserBancoNacion:
                 "categories": [{"label": "Combustibles"}],
                 "incentive": {"discount": {"value": 25, "cashbackLimit": 15000}},
                 "activeDays": ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
-                "endDate": "2026-12-31T23:59:59Z",
+                "endDate": fin_futuro,
             },
             {
                 # Sin promotionTitle: debe usar el slug limpio sin paréntesis
@@ -41,7 +44,7 @@ class TestParserBancoNacion:
                 "categories": [{"label": "Farmacias"}],
                 "incentive": {"discount": {"value": 20, "cashbackLimit": None}},
                 "activeDays": ["FR"],
-                "endDate": "2026-12-31T23:59:59Z",
+                "endDate": fin_futuro,
             },
             {
                 # Porcentaje 0: debe ignorarse
@@ -50,7 +53,7 @@ class TestParserBancoNacion:
                 "categories": [{"label": "Otros"}],
                 "incentive": {"discount": {"value": 0, "cashbackLimit": 5000}},
                 "activeDays": ["MO"],
-                "endDate": "2026-12-31T23:59:59Z",
+                "endDate": fin_futuro,
             },
         ]
 
@@ -89,7 +92,7 @@ class TestParserBancoNacion:
         assert chango["tope_reintegro"] == 12000
         assert chango["dias_semana"] == "Miércoles"
         assert chango["rubro"] == "Supermercados"
-        assert chango["fecha_fin"] == "2026-12-31"
+        assert chango["fecha_fin"] == fin_iso
         assert chango["fuente"] == "API BNA"
 
         ypf = por_comercio["YPF"]

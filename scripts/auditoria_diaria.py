@@ -63,8 +63,8 @@ from cobertura_niveles import (  # noqa: E402
 DEFAULT_RENDER_BASE_URL = "https://radar-promociones.onrender.com"
 MP_MIN_PROMOS_ESPERADAS_DEFAULT = 15
 MP_COMERCIOS_ESPERADOS_DEFAULT: Tuple[str, ...] = (
-    "Supermercados adheridos",
-    "Mercado Pago",
+    "Coto",
+    "Carrefour",
     "Mercado Libre",
     "Burger King",
     "Farmacity",

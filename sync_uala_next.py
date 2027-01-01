@@ -25,7 +25,7 @@ MESES_ES = {
 def _parse_fecha_es(text):
     if not text:
         return ""
-    m = re.search(r"(\d{1,2})\s+de\s+([a-záéíóú]+)\s+(?:de|del)\s+(\d{4})", text.lower())
+    m = re.search(r"(\d{1,2})\s+de\s+([a-záéíóú]+)\s+(?:(?:de|del)\s+)?(\d{4})", text.lower())
     if not m:
         return ""
     dia, mes_txt, anio = int(m.group(1)), m.group(2), int(m.group(3))

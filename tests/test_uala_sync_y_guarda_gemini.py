@@ -73,7 +73,7 @@ def _promo_uala(idx: int, **overrides) -> dict:
         "frecuencia_tope": "$6.000 semanal",
         "medio_pago": "Tarjeta de Crédito, Tarjeta Prepaga",
         "cuotas_sin_interes": 0,
-        "vigencia_detalle": "20% de reintegro — 31 de diciembre de 2026",
+        "vigencia_detalle": "20% de reintegro — 31 de diciembre de 2027",
         "fuente": "Ualá Next.js",
         "activa": 1,
         "ultima_actualizacion": "2026-12-30 18:00:00",
@@ -81,7 +81,7 @@ def _promo_uala(idx: int, **overrides) -> dict:
         "url_fuente": f"https://www.uala.com.ar/promociones/comercio-{idx}",
         "estado_auditoria": "Verificada",
         "ultima_verificacion": "2026-12-30 18:00:00",
-        "fecha_fin": "2026-12-31",
+        "fecha_fin": "2027-12-31",
         "exclusiones_criticas": "Términos oficiales",
     }
     base.update(overrides)
@@ -157,7 +157,7 @@ class TestSyncUalaEnTurso:
                     porcentaje=90,
                     tope_reintegro=0,
                     frecuencia_tope="Sin tope",
-                    vigencia_detalle="90% de descuento — 31 de diciembre de 2026",
+                    vigencia_detalle="90% de descuento — 31 de diciembre de 2027",
                 ),
             ],
         )
@@ -184,7 +184,7 @@ class TestSyncUalaEnTurso:
                     porcentaje=90,
                     tope_reintegro=0,
                     frecuencia_tope="Consultar",
-                    vigencia_detalle="90% de descuento — 31 de diciembre de 2026",
+                    vigencia_detalle="90% de descuento — 31 de diciembre de 2027",
                 ),
             ],
         )

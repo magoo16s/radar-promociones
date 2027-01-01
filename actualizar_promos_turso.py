@@ -8866,10 +8866,66 @@ def _contar_filas_afectadas_turso(resultado_stmt: Any) -> int:
     return 0
 
 
-def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) -> tuple[int, int]:
+SQL_MARCAR_UALA_VENCIDA = """
+UPDATE promociones
+SET activa = 0,
+    estado_auditoria = 'Vencida',
+    fecha_fin = COALESCE(NULLIF(?, ''), fecha_fin),
+    ultima_actualizacion = ?
+WHERE clave_externa = ? AND COALESCE(en_revision, 0) = 0
+RETURNING id
+"""
+
+_MESES_ES_LARGO = {
+    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6,
+    "julio": 7, "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10,
+    "noviembre": 11, "diciembre": 12,
+}
+
+
+def _extraer_fecha_es_larga(texto: Any) -> str:
+    """Extrae fecha en español tipo '31 de julio 2027' o '31 de diciembre de 2026' -> YYYY-MM-DD."""
+    s = str(texto or "").strip().lower()
+    if not s:
+        return ""
+    fechas: List[str] = []
+    for m in re.finditer(r"\b(\d{1,2})\s+de\s+([a-záéíóú]+)\s+(?:(?:de|del)\s+)?(\d{4})\b", s):
+        dia = int(m.group(1))
+        mes_txt = m.group(2)
+        anio = int(m.group(3))
+        mes = _MESES_ES_LARGO.get(mes_txt)
+        if not mes:
+            continue
+        iso = validar_fecha_iso_estricta(f"{anio:04d}-{mes:02d}-{dia:02d}")
+        if iso:
+            fechas.append(iso)
+    return max(fechas) if fechas else ""
+
+
+def _resolver_fecha_fin_uala(item: dict, vigencia: str) -> str:
+    """
+    Resuelve `fecha_fin` para Ualá priorizando una fecha explícita más reciente en `vigencia`
+    (ej. 'Hasta el 31 de julio 2027') si `item['fecha_fin']` vino vacía o quedó vencida/anterior.
+    """
+    f_item = validar_fecha_iso_estricta(item.get("fecha_fin"))
+    f_vig = _extraer_fecha_es_larga(vigencia) or extraer_fecha_fin_desde_texto(vigencia)
+    if f_vig and (not f_item or f_vig > f_item):
+        return f_vig
+    return f_item or f_vig
+
+
+def _sync_uala_en_turso(
+    pipeline_url: str,
+    token: str,
+    promos_uala: list[dict],
+    *,
+    hoy_iso: Optional[str] = None,
+) -> tuple[int, int]:
     if not promos_uala:
         return (0, 0)
+    hoy_ref = validar_fecha_iso_estricta(hoy_iso) or datetime.now(TZ_AR).strftime("%Y-%m-%d")
     stmts = []
+    stmt_kinds: List[str] = []
     for item in promos_uala:
         saneada, _ = sanear_promo_antes_de_turso(item)
         pct_ok, motivo_pct, _ = validar_porcentaje_vs_vigencia_detalle(saneada)
@@ -8885,10 +8941,15 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
         frecuencia = str(saneada.get("frecuencia_tope", item.get("frecuencia_tope") or "Consultar")).strip() or "Consultar"
         vigencia = saneada.get("vigencia_detalle", item.get("vigencia_detalle") or "Vigente")
         rubro = normalizar_rubro(str(saneada.get("rubro") or item.get("rubro") or "Otros"))
-        fecha_fin = (
-            validar_fecha_iso_estricta(item.get("fecha_fin"))
-            or extraer_fecha_fin_desde_texto(vigencia)
-        )
+        fecha_fin = _resolver_fecha_fin_uala(item, vigencia)
+        ultima_act = item["ultima_actualizacion"]
+
+        if fecha_fin and fecha_fin < hoy_ref:
+            # Promo vencida: NO insertar como activa ni reactivar; si existe (en_revision=0), marcarla vencida.
+            stmts.append((SQL_MARCAR_UALA_VENCIDA, (fecha_fin, ultima_act, clave)))
+            stmt_kinds.append("expire")
+            continue
+
         entidad = item.get("entidad", "Ualá")
         tipo_entidad = item.get("tipo_entidad", "Billetera")
         segmento = item.get("segmento", "Cartera General")
@@ -8898,7 +8959,6 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
         cuotas = int(item.get("cuotas_sin_interes") or 0)
         fuente = item.get("fuente", "Ualá __NEXT_DATA__")
         activa = int(item.get("activa", 1))
-        ultima_act = item["ultima_actualizacion"]
         loyalty = item.get("programa_loyalty", "Descuento Directo")
         url_fuente = item.get("url_fuente", "https://www.uala.com.ar/")
         estado_aud = item.get("estado_auditoria", "Verificada")
@@ -8958,17 +9018,21 @@ def _sync_uala_en_turso(pipeline_url: str, token: str, promos_uala: list[dict]) 
             clave,
         )
         stmts.append((SQL_UPDATE_UALA, update_args))
+        stmt_kinds.append("update")
         stmts.append((SQL_INSERT_UALA_IF_MISSING, insert_args))
+        stmt_kinds.append("insert")
     if not stmts:
         return (0, 0)
     resultados = turso_execute_pipeline(pipeline_url, token, stmts)
     insertadas = 0
     actualizadas = 0
     if isinstance(resultados, list):
-        for i in range(0, len(resultados), 2):
-            actualizadas += _contar_filas_afectadas_turso(resultados[i])
-            if i + 1 < len(resultados):
-                insertadas += _contar_filas_afectadas_turso(resultados[i + 1])
+        for res_item, kind in zip(resultados, stmt_kinds):
+            afectadas = _contar_filas_afectadas_turso(res_item)
+            if kind == "insert":
+                insertadas += afectadas
+            else:
+                actualizadas += afectadas
     return (insertadas, actualizadas)
 
 
