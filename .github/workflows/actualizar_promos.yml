@@ -107,6 +107,13 @@ jobs:
         run: |
           python scripts/enrich_galicia_modo_topes.py --apply --workers 3
 
+      - name: Sanitizar invariantes en Turso
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python scripts/sanitizar_invariantes.py --apply
+
       - name: Invalidar caché de Render y verificar post-refresh
         if: success()
         env:
@@ -253,7 +260,7 @@ jobs:
           PY
           fi
 
-      - name: Auditoría diaria y notificación por Telegram
+      - name: Auditoría diaria/semanal y notificación selectiva por Telegram
         if: always()
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -262,12 +269,25 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          # Mediodía siempre corre en modo daily (no duplica digest semanal los lunes).
+          # Mañana (04:00 ART) y ejecuciones manuales usan --mode auto (lunes ART => weekly, mar-dom => daily).
+          AUDIT_MODE="${{ github.event.schedule == '30 15 * * *' && 'daily' || 'auto' }}"
           set +e
-          OUT="$(python scripts/auditoria_diaria.py 2>&1)"
+          OUT="$(python scripts/auditoria_diaria.py --mode "$AUDIT_MODE" 2>&1)"
           RC=$?
+          set -e
           echo "$OUT"
 
-          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+          # Operación silenciosa: enviar a Telegram solo ante alerta roja (RC != 0)
+          # o cuando corresponde el digest semanal de los lunes (cabecera '📊 Resumen semanal').
+          DEBE_NOTIFICAR=0
+          if [ "$RC" -ne 0 ]; then
+            DEBE_NOTIFICAR=1
+          elif printf '%s\n' "$OUT" | head -n 1 | grep -q "Resumen semanal"; then
+            DEBE_NOTIFICAR=1
+          fi
+
+          if [ "$DEBE_NOTIFICAR" -eq 1 ] && [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
             python - <<'PY' "$OUT" "$RC"
           import json, os, sys, urllib.request
 
@@ -300,6 +320,8 @@ jobs:
               if not data.get("ok"):
                   raise RuntimeError(f"Telegram sendMessage failed: {body}")
           PY
+          else
+            echo "[INFO] Auditoría OK en modo diario — sin notificación Telegram (operación silenciosa)."
           fi
           exit 0
 

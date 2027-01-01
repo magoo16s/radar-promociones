@@ -102,10 +102,13 @@ elif [[ "$DRY_RUN" -eq 1 ]]; then
   echo "DRY-RUN completado (se omite invalidación de caché Render)."
 else
   esperar_conectividad_dns "www.santander.com.ar" "$TURSO_HOST"
-  echo "[1/2] Sincronizando Banco Santander (BFF JSON) hacia Turso (--apply)..."
+  echo "[1/3] Sincronizando Banco Santander (BFF JSON) hacia Turso (--apply)..."
   .venv/bin/python -u scripts/sync_santander_turso.py --apply "${EXTRA_ARGS[@]}"
 
-  echo "[2/2] Invalidando caché de Render..."
+  echo "[2/3] Sanitizando invariantes en Turso..."
+  .venv/bin/python -u scripts/sanitizar_invariantes.py --apply
+
+  echo "[3/3] Invalidando caché de Render..."
   refrescar_cache_render
 fi
 

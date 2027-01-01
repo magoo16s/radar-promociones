@@ -48,15 +48,21 @@ if ! curl -sf http://localhost:9222/json/list | grep -qi "mercadopago"; then
   exit 1
 fi
 
-echo "[1/2] Extrayendo beneficios de Mercado Pago via CDP..."
+echo "[1/3] Extrayendo beneficios de Mercado Pago via CDP..."
 if ! .venv/bin/python scripts/extract_mp_hub_cdp.py; then
   notify_tg "⚠️ MP Sync falló en extract_mp_hub_cdp.py. Revisar $LOG_FILE"
   exit 1
 fi
 
-echo "[2/2] Sincronizando con Turso..."
+echo "[2/3] Sincronizando con Turso..."
 if ! PYTHONPATH=. .venv/bin/python scripts/sync_mp_hub_turso.py --apply; then
   notify_tg "⚠️ MP Sync falló en sync_mp_hub_turso.py. Revisar $LOG_FILE"
+  exit 1
+fi
+
+echo "[3/3] Sanitizando invariantes en Turso..."
+if ! .venv/bin/python scripts/sanitizar_invariantes.py --apply; then
+  notify_tg "⚠️ MP Sync falló en sanitizar_invariantes.py. Revisar $LOG_FILE"
   exit 1
 fi
 

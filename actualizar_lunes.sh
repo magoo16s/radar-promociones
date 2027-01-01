@@ -39,6 +39,13 @@ if [ "$RC" -eq 0 ]; then
   if [ "$ENRICH_RC" -ne 0 ]; then
     echo "[WARN] enrich_galicia_modo_topes.py devolvió exit=${ENRICH_RC} (best-effort; no aborta actualizar_lunes)."
   fi
+
+  echo "=== Sanitizando invariantes en Turso ==="
+  SAN_RC=0
+  "$PYTHON_BIN" "${SCRIPT_DIR}/scripts/sanitizar_invariantes.py" --apply || SAN_RC=$?
+  if [ "$SAN_RC" -ne 0 ]; then
+    echo "[WARN] sanitizar_invariantes.py devolvió exit=${SAN_RC}."
+  fi
 fi
 
 find logs -name "actualizar_lunes_*.log" -mtime +14 -delete 2>/dev/null || true

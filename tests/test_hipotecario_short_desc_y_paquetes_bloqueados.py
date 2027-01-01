@@ -201,7 +201,8 @@ class TestAuditoriaPaquetesBloqueadosYSnapshot:
         )
         assert diag["ok"] is False
         assert any(a.startswith("entidades_en_cero=") for a in diag["alertas"])
-        assert any(a.startswith("paquetes_en_cero=") for a in diag["alertas"])
+        # Paquetes en 0 pasan a warnings semanales (no bloquean el exit diario por sí solos)
+        assert any("Paquetes en 0" in w and "Banco Hipotecario: Búho One" in w for w in diag["warnings_semanales"])
         paq_cero = diag["cobertura_niveles"]["cobertura_paquetes"]["paquetes_en_cero"]
         assert paq_cero == [
             {

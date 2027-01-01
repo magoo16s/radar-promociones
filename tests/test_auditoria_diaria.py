@@ -697,16 +697,242 @@ class TestOrquestadorReporteTelegramYCli:
         base = _dataset_mp_sano()
         monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://fake.turso.io")
         monkeypatch.setenv("TURSO_AUTH_TOKEN", "fake-token")
+        monkeypatch.setattr(aud, "consultar_health_render", lambda base_url: {"ok": True, "status_code": 200, "status": "ok"})
         monkeypatch.setattr(aud, "consultar_activas_turso", lambda url, tok: base)
         monkeypatch.setattr(aud, "consultar_promos_render", lambda base_url: base)
 
-        rc_ok = aud.main(["--hoy", "2026-12-23", "--mp-min-promos", "8"])
+        rc_ok = aud.main(["--hoy", "2026-12-23", "--mp-min-promos", "8", "--parity-retry-delay", "0"])
         assert rc_ok == 0
         out_ok = capsys.readouterr().out
         assert "✅ Auditoría diaria Radar Promos (2026-12-23) · OK" in out_ok
 
-        rc_json = aud.main(["--hoy", "2026-12-23", "--mp-min-promos", "20", "--json"])
+        rc_json = aud.main(["--hoy", "2026-12-23", "--mp-min-promos", "20", "--parity-retry-delay", "0", "--json"])
         assert rc_json == 1
         payload = json.loads(capsys.readouterr().out)
         assert payload["ok"] is False
         assert payload["mercado_pago"]["bajo_minimo"] is True
+
+
+class TestOperacionAutonomaRojasVsSemanales:
+    def _dataset_tiers_frescos(self, fecha_ua: str = "01/01/2027 05:00") -> list[dict]:
+        """Construye al menos 1 promo fresca por cada entidad Tier 1 y Tier 2 (plus MP válido)."""
+        filas = []
+        pid = 1000
+        # 5 comercios esperados de Mercado Pago (Tier 1)
+        for com in aud.MP_COMERCIOS_ESPERADOS_DEFAULT:
+            pid += 1
+            p = _promo(pid, entidad="Mercado Pago", tipo_entidad="Billetera", comercio=com, fecha_fin="2027-03-31")
+            p["ultima_actualizacion"] = fecha_ua
+            filas.append(p)
+        for ent in aud.TIER_1_ENTIDADES:
+            if ent == "Mercado Pago":
+                continue
+            pid += 1
+            p = _promo(pid, entidad=ent, tipo_entidad="Billetera" if ent == "MODO" else "Banco", comercio=f"Local {ent}", fecha_fin="2027-03-31")
+            p["ultima_actualizacion"] = fecha_ua
+            filas.append(p)
+        for ent in aud.TIER_2_ENTIDADES:
+            pid += 1
+            p = _promo(pid, entidad=ent, tipo_entidad="Banco" if "Banco" in ent or "Petersen" in ent else "Billetera", comercio=f"Local {ent}", fecha_fin="2027-03-31")
+            p["ultima_actualizacion"] = fecha_ua
+            filas.append(p)
+        return filas
+
+    def test_paquetes_en_cero_y_tier2_stale_o_en_cero_dan_warning_semanal_exit_0(self, monkeypatch, capsys):
+        from datetime import datetime
+
+        filas = self._dataset_tiers_frescos("01/01/2027 05:00")
+        # Banco Patagonia (Tier 2) > 48h stale y Ualá (Tier 2) ausente (en 0)
+        filas = [f for f in filas if f["entidad"] != "Ualá"]
+        for f in filas:
+            if f["entidad"] == "Banco Patagonia":
+                f["ultima_actualizacion"] = "2026-12-28"
+        # Además una fila vencida pero con en_revision = 1 -> warning semanal, NO roja
+        p_rev = _promo(9999, entidad="Banco Macro", comercio="EnRev", fecha_fin="2026-12-20", en_revision=1)
+        p_rev["ultima_actualizacion"] = "2026-12-20"
+        filas_turso = filas + [p_rev]
+        filas_render = list(filas)  # Render excluye en_revision=1
+
+        cfg = {
+            "segmentos_esperados": {
+                "Banco Nación": ["Cartera General", "Black"],
+                "Ualá": ["Cartera General"],
+            },
+            "anclas_criticas": [],
+        }
+
+        monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://fake.turso.io")
+        monkeypatch.setenv("TURSO_AUTH_TOKEN", "fake-token")
+        monkeypatch.setattr(aud, "consultar_health_render", lambda base_url: {"ok": True, "status_code": 200, "status": "ok"})
+        monkeypatch.setattr(aud, "consultar_activas_turso", lambda url, tok: filas_turso)
+        monkeypatch.setattr(aud, "consultar_promos_render", lambda base_url: filas_render)
+        monkeypatch.setattr(aud, "cargar_config_cobertura", lambda p=None: cfg)
+        monkeypatch.setattr(aud, "cargar_snapshot_cobertura", lambda: None)
+
+        res = aud.ejecutar_auditoria(
+            promos_turso_activas=filas_turso,
+            promos_render=filas_render,
+            hoy_iso="2027-01-01",
+            mp_min_promos=5,
+            cobertura_config=cfg,
+            render_health={"ok": True, "status_code": 200, "status": "ok"},
+            ahora_art=datetime(2027, 1, 1, 11, 0, tzinfo=aud.TZ_ART),
+            evaluar_staleness=True,
+            modo="daily",
+        )
+        assert res["ok"] is True
+        assert res["alertas_rojas"] == []
+        assert any("Banco Nación: Black" in w for w in res["warnings_semanales"])
+        assert any("Ualá" in w for w in res["warnings_semanales"])
+        assert any("Banco Patagonia" in w for w in res["warnings_semanales"])
+        assert any("en_revision=1" in w for w in res["warnings_semanales"])
+
+        # CLI --mode daily -> exit=0
+        rc = aud.main([
+            "--mode", "daily",
+            "--hoy", "2027-01-01",
+            "--mp-min-promos", "5",
+            "--forzar-staleness",
+            "--cobertura-config", "dummy.json",
+            "--parity-retry-delay", "0",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "✅ Auditoría diaria Radar Promos (2027-01-01) · OK" in out
+        assert "Banco Nación: Black" in out
+
+    def test_alertas_rojas_health_paridad_vencida_y_tier1_stale_dan_exit_1(self):
+        from datetime import datetime
+
+        base = self._dataset_tiers_frescos("01/01/2027 05:00")
+        ahora = datetime(2027, 1, 1, 11, 0, tzinfo=aud.TZ_ART)
+
+        # 1) /health caído -> roja
+        r_health = aud.ejecutar_auditoria(
+            promos_turso_activas=base,
+            promos_render=base,
+            hoy_iso="2027-01-01",
+            mp_min_promos=5,
+            render_health={"ok": False, "status_code": 503, "error": "HTTP 503"},
+            ahora_art=ahora,
+            evaluar_staleness=True,
+        )
+        assert r_health["ok"] is False
+        assert any("render_health_caido" in a for a in r_health["alertas_rojas"])
+
+        # 2) Paridad rota persistente -> roja
+        r_par = aud.ejecutar_auditoria(
+            promos_turso_activas=base,
+            promos_render=base[:-1],
+            hoy_iso="2027-01-01",
+            mp_min_promos=5,
+            ahora_art=ahora,
+            evaluar_staleness=True,
+        )
+        assert r_par["ok"] is False
+        assert any("paridad_turso_render" in a for a in r_par["alertas_rojas"])
+
+        # 3) Vencida con en_revision=0 post-sanitizador -> roja
+        con_venc = base + [_promo(8888, entidad="Banco Galicia", comercio="Vencida", fecha_fin="2026-12-31", en_revision=0)]
+        con_venc[-1]["ultima_actualizacion"] = "01/01/2027 05:00"
+        r_ven = aud.ejecutar_auditoria(
+            promos_turso_activas=con_venc,
+            promos_render=con_venc,
+            hoy_iso="2027-01-01",
+            mp_min_promos=5,
+            ahora_art=ahora,
+            evaluar_staleness=True,
+        )
+        assert r_ven["ok"] is False
+        assert "vencidas_activas=1" in r_ven["alertas_rojas"]
+
+        # 4) Tier 1 > 48h sin actualizar -> roja (incluso con formato DD/MM/YYYY y YYYY-MM-DD mezclados)
+        con_stale = [dict(f) for f in base]
+        for f in con_stale:
+            if f["entidad"] == "Banco Galicia":
+                f["ultima_actualizacion"] = "29/12/2026 04:00"
+            elif f["entidad"] == "Banco Santander":
+                # 01/01/2027 04:30 > 31/12/2026 14:44 cronológicamente (aunque '0' < '3' lexicográfico)
+                f["ultima_actualizacion"] = "01/01/2027 04:30"
+        # Agregamos una fila vieja de Santander con '31/12/2026 14:44' para verificar que toma el MAX cronológico
+        extra_sant = _promo(8899, entidad="Banco Santander", comercio="Otra Sant", fecha_fin="2027-03-31")
+        extra_sant["ultima_actualizacion"] = "28/12/2026 14:44"
+        con_stale.append(extra_sant)
+
+        r_stale = aud.ejecutar_auditoria(
+            promos_turso_activas=con_stale,
+            promos_render=con_stale,
+            hoy_iso="2027-01-01",
+            mp_min_promos=5,
+            ahora_art=ahora,
+            evaluar_staleness=True,
+        )
+        assert r_stale["ok"] is False
+        assert any("staleness_tier1" in a and "Banco Galicia" in a for a in r_stale["alertas_rojas"])
+        # Santander NO debe marcar stale porque tiene una fila fresca de 01/01/2027 04:30
+        assert not any("Banco Santander" in a for a in r_stale["alertas_rojas"])
+
+    def test_paridad_transitoria_recuperada_en_reintento_devuelve_exit_0(self, monkeypatch, capsys):
+        base = _dataset_mp_sano()
+        llamadas_render = {"n": 0}
+
+        def fake_render(base_url):
+            llamadas_render["n"] += 1
+            # 1er intento: falta 1 promo (desfase transitorio); 2do intento: OK
+            return base[:-1] if llamadas_render["n"] == 1 else base
+
+        monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://fake.turso.io")
+        monkeypatch.setenv("TURSO_AUTH_TOKEN", "fake-token")
+        monkeypatch.setattr(aud, "consultar_health_render", lambda base_url: {"ok": True, "status_code": 200, "status": "ok"})
+        monkeypatch.setattr(aud, "consultar_activas_turso", lambda url, tok: base)
+        monkeypatch.setattr(aud, "consultar_promos_render", fake_render)
+
+        rc = aud.main(["--mode", "daily", "--hoy", "2026-12-23", "--mp-min-promos", "8", "--parity-retry-delay", "0"])
+        assert rc == 0
+        assert llamadas_render["n"] == 2
+        out = capsys.readouterr().out
+        assert "recuperada en reintento" in out
+
+    def test_mode_weekly_y_auto_lunes_incluye_paquetes_tier2_y_busquedas(self, monkeypatch, capsys):
+        # 2027-01-04 es lunes; 2027-01-05 es martes
+        assert aud.resolver_modo_auditoria("auto", "2027-01-04") == "weekly"
+        assert aud.resolver_modo_auditoria("auto", "2027-01-05") == "daily"
+
+        filas = self._dataset_tiers_frescos("04/01/2027 05:00")
+        for f in filas:
+            if f["entidad"] == "Banco Patagonia":
+                f["ultima_actualizacion"] = "2026-12-28"
+        cfg = {
+            "segmentos_esperados": {"Banco Nación": ["Cartera General", "Black"]},
+            "anclas_criticas": [],
+        }
+
+        monkeypatch.setenv("TURSO_DATABASE_URL", "libsql://fake.turso.io")
+        monkeypatch.setenv("TURSO_AUTH_TOKEN", "fake-token")
+        monkeypatch.setattr(aud, "consultar_health_render", lambda base_url: {"ok": True, "status_code": 200, "status": "ok"})
+        monkeypatch.setattr(aud, "consultar_activas_turso", lambda url, tok: filas)
+        monkeypatch.setattr(aud, "consultar_promos_render", lambda base_url: filas)
+        monkeypatch.setattr(aud, "cargar_config_cobertura", lambda p=None: cfg)
+        monkeypatch.setattr(aud, "cargar_snapshot_cobertura", lambda: None)
+        monkeypatch.setattr(
+            aud,
+            "consultar_top_busquedas_fallidas_turso",
+            lambda **k: [{"query_norm": "promos en farmacia", "total": 4}],
+        )
+
+        rc = aud.main([
+            "--mode", "auto",
+            "--hoy", "2027-01-04",
+            "--mp-min-promos", "5",
+            "--forzar-staleness",
+            "--cobertura-config", "dummy.json",
+            "--parity-retry-delay", "0",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert out.startswith("📊 Resumen semanal Radar Promos (2027-01-04) · OK")
+        assert "Banco Nación: Black" in out
+        assert "Banco Patagonia" in out
+        assert "Tier 1:" in out and "Tier 2:" in out
+        assert "🔎 Top búsquedas sin match exacto (7 días):" in out
+        assert "promos en farmacia (4)" in out
