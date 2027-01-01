@@ -12,6 +12,7 @@ No realiza escrituras en Turso; únicamente analiza filas en memoria y un snapsh
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import re
 import unicodedata
 from collections import defaultdict
@@ -72,6 +73,21 @@ def _norm_dia(dias_raw: Any) -> str:
     return s
 
 
+# Alias de comercio SOLO para el control de niveles: PlayDigital publica la misma escala de
+# niveles bajo nombres de comercio distintos (ej. "Lehonor" Nv1/Nv3 y "Lehonor Altura Wines Depo"
+# Nv2/Nv4; "Vinoteca(s) Campos"). Sin esto se generan falsos "saltos".
+_ALIAS_COMERCIO_NIVEL: Dict[str, str] = {
+    "lehonoralturawinesdepo": "lehonor",
+    "vinotecascampos": "vinotecacampos",
+}
+
+
+def _norm_comercio_nivel(comercio: Any) -> str:
+    """Normaliza el comercio para agrupar niveles: sin tildes, apóstrofes ni espacios ("D' Onore" == "D'Onore")."""
+    base = re.sub(r"[^a-z0-9]+", "", _norm(comercio))
+    return _ALIAS_COMERCIO_NIVEL.get(base, base)
+
+
 def _es_visible_activa(row: dict) -> bool:
     if not isinstance(row, dict):
         return False
@@ -108,7 +124,7 @@ def cargar_snapshot_cobertura(snapshot_path: Optional[Path] = None) -> Optional[
 def _clave_salto_nivel(salto: Dict[str, Any]) -> str:
     """Firma estable de un hueco interno de nivel para comparar contra el snapshot previo."""
     ent = _norm(salto.get("entidad"))
-    com = _norm(salto.get("comercio"))
+    com = _norm_comercio_nivel(salto.get("comercio"))
     dia = _norm_dia(salto.get("dias_semana"))
     falt = ",".join(str(n) for n in sorted(salto.get("niveles_faltantes") or ()))
     return f"{ent}|{com}|{dia}|{falt}"
@@ -148,6 +164,37 @@ def guardar_snapshot_cobertura(
         return ruta
     except OSError:
         return None
+
+
+def _separar_saltos_aceptados(
+    saltos: Sequence[Dict[str, Any]],
+    aceptados: Sequence[Dict[str, Any]],
+    hoy: Optional[str] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Separa huecos internos aceptados explícitamente en config (vigentes según `hasta` ISO)."""
+    hoy_iso = hoy or datetime.now().strftime("%Y-%m-%d")
+    reglas = []
+    for a in aceptados or ():
+        if not isinstance(a, dict):
+            continue
+        hasta = str(a.get("hasta") or "").strip()
+        if not hasta or hasta < hoy_iso:
+            continue  # sin vencimiento o vencida -> vuelve a alertar
+        reglas.append((
+            _norm(a.get("entidad")),
+            _norm_comercio_nivel(a.get("comercio")),
+            tuple(sorted(int(n) for n in a.get("niveles_faltantes") or ())),
+        ))
+    reales: List[Dict[str, Any]] = []
+    aceptados_out: List[Dict[str, Any]] = []
+    for s in saltos:
+        firma = (
+            _norm(s.get("entidad")),
+            _norm_comercio_nivel(s.get("comercio")),
+            tuple(sorted(int(n) for n in s.get("niveles_faltantes") or ())),
+        )
+        (aceptados_out if firma in reglas else reales).append(s)
+    return reales, aceptados_out
 
 
 def detectar_truncamientos_api(api_metrics: Sequence[dict]) -> List[Dict[str, Any]]:
@@ -218,7 +265,7 @@ def detectar_saltos_nivel(
         ent = str(row.get("entidad") or "").strip()
         com = str(row.get("comercio") or "").strip()
         dias = str(row.get("dias_semana") or "").strip() or "Todos los días"
-        clave = (_norm(ent), _norm(com), _norm_dia(dias))
+        clave = (_norm(ent), _norm_comercio_nivel(com), _norm_dia(dias))
         if clave not in grupos:
             grupos[clave] = {
                 "entidad": ent,
@@ -513,6 +560,9 @@ def verificar_cobertura_y_niveles(
     truncamientos = detectar_truncamientos_api(api_metrics)
     saltos_todos = detectar_saltos_nivel(promos_activas, incluir_tiers_altos=True)
     saltos_nivel = [h for h in saltos_todos if h.get("tipo") == "hueco_interno"]
+    # Huecos verificados contra la fuente (la API no publica ese nivel): se reportan como
+    # informativos (no alerta roja) y vencen en `hasta`. No afecta a truncamientos de API.
+    saltos_nivel, saltos_aceptados = _separar_saltos_aceptados(saltos_nivel, cfg.get("saltos_nivel_aceptados") or ())
     tiers_altos_sin_base = [h for h in saltos_todos if h.get("tipo") == "tier_alto_sin_base"]
 
     # Comparar huecos internos contra el snapshot previo (si existe y corresponde a una base comparable)
@@ -600,6 +650,7 @@ def verificar_cobertura_y_niveles(
         "saltos_nivel": saltos_nivel,
         "saltos_nivel_nuevos": saltos_nivel_nuevos,
         "saltos_nivel_conocidos": saltos_nivel_conocidos,
+        "saltos_nivel_aceptados": saltos_aceptados,
         "saltos_conocidos": len(saltos_nivel_conocidos),
         "saltos_baseline_inicial": saltos_baseline_inicial,
         "tiers_altos_sin_base": tiers_altos_sin_base,

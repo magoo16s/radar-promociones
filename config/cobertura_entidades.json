@@ -1,6 +1,15 @@
 {
   "version": 1,
   "descripcion": "Matriz declarativa de cobertura esperada por entidad, segmentos/paquetes, anclas críticas y límites de API para controles diarios.",
+  "saltos_nivel_aceptados": [
+    {
+      "entidad": "Banco Macro",
+      "comercio": "Camelia Sensi",
+      "niveles_faltantes": [3],
+      "hasta": "2027-04-01",
+      "motivo": "Verificado 2027-01-01: PlayDigital publica solo Selecta Nivel 1, 2 y 4 (slugs cameliasensi-*-macroselecta-ene27); no existe Nivel 3."
+    }
+  ],
   "caida_fuerte_pct": 35,
   "min_prev_para_caida": 5,
   "segmentos_esperados": {

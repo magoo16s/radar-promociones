@@ -2582,7 +2582,7 @@ _REGLAS_RUBRO_PLAYDIGITAL_TAGS: Tuple[Tuple[re.Pattern, str], ...] = (
 )
 
 _RE_BANCO_EXPLICITO_EN_CARD = re.compile(
-    r"(?:^|[^a-z0-9])(macro|santander|bbva|icbc|hipotecario|credicoop|comafi|patagonia|galicia|nacion|bna|ciudad|supervielle)(?:$|[^a-z0-9])",
+    r"(?:^|[^a-z0-9])(macro(?:selecta|business|platinum|preferencial)?\d*|santander|bbva|icbc|hipotecario|credicoop|comafi|patagonia|galicia|nacion|bna|ciudad|supervielle)(?:$|[^a-z0-9])",
     flags=re.IGNORECASE,
 )
 
