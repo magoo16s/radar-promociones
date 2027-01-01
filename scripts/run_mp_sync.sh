@@ -48,22 +48,42 @@ if ! curl -sf http://localhost:9222/json/list | grep -qi "mercadopago"; then
   exit 1
 fi
 
-echo "[1/3] Extrayendo beneficios de Mercado Pago via CDP..."
+echo "[1/5] Extrayendo beneficios de Mercado Pago via CDP..."
 if ! .venv/bin/python scripts/extract_mp_hub_cdp.py; then
   notify_tg "⚠️ MP Sync falló en extract_mp_hub_cdp.py. Revisar $LOG_FILE"
   exit 1
 fi
 
-echo "[2/3] Sincronizando con Turso..."
+echo "[2/5] Sincronizando Mercado Pago con Turso..."
 if ! PYTHONPATH=. .venv/bin/python scripts/sync_mp_hub_turso.py --apply; then
   notify_tg "⚠️ MP Sync falló en sync_mp_hub_turso.py. Revisar $LOG_FILE"
   exit 1
 fi
 
-echo "[3/3] Sanitizando invariantes en Turso..."
+echo "[3/5] Capturando y sincronizando Naranja X (aspects)..."
+if .venv/bin/python scripts/capture_naranjax_aspects_cdp.py && \
+   .venv/bin/python scripts/sync_naranjax_hub_turso.py --apply; then
+  echo "[OK] Naranja X actualizado."
+else
+  echo "[WARN] Naranja X falló; se continúa con sanitizador y refresh." >&2
+  notify_tg "⚠️ Naranja X Sync falló dentro de run_mp_sync.sh. Revisar $LOG_FILE"
+fi
+
+echo "[4/5] Sanitizando invariantes en Turso..."
 if ! .venv/bin/python scripts/sanitizar_invariantes.py --apply; then
   notify_tg "⚠️ MP Sync falló en sanitizar_invariantes.py. Revisar $LOG_FILE"
   exit 1
+fi
+
+echo "[5/5] Refrescando caché en Render..."
+if [[ -n "${RENDER_REFRESH_URL:-}" ]]; then
+  if HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 -X POST "$RENDER_REFRESH_URL"); then
+    echo "Refresh Render HTTP ${HTTP_CODE}"
+  else
+    echo "[WARN] Error al invocar RENDER_REFRESH_URL." >&2
+  fi
+else
+  echo "[WARN] RENDER_REFRESH_URL no definida; se omite refresh." >&2
 fi
 
 find logs -name "mp_sync_*.log" -mtime +14 -delete 2>/dev/null || true
