@@ -69,7 +69,6 @@ MP_MIN_PROMOS_ESPERADAS_DEFAULT = 15
 MP_COMERCIOS_ESPERADOS_DEFAULT: Tuple[str, ...] = (
     "Coto",
     "Carrefour",
-    "Mercado Libre",
     "Burger King",
     "Farmacity",
 )
